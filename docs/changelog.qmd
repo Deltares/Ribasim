@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Allocation: the flow capacity of an allocation controlled TabulatedRatingCurve is reduced by its level difference and `max_downstream_level` reduction factors, so allocation no longer plans flow through a rating curve that the physical layer keeps closed. In the physical layer these factors are applied once, to the flow of the rating curve, where they were also applied to the allocated flow rate. [#3472](https://github.com/Deltares/Ribasim/issues/3472)
 - Validation: the `min_level` of a UserDemand that abstracts from a Basin must not be below the bottom of that Basin. Leave it empty for no minimum level. [#3474](https://github.com/Deltares/Ribasim/issues/3474)
 - UserDemand: `min_level` is optional, also when the UserDemand abstracts from a Basin. If it is empty, there is no minimum level. [#1124](https://github.com/Deltares/Ribasim/issues/1124)
+- DiscreteControl on Basin concentrations now limits the timestep, so the control state changes close to the threshold instead of up to a large timestep later. The inflow into Basins whose concentration is listened to is also limited to a quarter of their storage per timestep. [#3342](https://github.com/Deltares/Ribasim/pull/3342)
 
 ### Fixed
 - Allocation no longer stops with an infeasible problem when the problem is feasible. The presolve of HiGHS can report such a problem as infeasible, so allocation now retries it without presolve. [#3507](https://github.com/Deltares/Ribasim/issues/3507)
