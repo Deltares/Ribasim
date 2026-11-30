@@ -160,21 +160,19 @@ function set_simulation_data!(
     return nothing
 end
 
-function set_partial_derivative_wrt_level!(
+function set_storage_derivative!(
         allocation_model::AllocationModel,
-        node_id::NodeID,
-        ∂q∂h::Float64,
-        p::Parameters,
         constraint::JuMP.ConstraintRef,
+        node_id::NodeID,
+        ∂q_∂s::Float64
     )::Nothing
     (; problem, scaling) = allocation_model
-    (; current_area) = p.current_basin_properties
 
     storage_change = problem[:basin_storage_change][node_id]
     JuMP.set_normalized_coefficient(
         constraint,
         storage_change,
-        -∂q∂h * scaling.storage / (scaling.flow * current_area[node_id.idx]),
+        -∂q_∂s * scaling.storage / scaling.flow
     )
     return nothing
 end
@@ -189,7 +187,7 @@ function linearize_connector_node!(
     )
     (; problem, scaling) = allocation_model
     (; inflow_link, downstream_level_id) = connector_node
-    (; current_storage, current_area) = p.current_basin_properties
+    (; current_storage) = p.current_basin_properties
 
     # Mathematical formulation: Taylor series linearization around current state
     # Q^{n+1} ≈ Q^n + (∂Q/∂h_a)(h_a^{n+1} - h_a^n) + (∂Q/∂h_b)(h_b^{n+1} - h_b^n)
@@ -248,37 +246,21 @@ function linearize_connector_node!(
 
         # Only linearize if the level comes from a Basin
         if inflow_id.is_basin
-            # partial derivative with respect to upstream storage, converted to ∂q/∂h
-            ∂q∂s_a = forward_diff(
+            ∂q_∂s_a = forward_diff(
                 storage_a ->
                 flow_function(connector_node, node_id, storage_a, s_b, p, t_level),
                 s_a,
             )
-            ∂q∂h_a = ∂q∂s_a * current_area[inflow_id.idx]
-            set_partial_derivative_wrt_level!(
-                allocation_model,
-                inflow_id,
-                ∂q∂h_a,
-                p,
-                constraint,
-            )
+            set_storage_derivative!(allocation_model, constraint, inflow_id, ∂q_∂s_a)
         end
 
         if downstream_id.is_basin
-            # partial derivative with respect to downstream storage, converted to ∂q/∂h
-            ∂q∂s_b = forward_diff(
+            ∂q_∂s_b = forward_diff(
                 storage_b ->
                 flow_function(connector_node, node_id, s_a, storage_b, p, t_level),
                 s_b,
             )
-            ∂q∂h_b = ∂q∂s_b * current_area[downstream_id.idx]
-            set_partial_derivative_wrt_level!(
-                allocation_model,
-                downstream_id,
-                ∂q∂h_b,
-                p,
-                constraint,
-            )
+            set_storage_derivative!(allocation_model, constraint, downstream_id, ∂q_∂s_b)
         end
     end
     return
@@ -333,6 +315,7 @@ function set_simulation_data!(
         t_level::Float64,
     )::Nothing
     (; problem) = allocation_model
+    (; current_area) = p.current_basin_properties
     tabulated_rating_curve_constraint = problem[:tabulated_rating_curve_constraint]
 
     linearize_connector_node!(
@@ -364,12 +347,11 @@ function set_simulation_data!(
         closed = (factor < 1) && (capacity < MIN_SCALED_CAPACITY * scaling.flow)
         JuMP.set_normalized_rhs(constraint, closed ? 0.0 : capacity / scaling.flow)
         if inflow_id.type == NodeType.Basin
-            set_partial_derivative_wrt_level!(
+            set_storage_derivative!(
                 allocation_model,
-                inflow_id,
-                closed ? 0.0 : factor * forward_diff(qh, h_a),
-                p,
                 constraint,
+                inflow_id,
+                closed ? 0.0 : factor * forward_diff(qh, h_a) / current_area[inflow_id.idx]
             )
         end
     end
