@@ -812,8 +812,10 @@ end
 
 """
 The level reduction factor that the physical layer applies to the flow of a Pump or Outlet,
-see `pump_or_outlet_flow`, for allocation. It is evaluated at the levels at the start of the
-allocation timestep `t` and held constant over that timestep, which keeps the problem linear.
+see `pump_or_outlet_flow`, for allocation. It is held constant over the allocation timestep,
+which keeps the problem linear. Allocation passes the end of the timestep as `t`: like in the
+linearized connector rows, LevelBoundary levels are read there, while `get_level` gives the
+Basin levels at the start of the timestep.
 """
 function level_reduction_factor(
         node::Union{Pump, Outlet},
@@ -840,8 +842,9 @@ end
 
 """
 The level reduction factor of a TabulatedRatingCurve for allocation, see
-`tabulated_rating_curve_flow`. Like for a Pump or Outlet it is evaluated at the levels at the
-start of the allocation timestep `t` and held constant over that timestep.
+`tabulated_rating_curve_flow`. Like for a Pump or Outlet it is held constant over the
+allocation timestep, with the Basin levels at its start and the LevelBoundary levels at its
+end `t`.
 """
 function level_reduction_factor(
         tabulated_rating_curve::TabulatedRatingCurve,
