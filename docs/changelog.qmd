@@ -22,7 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Large models with tracers are faster: the transport of the tracers between Basins now runs on multiple threads and takes less time per Basin and substance, which about halves its cost on the coupled LHM. The concentrations are identical.
 - PidControl: the derivative term now includes the flows set by ContinuousControl and other PidControl nodes into the listened Basin, also via Junctions. Before, these were left out or depended on the order of the nodes. [#3408](https://github.com/Deltares/Ribasim/issues/3408)
 - Allocation: the flow capacity of an allocation controlled TabulatedRatingCurve is reduced by its level difference and `max_downstream_level` reduction factors, so allocation no longer plans flow through a rating curve that the physical layer keeps closed. In the physical layer these factors are applied once, to the flow of the rating curve, where they were also applied to the allocated flow rate. [#3472](https://github.com/Deltares/Ribasim/issues/3472)
-- Validation: the `min_level` of a UserDemand that abstracts from a Basin must not be below the bottom of that Basin. [#3474](https://github.com/Deltares/Ribasim/issues/3474)
+- Validation: the `min_level` of a UserDemand that abstracts from a Basin must not be below the bottom of that Basin. Leave it empty for no minimum level. [#3474](https://github.com/Deltares/Ribasim/issues/3474)
+- UserDemand: `min_level` is optional, also when the UserDemand abstracts from a Basin. If it is empty, there is no minimum level. [#1124](https://github.com/Deltares/Ribasim/issues/1124)
 
 ### Fixed
 - Long simulations of large rivers no longer stop with `Unstable` after some years. The cumulative flows are now reset before their floating point rounding approaches `solver.abstol`, without restarting the solver. [#3442](https://github.com/Deltares/Ribasim/pull/3442)
