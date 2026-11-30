@@ -157,7 +157,12 @@ backend_jac = AutoSparse(
 )
 ```
 
-The closures capture the `Parameters` `p`. The `@with_flag` macro sets `p.p_mutable.ad_active = true` during AD calls, so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.
+The closures capture the `Parameters` `p`. The `@with_flag` macro sets:
+
+- `p.p_mutable.ad_active = true` during AD calls
+- `p.p_mutable.skip_low_storage_factor = true` for leaving the low storage factor out of flow computations
+
+so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.
 
 When `sparse = false` the AD backend is not wrapped in `AutoSparse`, and the Jacobians are dense matrices.
 
