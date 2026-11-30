@@ -148,7 +148,7 @@ backend_jac = AutoSparse(
     AutoForwardDiff(; chunksize, tag = :Ribasim);
     sparsity_detector = TracerSparsityDetector(),
 )
-∂flow_∂flow_input_prep = @ad_active p prepare_jacobian(
+∂flow_∂flow_input_prep = @with_flag :ad_active p prepare_jacobian(
     formulate_flows_closure!,
     du,
     backend_jac,

@@ -201,7 +201,7 @@ function linearize_connector_node!(
     # which is the point at which we want to linearize.
 
     # Without ad_active, get_level ignores the storage argument, giving zero derivatives
-    @ad_active p for node_id in only(flow_constraint.axes)
+    @with_flag :ad_active p for node_id in only(flow_constraint.axes)
         inflow_id = inflow_link[node_id.idx].link[1]
         downstream_id = downstream_level_id[node_id.idx]
 

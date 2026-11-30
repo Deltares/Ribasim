@@ -53,12 +53,12 @@ function SubJacobian(
         with_value::Bool = false,
     ) where {F}
     t = 0.0
-    prep = @ad_active p prepare_jacobian(f!, output, backend_jac, input, Constant(t))
+    prep = @with_flag :ad_active p prepare_jacobian(f!, output, backend_jac, input, Constant(t))
     jac = sparse ? prep.sparsity * 1.0 : zeros(length(output), length(input))
     jac_func! = if with_value
-        t -> @ad_active p value_and_jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
+        t -> @with_flag :ad_active p value_and_jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
     else
-        t -> @ad_active p jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
+        t -> @with_flag :ad_active p jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
     end
     return SubJacobian(; input, jac, jac_func!)
 end
@@ -1413,7 +1413,7 @@ function get_diff_eval(
             return nothing
         end
 
-        jac_prep = @ad_active p prepare_jacobian(
+        jac_prep = @with_flag :ad_active p prepare_jacobian(
             water_balance!_,
             du,
             backend_jac,
@@ -1424,7 +1424,7 @@ function get_diff_eval(
         )
 
         jac_prototype = solver.sparse ? Float64.(sparsity_pattern(jac_prep)) : zeros(length(du), length(du))
-        jac(J, u, p, t) = @ad_active p jacobian!(
+        jac(J, u, p, t) = @with_flag :ad_active p jacobian!(
             water_balance!_,
             du,
             J,
@@ -1456,7 +1456,7 @@ function get_diff_eval(
         return nothing
     end
 
-    tgrad_prep = @ad_active p prepare_derivative(
+    tgrad_prep = @with_flag :ad_active p prepare_derivative(
         water_balance!__,
         du,
         backend,
@@ -1469,7 +1469,7 @@ function get_diff_eval(
         Cache(p.time_dependent_cache),
     )
 
-    tgrad(dT, u, p, t) = @ad_active p derivative!(
+    tgrad(dT, u, p, t) = @with_flag :ad_active p derivative!(
         water_balance!__,
         du,
         dT,

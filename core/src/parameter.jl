@@ -1444,31 +1444,6 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
 end
 
 """
-    @ad_active p expr
-
-Evaluate `expr` with `p.p_mutable.ad_active` set to `true`, restoring the previous value
-afterwards (also when `expr` throws). Returns the value of `expr`.
-
-```julia
-@ad_active p begin
-    jacobian!(f!, du, J, prep, backend, x, Constant(t))
-end
-```
-"""
-macro ad_active(p, expr)
-    return quote
-        p_mutable = $(esc(p)).p_mutable
-        ad_active_prev = p_mutable.ad_active
-        p_mutable.ad_active = true
-        try
-            $(esc(expr))
-        finally
-            p_mutable.ad_active = ad_active_prev
-        end
-    end
-end
-
-"""
 The part of the parameters passed to the rhs and callbacks that are non-mutable,
 and not derived from the state vector `u` (or the time `t`). In this context e.g. a vector
 of floats (not dependent on `u`) is not considered mutable, because even though it's elements are mutable,
@@ -1621,3 +1596,28 @@ end
 
 Base.show(io::IO, ::Parameters) = print(io, "Ribasim Parameters")
 Base.show(io::IO, ::MIME"text/plain", ::Parameters) = print(io, "Ribasim Parameters")
+
+"""
+    @with_flag flag p expr
+
+Evaluate `expr` with `p.p_mutable.<flag>` set to `true`, restoring the previous value
+afterwards (also when `expr` throws). Returns the value of `expr`.
+
+```julia
+@with_flag :ad_active p begin
+    jacobian!(f!, du, J, prep, backend, x, Constant(t))
+end
+```
+"""
+macro with_flag(flag, p, expr)
+    return quote
+        p_mutable = $(esc(p)).p_mutable
+        flag_prev = getfield(p_mutable, $(flag))
+        setfield!(p_mutable, $(flag), true)
+        try
+            $(esc(expr))
+        finally
+            setfield!(p_mutable, $(flag), flag_prev)
+        end
+    end
+end
