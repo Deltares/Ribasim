@@ -726,3 +726,88 @@ end
     @test relaxed_root(1.0e-8, 1.0e-8) ≈ sqrt(1.0e-8)
     @test relaxed_root(-1.0e-8, 1.0e-8) ≈ -sqrt(1.0e-8)
 end
+
+@testitem "with_flag macro" begin
+    using Ribasim: @with_flag, ParametersMutable
+
+    p = (; p_mutable = ParametersMutable())
+
+    # Sets the flag during the expression and returns the value of the expression
+    @test @with_flag(:ad_active, p, p.p_mutable.ad_active)
+    @test !p.p_mutable.ad_active
+    @test @with_flag(:ad_active, p, 1 + 1) == 2
+
+    # Restores the previous value, also when nested or when the expression throws
+    @with_flag :ad_active p begin
+        @with_flag :ad_active p nothing
+        @test p.p_mutable.ad_active
+    end
+    @test !p.p_mutable.ad_active
+    @test_throws "boom" @with_flag(:ad_active, p, error("boom"))
+    @test !p.p_mutable.ad_active
+
+    # Only a literal Symbol is accepted as flag
+    @test_throws Exception macroexpand(@__MODULE__, :(@with_flag some_variable p nothing))
+end
+
+@testitem "skip_low_storage_factor flag" begin
+    using Ribasim: Ribasim, @with_flag
+
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/basic/ribasim.toml")
+    model = Ribasim.Model(toml_path)
+    (; p, t) = model.integrator
+    (; basin, linear_resistance, manning_resistance, tabulated_rating_curve, pump) =
+        p.p_independent
+
+    # Halfway between the reserve and the threshold the factor is strictly between 0 and 1
+    half_storage(i) = (basin.low_storage_reserve[i] + basin.low_storage_threshold[i]) / 2
+    storage(id) = id.is_basin ? half_storage(id.idx) : 0.0
+    factor(id) = id.is_basin ? Ribasim.low_storage_factor(storage(id), basin, id.idx) : 1.0
+
+    # While the flag is set the factor is 1, both when it is computed and when it is cached
+    id = basin.node_id[1]
+    p.current_basin_properties.current_low_storage_factor[1] = 0.5
+    get_factor() = Ribasim.get_low_storage_factor(storage(id), p, id)
+    for ad_active in (false, true)
+        p.p_mutable.ad_active = ad_active
+        @test get_factor() ≈ 0.5
+        @test @with_flag(:skip_low_storage_factor, p, get_factor()) == 1
+        @test get_factor() ≈ 0.5
+    end
+
+    # The flows are reduced by the factor of the Basin the water comes from, unless skipped
+    pump_flow(node, node_id, s_a, s_b, p, t) = Ribasim.pump_or_outlet_flow(
+        node, node_id, s_a, s_b, p, t, 1.0e-4, p.time_dependent_cache.pump
+    )
+    raw_flows = Float64[]
+    for (node, flow) in (
+            (linear_resistance, Ribasim.linear_resistance_flow),
+            (manning_resistance, Ribasim.manning_resistance_flow),
+            (tabulated_rating_curve, Ribasim.tabulated_rating_curve_flow),
+            (pump, pump_flow),
+        )
+        @test !isempty(node.node_id)
+        for node_id in node.node_id
+            a = node.inflow_link[node_id.idx].link[1]
+            b = node.downstream_level_id[node_id.idx]
+            args = (node, node_id, storage(a), storage(b), p, t)
+            @with_flag :ad_active p begin
+                q = flow(args...)
+                q_raw = @with_flag :skip_low_storage_factor p flow(args...)
+                @test q ≈ factor(q_raw > 0 ? a : b) * q_raw
+                push!(raw_flows, q_raw)
+            end
+        end
+    end
+    @test any(!iszero, raw_flows)
+
+    # The flag replaces the keyword arguments
+    for flow in (
+            Ribasim.linear_resistance_flow,
+            Ribasim.manning_resistance_flow,
+            Ribasim.tabulated_rating_curve_flow,
+            Ribasim.pump_or_outlet_flow,
+        )
+        @test all(m -> !(:apply_low_storage_factor in Base.kwarg_decl(m)), methods(flow))
+    end
+end

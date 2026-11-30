@@ -214,14 +214,13 @@ function linearize_connector_node!(
         # Raw (unreduced) flow: the physical low-storage scalar must not be baked in
         # here too, otherwise it would be double-applied on top of the `low_storage_factor`
         # JuMP variable below.
-        q0_raw = flow_function(
+        q0_raw = @with_flag :skip_low_storage_factor p flow_function(
             connector_node,
             node_id,
             s_a,
             s_b,
             p,
-            t_level;
-            apply_low_storage_factor = false,
+            t_level
         )
 
         # The basin whose low_storage_factor governs this flow, matching the
@@ -386,7 +385,7 @@ function set_simulation_data!(
 
     # The flow rate set by the node (e.g. by PidControl) is not linearized w.r.t. the levels
     flow_function =
-        (node_, node_id, s_a, s_b, p_, t_; apply_low_storage_factor = true) ->
+        (node_, node_id, s_a, s_b, p_, t_) ->
     pump_or_outlet_flow(
         node_,
         node_id,
@@ -407,8 +406,7 @@ function set_simulation_data!(
             component_cache,
         ),
         component_cache,
-        !is_pump;
-        apply_low_storage_factor,
+        !is_pump
     )
 
     linearize_connector_node!(

@@ -1429,6 +1429,8 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
 - `jac_version`: Incremented on every Jacobian evaluation, so the linear solve knows when to refactorize
 - `ad_active`: Whether (parts of) the rhs are called with automatic differentiation. If `true`, storage derived
    quantities are not cached but computed on-demand, to maintain a differentiable computational pipeline
+- `skip_low_storage_factor`: Whether the low storage factor will be excluded when computing flows. Exclusion is needed
+   for allocation, as the low storage factor is a decision variable there
 - `tprev`: The start of the current time step, set as soon as a time step is accepted, see
    [`update_cumulative_forcing!`](@ref) and [`interpolation_time`](@ref)
 - `defer_interrupt`: Whether Ctrl-C is only handled in between time steps, see [`solve!`](@ref)
@@ -1439,6 +1441,7 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
     jac_naccept::Int = 0
     jac_version::Int = 0
     ad_active::Bool = false
+    skip_low_storage_factor::Bool = false
     tprev::Float64 = 0.0
     defer_interrupt::Bool = false
 end
@@ -1601,7 +1604,8 @@ Base.show(io::IO, ::MIME"text/plain", ::Parameters) = print(io, "Ribasim Paramet
     @with_flag flag p expr
 
 Evaluate `expr` with `p.p_mutable.<flag>` set to `true`, restoring the previous value
-afterwards (also when `expr` throws). Returns the value of `expr`.
+afterwards (also when `expr` throws). Returns the value of `expr`. Flag must be a symbol
+(e.g. `:skip_low_storage_factor`). See [`ParametersMutable`](@ref).
 
 ```julia
 @with_flag :ad_active p begin
@@ -1610,6 +1614,7 @@ end
 ```
 """
 macro with_flag(flag, p, expr)
+    isa(flag, QuoteNode) || error("The flag must be a literal Symbol.")
     return quote
         p_mutable = $(esc(p)).p_mutable
         flag_prev = getfield(p_mutable, $(flag))

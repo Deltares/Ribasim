@@ -302,6 +302,7 @@ function get_low_storage_factor(
         id::NodeID,
     )
     (; p_mutable, p_independent, current_basin_properties) = p
+    p_mutable.skip_low_storage_factor && return one(eltype(storage))
     return if id.is_basin
         if p_mutable.ad_active
             low_storage_factor(storage, p_independent.basin, id.idx)

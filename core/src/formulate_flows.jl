@@ -453,8 +453,7 @@ function linear_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     (; resistance, max_flow_rate) = linear_resistance
     inflow_link = linear_resistance.inflow_link[node_id.idx]
@@ -467,7 +466,6 @@ function linear_resistance_flow(
     Δh = h_a - h_b
     q_unlimited = Δh / resistance[node_id.idx]
     q = clamp(q_unlimited, -max_flow_rate[node_id.idx], max_flow_rate[node_id.idx])
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q_unlimited, inflow_id, downstream_id)
 end
 
@@ -477,8 +475,7 @@ function tabulated_rating_curve_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     (; current_interpolation_index, interpolations) = tabulated_rating_curve
     (; level_difference_threshold) = p.p_independent
@@ -490,7 +487,7 @@ function tabulated_rating_curve_flow(
     h_b = get_level(s_b, p, downstream_id, t)
     Δh = h_a - h_b
 
-    factor = apply_low_storage_factor ? get_low_storage_factor(s_a, p, inflow_id) : 1.0
+    factor = get_low_storage_factor(s_a, p, inflow_id)
     interpolation_index = current_interpolation_index[node_id.idx](t)
     qh = interpolations[interpolation_index]
     q = factor * qh(h_a)
@@ -686,8 +683,7 @@ function manning_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     inflow_id = manning_resistance.inflow_link[node_id.idx].link[1]
     downstream_id = manning_resistance.downstream_level_id[node_id.idx]
@@ -696,7 +692,6 @@ function manning_resistance_flow(
     h_b = get_level(s_b, p, downstream_id, t)
     q = manning_flow(manning_resistance, node_id, h_a, h_b)
 
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q, inflow_id, downstream_id)
 end
 
@@ -860,8 +855,7 @@ function pump_or_outlet_flow(
         t::Number,
         flow_rate::Number,
         component_cache::NamedTuple,
-        reduce_Δlevel::Bool = false;
-        apply_low_storage_factor::Bool = true,
+        reduce_Δlevel::Bool = false
     )::Number
     (; allocation, flow_demand, level_difference_threshold) = p.p_independent
     (;
@@ -882,8 +876,7 @@ function pump_or_outlet_flow(
     src_level = get_level(s_a, p, inflow_id, t)
     dst_level = get_level(s_b, p, downstream_id, t)
 
-    q = flow_rate
-    apply_low_storage_factor && (q *= get_low_storage_factor(s_a, p, inflow_id))
+    q = flow_rate * get_low_storage_factor(s_a, p, inflow_id)
 
     lower_bound =
         eval_time_interpolation(min_flow_rate, current_min_flow_rate, node_idx, p, t)
