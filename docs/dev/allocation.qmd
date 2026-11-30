@@ -1276,7 +1276,7 @@ Every optimization solves the problem from scratch with `optimize_cold!`, withou
 
 Start values make HiGHS construct a basis, which is slow for large subnetworks. Reusing the basis of the previous solve needs fewer iterations and has a lower median solve time, but on large subnetworks some solves take much longer and more of them end in status `Unknown`, so we prefer the more robust solve from scratch.
 
-A solve from scratch can also end in status `Unknown` or a solver error, when its solution just violates the feasibility tolerance after unscaling. A solve that doesn't reach the optimum is first retried with slightly relaxed constraints on the previous objectives, and if that fails or there are no previous objectives, with looser feasibility tolerances. The looser tolerances are the last resort, because the next objectives can't reach a bound found with them, so each of those solves then needs a retry as well.
+A solve from scratch can also end in status `Unknown` or a solver error, when its solution just violates the feasibility tolerance after unscaling. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn't reach the optimum is retried, in this order: with slightly relaxed constraints on the previous objectives (if there are any), without presolve (only if it ended infeasible), and with looser feasibility tolerances. The looser tolerances are the last resort, because the next objectives can't reach a bound found with them, so each of those solves then needs a retry as well.
 
 # Output and Communication with Physical Layer
 
@@ -1420,6 +1420,7 @@ function get_optimizer()
         "time_limit" => 60.0,
         "random_seed" => 0,
         "small_matrix_value" => 1e-12,  # Numerical threshold
+        "simplex_scale_strategy" => 4,  # Max value scaling
     )
 end
 ```
