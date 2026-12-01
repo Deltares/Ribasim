@@ -1111,7 +1111,7 @@ const TimeDependentCache{T} = @NamedTuple{
     t_prev_call::Vector{T},
 } where {T}
 
-@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration Unsupported
+@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration
 
 @kwdef struct SubVariable
     listen_node_id::NodeID
@@ -1122,10 +1122,8 @@ const TimeDependentCache{T} = @NamedTuple{
     type::ListenVariableType.T = listen_variable_type(variable)
 end
 
-SubVariable(listen_node_id, variable, weight, look_ahead) =
-    SubVariable(; listen_node_id, variable, weight, look_ahead)
-
-function listen_variable_type(variable::String)::ListenVariableType.T
+"The type of a listen variable, or `nothing` if it is not supported"
+function listen_variable_type(variable::String)::Union{Nothing, ListenVariableType.T}
     return if variable == "level"
         ListenVariableType.Level
     elseif variable == "storage"
@@ -1137,7 +1135,7 @@ function listen_variable_type(variable::String)::ListenVariableType.T
     elseif startswith(variable, "concentration.")
         ListenVariableType.Concentration
     else
-        ListenVariableType.Unsupported
+        nothing
     end
 end
 

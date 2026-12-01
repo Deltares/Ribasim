@@ -1128,9 +1128,14 @@ function CompoundVariable(
         end
         # Placeholder until actual ref is known
         variable = row.variable
+        type = listen_variable_type(variable)
+        if isnothing(type)
+            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance> and concentration_external.<substance>" listen_node_id node_id variable
+            error("Invalid `variable`.")
+        end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
-        subvariable = SubVariable(listen_node_id, variable, weight, look_ahead)
+        subvariable = SubVariable(; listen_node_id, variable, weight, look_ahead, type)
         push!(subvariables, subvariable)
     end
 
