@@ -16,6 +16,7 @@ from ribasim.nodes import (
     outlet,
     pid_control,
     pump,
+    tabulated_rating_curve,
     user_demand,
 )
 from shapely.geometry import Point
@@ -370,7 +371,11 @@ def pid_derivative_switch_model() -> Model:
 
 
 def continuous_control_functions_model() -> Model:
-    """Set up a model where a ContinuousControl uses all variable functions and nesting."""
+    """Set up a model where a ContinuousControl uses all variable functions and nesting.
+
+    It listens to the flow rate of TabulatedRatingCurve #7, which depends on the level of
+    Basin #3, so that the functions are also part of the Jacobian.
+    """
     model = Model(
         starttime=datetime(2020, 1, 1),
         endtime=datetime(2020, 1, 11),
@@ -392,18 +397,24 @@ def continuous_control_functions_model() -> Model:
     )
     model.outlet.add(Node(4, Point(2, 0)), [outlet.Static(flow_rate=[1.0])])
     model.terminal.add(Node(5, Point(3, 0)))
+    # A flow rate q that slowly rises with the level, from about 2.5 m3/s
+    model.tabulated_rating_curve.add(
+        Node(7, Point(1, -1)),
+        [tabulated_rating_curve.Static(level=[0.0, 20.0], flow_rate=[0.0, 10.0])],
+    )
+    model.terminal.add(Node(8, Point(1, -2)))
 
-    # Compound variable 1 is the sum of the flow boundary flow rates, which is
-    # used by the compound variable of the node, formed by the rows without ID.
+    # Compound variable 1 is the flow rate 2 of FlowBoundary #1 plus q, which is used
+    # by the compound variable of the node, formed by the rows without ID.
     # The flow rate of the outlet is then given by the sum of the following terms:
-    # 2 * (0.01 * 5 + 0.5)^2 + 0.4 * exp(-0.5 * 2) + 0.3 / (2 * 3)
-    # + 0.1 * (0.5 * 2)^0.5 + (0 * 2 + 0.1)
+    # 2 * (0.01 * (2 + q) + 0.5)^2 + 0.4 * exp(-0.5 * 2) + 0.3 / (2 * q)
+    # + 0.1 * (0.5 * q)^0.5 + (0 * 2 + 0.1)
     model.continuous_control.add(
         Node(6, Point(2, 1)),
         [
             continuous_control.Variable(
                 compound_variable_id=[1, 1, None, None, None, None, None],
-                listen_node_id=[1, 2, None, 1, 2, 1, 1],
+                listen_node_id=[1, 7, None, 1, 7, 7, 1],
                 variable=[
                     "flow_rate",
                     "flow_rate",
@@ -439,5 +450,7 @@ def continuous_control_functions_model() -> Model:
     model.link.add(model.basin[3], model.outlet[4])
     model.link.add(model.outlet[4], model.terminal[5])
     model.link.add(model.continuous_control[6], model.outlet[4])
+    model.link.add(model.basin[3], model.tabulated_rating_curve[7])
+    model.link.add(model.tabulated_rating_curve[7], model.terminal[8])
 
     return model

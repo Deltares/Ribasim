@@ -518,23 +518,41 @@ end
     @test ispath(toml_path)
     model = Ribasim.run(toml_path)
 
-    # Compound variable 1 is the sum of the flow boundary flow rates 2 and 3, and the
-    # outlet flow rate is the sum of the terms with all functions applied
-    q_sum = 2.0 + 3.0
-    expected =
-        2 * (0.01 * q_sum + 0.5)^2 + # nested, power(2)
-        0.4 * exp(-0.5 * 2.0) + # exponential
-        0.3 / (2.0 * 3.0) + # inverse
-        0.1 * sqrt(0.5 * 2.0) + # power(0.5)
-        (0.0 * 2.0 + 0.1) # constant
-
     flow_data = DataFrame(Ribasim.flow_data(model))
-    outlet_flow = filter(
-        [:from_node_id, :to_node_id] => (a, b) -> a == 3 && b == 4,
+    link_flow(from, to) = filter(
+        [:from_node_id, :to_node_id] => (a, b) -> a == from && b == to,
         flow_data,
     ).flow_rate
-    @test !isempty(outlet_flow)
-    @test all(isapprox.(outlet_flow, expected; rtol = 1.0e-3))
+
+    # Compound variable 1 is the flow rate 2 of FlowBoundary #1 plus the flow rate q of
+    # TabulatedRatingCurve #7, and the outlet flow rate is the sum of the terms with all
+    # functions applied. The saved flows are means over a day, in which q changes by 2%.
+    q = link_flow(3, 7)
+    @test 2.5 < q[1] < q[end] < 3.5
+    expected = @. 2 * (0.01 * (2.0 + q) + 0.5)^2 + # nested, power(2)
+        0.4 * exp(-0.5 * 2.0) + # exponential
+        0.3 / (2.0 * q) + # inverse
+        0.1 * sqrt(0.5 * q) + # power(0.5)
+        (0.0 * 2.0 + 0.1) # constant
+    @test link_flow(3, 4) ≈ expected rtol = 1.0e-4
+end
+
+@testitem "Condition on a compound variable that refers to another" begin
+    toml_path = normpath(
+        @__DIR__,
+        "../../generated_testmodels/nested_compound_variable_condition/ribasim.toml",
+    )
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    (; compound_variables, record) = model.integrator.p.p_independent.discrete_control
+
+    # Only the compound variable with a condition belongs to the node, the other is nested in it
+    compound_variable = only(only(compound_variables))
+    @test length(only(compound_variable.nested).subvariables) == 2
+    # As in the "Compound condition" test, where the condition is on the nested compound variable
+    @test record.time ≈ [0.0, model.integrator.t / 2] rtol = 1.0e-2
+    @test record.truth_state == ["F", "T"]
+    @test record.control_state == ["Off", "On"]
 end
 
 @testitem "Concentration discrete control" begin
