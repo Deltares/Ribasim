@@ -296,6 +296,11 @@ end
             V(6, 9, missing, "compound_variable.1", 1.0, 3600.0, "identity", 1.0, 0.0),
             V(6, 10, 3, "compound_variable.1", 1.0, 0.0, "identity", 1.0, 0.0),
             V(6, 11, missing, "flow_rate", 1.0, 0.0, "identity", 1.0, 0.0),
+            # 12: 50 + q, 13 and 14: a constant is not obtained from a node or a time series
+            V(6, 12, missing, "one", 1.0, 0.0, "identity", 50.0, 0.0),
+            V(6, 12, 3, "flow_rate", 1.0, 0.0, "identity", 1.0, 0.0),
+            V(6, 13, 3, "one", 1.0, 0.0, "identity", 50.0, 0.0),
+            V(6, 14, missing, "one", 1.0, 3600.0, "identity", 50.0, 0.0),
         ],
     )
     definitions = Dict{Int32, StructVector}(
@@ -316,6 +321,7 @@ end
     @test value(2) ≈ 0.5 * exp(2.7)
     @test value(3) ≈ 2 + 1 / (0.5 * exp(2.7))
     @test isnan(value(4))
+    @test value(12) ≈ 51
 
     throws(() -> parse_compound(5), "Invalid `variable`.")
     throws(() -> parse_compound(7), "Invalid `variable`.")
@@ -323,6 +329,8 @@ end
     throws(() -> parse_compound(9), "Invalid `look_ahead`.")
     throws(() -> parse_compound(10), "Invalid `listen_node_id`.")
     throws(() -> parse_compound(11), "Invalid `listen_node_id`.")
+    throws(() -> parse_compound(13), "Invalid `listen_node_id`.")
+    throws(() -> parse_compound(14), "Invalid `look_ahead`.")
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
     @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1.0)
@@ -533,7 +541,7 @@ end
         0.4 * exp(-0.5 * 2.0) + # exponential
         0.3 / (2.0 * q) + # inverse
         0.1 * sqrt(0.5 * q) + # power(0.5)
-        (0.0 * 2.0 + 0.1) # constant
+        0.1 # one
     @test link_flow(3, 4) ≈ expected rtol = 1.0e-4
 end
 

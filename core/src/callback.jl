@@ -968,10 +968,12 @@ function compound_variable_value(
             end
         elseif type == ListenVariableType.ConcentrationExternal
             basin.concentration_data.concentration_external[listen_node_id.idx][variable](t)
-        else # type == ListenVariableType.Concentration
+        elseif type == ListenVariableType.Concentration
             substance = Symbol(last(split(variable, ".")))
             var_idx = find_index(substance, basin.concentration_data.substances)
             basin.concentration_data.concentration_state[var_idx, listen_node_id.idx]
+        else # type == ListenVariableType.One
+            1.0
         end
 
         term = weight * sub_value

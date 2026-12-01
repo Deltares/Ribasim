@@ -408,13 +408,13 @@ def continuous_control_functions_model() -> Model:
     # by the compound variable of the node, formed by the rows without ID.
     # The flow rate of the outlet is then given by the sum of the following terms:
     # 2 * (0.01 * (2 + q) + 0.5)^2 + 0.4 * exp(-0.5 * 2) + 0.3 / (2 * q)
-    # + 0.1 * (0.5 * q)^0.5 + (0 * 2 + 0.1)
+    # + 0.1 * (0.5 * q)^0.5 + 0.1
     model.continuous_control.add(
         Node(6, Point(2, 1)),
         [
             continuous_control.Variable(
                 compound_variable_id=[1, 1, None, None, None, None, None],
-                listen_node_id=[1, 7, None, 1, 7, 7, 1],
+                listen_node_id=[1, 7, None, 1, 7, 7, None],
                 variable=[
                     "flow_rate",
                     "flow_rate",
@@ -422,10 +422,10 @@ def continuous_control_functions_model() -> Model:
                     "flow_rate",
                     "flow_rate",
                     "flow_rate",
-                    "flow_rate",
+                    "one",
                 ],
-                weight=[1.0, 1.0, 0.01, -0.5, 2.0, 0.5, 0.0],
-                offset=[0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.1],
+                weight=[1.0, 1.0, 0.01, -0.5, 2.0, 0.5, 1.0],
+                offset=[0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
                 function=[
                     "identity",
                     "identity",
@@ -435,7 +435,7 @@ def continuous_control_functions_model() -> Model:
                     "power(0.5)",
                     "identity",
                 ],
-                coefficient=[1.0, 1.0, 2.0, 0.4, 0.3, 0.1, 1.0],
+                coefficient=[1.0, 1.0, 2.0, 0.4, 0.3, 0.1, 0.1],
             ),
             continuous_control.Function(
                 input=[0.0, 2.0],

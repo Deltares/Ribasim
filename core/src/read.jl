@@ -1153,30 +1153,31 @@ function CompoundVariable(
     # Each row defines a subvariable
     for row in variables_compound_variable
         variable = row.variable
-        is_nested = startswith(variable, NESTED_VARIABLE_PREFIX)
-        # A variable referring to a compound variable has no listened node
-        if is_nested && !ismissing(row.listen_node_id)
-            @error "A variable referring to a compound variable cannot have a `listen_node_id`." node_id variable
+        type = listen_variable_type(variable)
+        if isnothing(type)
+            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance>, concentration_external.<substance>, compound_variable.<id> and one" node_id variable
+            error("Invalid `variable`.")
+        end
+        is_nested = type == ListenVariableType.CompoundVariable
+        # A reference to a compound variable and the constant `one` are not obtained from a node
+        has_listen_node = !is_nested && type != ListenVariableType.One
+        if !has_listen_node && !ismissing(row.listen_node_id)
+            @error "The variable `$variable` is not obtained from a node, so its `listen_node_id` must be empty." node_id
             error("Invalid `listen_node_id`.")
-        elseif !is_nested && ismissing(row.listen_node_id)
+        elseif has_listen_node && ismissing(row.listen_node_id)
             @error "Missing `listen_node_id`." node_id variable
             error("Invalid `listen_node_id`.")
         end
         listen_node_id =
-            is_nested ? node_id : NodeID(row.listen_node_id, node_ids_all)
+            has_listen_node ? NodeID(row.listen_node_id, node_ids_all) : node_id
         if listen_node_id.type == NodeType.Junction && variable != "flow_rate"
             @error "Can only listen to the flow_rate of a Junction node" listen_node_id node_id variable
             error("Invalid `listen_node_id`.")
         end
-        type = listen_variable_type(variable)
-        if isnothing(type)
-            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance>, concentration_external.<substance> and compound_variable.<id>" listen_node_id node_id variable
-            error("Invalid `variable`.")
-        end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
-        if is_nested && !iszero(look_ahead)
-            @error "A variable referring to a compound variable cannot have a `look_ahead`, set it on the variables of that compound variable." node_id variable
+        if !has_listen_node && !iszero(look_ahead)
+            @error "The variable `$variable` cannot have a `look_ahead`. For a reference to a compound variable, set it on the variables of that compound variable." node_id
             error("Invalid `look_ahead`.")
         end
         coefficient =

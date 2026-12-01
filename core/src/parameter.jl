@@ -1145,7 +1145,7 @@ const TimeDependentCache{T} = @NamedTuple{
     t_prev_call::Vector{T},
 } where {T}
 
-@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable
+@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable One
 
 "The function f of a term of a compound variable"
 @enumx VariableFunction Identity Exponential Inverse Power
@@ -1153,6 +1153,7 @@ const TimeDependentCache{T} = @NamedTuple{
 """
 A term of a compound variable: `coefficient * f(weight * variable + offset)`.
 listen_node_id: The node the variable is obtained from, or the listening node itself for a nested compound variable
+    and for the constant `one`
 variable: The name of the variable
 weight: Factor multiplying the variable inside f
 look_ahead: Look ahead in time for time series variables
@@ -1216,6 +1217,8 @@ function listen_variable_type(variable::String)::Union{Nothing, ListenVariableTy
         ListenVariableType.ConcentrationExternal
     elseif startswith(variable, "concentration.")
         ListenVariableType.Concentration
+    elseif variable == "one"
+        ListenVariableType.One
     else
         nothing
     end
