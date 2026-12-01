@@ -972,8 +972,10 @@ function compound_variable_value(
             substance = Symbol(last(split(variable, ".")))
             var_idx = find_index(substance, basin.concentration_data.substances)
             basin.concentration_data.concentration_state[var_idx, listen_node_id.idx]
-        else # type == ListenVariableType.One
+        elseif type == ListenVariableType.One
             1.0
+        else
+            error("Unsupported listen variable type.")
         end
 
         term = weight * sub_value
@@ -992,9 +994,11 @@ function apply_function(subvariable::SubVariable, x)
         exp(x)
     elseif func == VariableFunction.Inverse
         inv(x)
-    else # func == VariableFunction.Power
+    elseif func == VariableFunction.Power
         # NaN rather than a DomainError for a negative x with a power that is not whole
         NaNMath.pow(x, power)
+    else
+        error("Unsupported variable function.")
     end
     return coefficient * y
 end
