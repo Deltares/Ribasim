@@ -220,7 +220,7 @@ The function $f$ is set per row with `function`, and can be one of
 | `inverse` | $\frac{1}{x}$ |
 | `power(n)`, with `n` a number | $x^n$ |
 
-Take care that the argument stays within the domain of the function: `inverse` is undefined at zero, and so is `power(n)` with a negative `n`. With a non-integer `n`, such as `power(0.5)` for a square root, `power(n)` is also undefined for negative arguments.
+Take care that the argument stays within the domain of the function: `inverse` is undefined at zero, and so is `power(n)` with a negative `n`. With an `n` that is not a whole number, such as `power(0.5)` for a square root, `power(n)` is also undefined for negative arguments.
 A `variable` can also be `compound_variable.<id>`, which refers to the compound variable with that `compound_variable_id` of the same node, so expressions can be nested. In that case `listen_node_id` must be left empty. Referring to a compound variable cyclically is an error.
 To add a constant to the compound variable, use a row with `weight = 0` and the constant as `offset`.
 A polynomial is a sum of rows with `power(n)` on the same variable, for instance `power(2)` with `coefficient = 3` and `power(3)` with `coefficient = 4` for $3x^2 + 4x^3$.
