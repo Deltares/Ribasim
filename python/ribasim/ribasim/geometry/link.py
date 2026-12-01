@@ -18,7 +18,12 @@ from shapely.geometry import LineString, MultiLineString, Point
 from ribasim.db_utils import _get_db_schema_version
 from ribasim.geometry.node import NodeData
 from ribasim.input_base import SpatialTableModel
-from ribasim.utils import UsedIDs, _concat
+from ribasim.utils import (
+    UsedIDs,
+    _combine_string_chunks,
+    _concat,
+    _line_midpoint_direction,
+)
 from ribasim.validation import (
     can_connect,
     link_neighbor_amount,
@@ -165,7 +170,8 @@ class LinkTable(SpatialTableModel[LinkSchema]):
             link_id = replaced_ids[0] if replaced_ids else self._used_link_ids.new_id()
         elif link_id in self.df.index and link_id not in replaced_ids:
             replaced_ids.append(link_id)
-        df = self.df.drop(index=replaced_ids)
+        # Dropping nothing would still copy the whole table
+        df = self.df.drop(index=replaced_ids) if replaced_ids else self.df
 
         reverse_link_types = set(
             df.loc[
@@ -209,12 +215,14 @@ class LinkTable(SpatialTableModel[LinkSchema]):
         for replaced_id in replaced_ids:
             warnings.warn(f"Replacing link #{replaced_id}", UserWarning, stacklevel=2)
 
+        new_df = _concat([df, table_to_append])
+        _combine_string_chunks(new_df)
         if kwargs:
             # User-provided extra columns go through validation (checks meta_ prefix).
-            self.df = _concat([df, table_to_append])
+            self.df = new_df
         else:
             with self._no_validate():
-                self.df = _concat([df, table_to_append])
+                self.df = new_df
 
         self._used_link_ids.node_ids.difference_update(replaced_ids)
         self._used_link_ids.add(link_id)
@@ -411,21 +419,20 @@ class LinkTable(SpatialTableModel[LinkSchema]):
         if where_observation.any():
             self.df[where_observation].plot(**kwargs_observation)
 
-        # Determine the angle for every caret marker and where to place it.
-        coords, index = shapely.get_coordinates(self.df.geometry, return_index=True)
-        keep = np.diff(index) == 0
-        link_coords = np.stack((coords[:-1, :], coords[1:, :]), axis=1)[keep]
-        x, y = np.mean(link_coords, axis=1).T
-        dx, dy = np.diff(link_coords, axis=1)[:, 0, :].T
-        angle = np.degrees(np.arctan2(dy, dx)) - 90
+        # Place one caret marker halfway along every link, pointing along the link.
+        # The triangle marker (3, 0, 0) points up, so rotate it by direction - 90.
+        geometry = self.df.geometry.to_numpy()
+        has_geometry = ~shapely.is_missing(geometry)
+        x, y, direction = _line_midpoint_direction(geometry[has_geometry])
+        angle = direction - 90
 
-        # Set the color of the marker to match the line.
+        # Set the color of the marker to match the line, one marker per link.
         # Black is default, set color_flow otherwise; then set color_control, color_listen, color_observation.
-        color_index = index[1:][keep]
-        color = np.where(where_flow[color_index], color_flow, "k")
-        color = np.where(where_control[color_index], color_control, color)
-        color = np.where(where_listen[color_index], color_listen, color)
-        color = np.where(where_observation[color_index], color_observation, color)
+        color = np.where(where_flow, color_flow, "k")
+        color = np.where(where_control, color_control, color)
+        color = np.where(where_listen, color_listen, color)
+        color = np.where(where_observation, color_observation, color)
+        color = color[has_geometry]
 
         # A faster alternative may be ax.quiver(). However, getting the scaling
         # right is tedious.
