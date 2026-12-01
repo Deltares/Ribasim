@@ -453,6 +453,19 @@ end
     pump.min_upstream_level[pump_id.idx].u .= 10.0
     @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0, scaling.flow) ==
         (0.0, 0.0)
+
+    # Like in the linearized connector rows, LevelBoundary levels are read at the end of the
+    # allocation timestep, where the LevelBoundary downstream of Outlet #10 is above the Basin
+    outlet_id = NodeID(:Outlet, 10, p_independent)
+    basin_level = Ribasim.get_level(0.0, p, outlet.inflow_link[outlet_id.idx].link[1], 0.0)
+    level_boundary_id = outlet.downstream_level_id[outlet_id.idx]
+    p_independent.level_boundary.level[level_boundary_id.idx] = Ribasim.ConstantInterpolation(
+        [basin_level - 1.0, basin_level + 1.0],
+        [0.0, 43200.0];
+        extrapolation = Ribasim.ConstantExtrapolation,
+    )
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow) ==
+        (0.0, 0.0)
 end
 
 @testitem "Level reduction factors limit the capacity of allocation controlled nodes" begin
@@ -480,7 +493,7 @@ end
         # Evaluate min_upstream_level again
         p.p_mutable.new_time_dependent_cache = true
         return Ribasim.pump_or_outlet_flow(
-            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet, true
+            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet
         )
     end
 
@@ -753,6 +766,13 @@ end
         Ribasim.FEASIBILITY_TOLERANCE
     @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
         Ribasim.FEASIBILITY_TOLERANCE
+
+    # The same holds for a retry without presolve
+    Ribasim.optimize_cold!(problem; presolve = false)
+    @test JuMP.get_attribute(problem, "presolve") == "off"
+    @test JuMP.value(first(x)) >= 0
+    Ribasim.optimize_cold!(problem)
+    @test JuMP.get_attribute(problem, "presolve") == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin
