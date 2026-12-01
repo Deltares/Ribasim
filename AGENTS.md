@@ -62,7 +62,10 @@ Issues and PRs are on https://github.com/Deltares/Ribasim and planned on the [Te
 
   ...
   </details>
+
+  🤖 Generated with <agent>
   ```
 
+  Everything you write on GitHub ends with the 🤖 line, as GitHub shows it under the name of the person you work for.
+
 - Leave out what only mattered during the session, such as local paths, branch names and dead ends.
-- Everything you post on GitHub, including issues, PR descriptions, comments, reviews and review replies, says that an agent wrote it, also when posted from someone's own account. Put it in the visible part, not in the folded details, for example `🤖 Posted by an AI agent (<agent name>)`.
