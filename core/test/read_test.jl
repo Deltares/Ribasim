@@ -585,6 +585,12 @@ end
                 "Can only listen to the flow_rate of a Junction node",
             ),
             (
+                "flow_condition",
+                """UPDATE "DiscreteControl / variable" SET variable = 'foo'""",
+                "Invalid `variable`.",
+                "Unsupported listen variable",
+            ),
+            (
                 "outlet_continuous_control",
                 """DELETE FROM "ContinuousControl / function" WHERE fid = 0""",
                 "Errors encountered when parsing ContinuousControl data.",
