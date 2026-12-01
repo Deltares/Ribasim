@@ -70,7 +70,6 @@ end
 function limit_flow!(integrator, flow, flow_prev, t, user_demand::UserDemand)
     # TODO: The way UserDemand inflow is clamped on main isn't great because it duplicates logic from flow formulation
     # I propose to compute the equal split allocation when allocation is off in a callback
-    # Also enforce outflow = return_factor * ∑ inflow since return factor is constant over timestep
     (; p, dt) = integrator
     (; p_independent, current_basin_properties) = p
     (; basin, allocation, level_difference_threshold) = p_independent
@@ -96,6 +95,7 @@ function limit_flow!(integrator, flow, flow_prev, t, user_demand::UserDemand)
             )
         end
         equal_split = n_links == 0 ? 0.0 : allocated_total / n_links
+        inflow_volume = 0.0
 
         for (k, link_meta) in enumerate(inflow_links)
             inflow_idx = link_offset + k
@@ -125,16 +125,23 @@ function limit_flow!(integrator, flow, flow_prev, t, user_demand::UserDemand)
             end
 
             u_prev = flow_prev.horizontal.user_demand_inflow[inflow_idx]
-            flow.horizontal.user_demand_inflow[inflow_idx] = clamp(
+            u_limited = clamp(
                 flow.horizontal.user_demand_inflow[inflow_idx],
                 u_prev + min_flow_rate * dt,
                 u_prev + max_flow_rate * dt,
             )
+            flow.horizontal.user_demand_inflow[inflow_idx] = u_limited
+            inflow_volume += u_limited - u_prev
         end
-    end
 
-    # The return flow is a state of its own, which the solver can bring slightly below zero
-    @. flow.horizontal.user_demand_outflow = max(flow.horizontal.user_demand_outflow, flow_prev.horizontal.user_demand_outflow)
+        # The return flow is a state of its own, which the solver only brings within its tolerance
+        # of the return factor times the inflow, also below zero. The return factor is constant
+        # over a timestep, so the return flow follows exactly from the limited inflow.
+        itp = user_demand.return_factor[node_idx]
+        return_factor = itp(interpolation_time(itp, p, t))
+        flow.horizontal.user_demand_outflow[node_idx] =
+            flow_prev.horizontal.user_demand_outflow[node_idx] + return_factor * inflow_volume
+    end
     return nothing
 end
 
