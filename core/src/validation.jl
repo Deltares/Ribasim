@@ -28,6 +28,7 @@ neighbortypes(::Val{:junction}) = OrderedSet(
         :outlet,
         :user_demand,
         :terminal,
+        :level_boundary,
     )
 )
 neighbortypes(::Val{:flow_boundary}) =
@@ -83,7 +84,10 @@ n_neighbor_bounds_flow(::Val{:FlowBoundary}) = n_neighbor_bounds(0, 0, 1, 1)
 n_neighbor_bounds_flow(::Val{:Pump}) = n_neighbor_bounds(1, 1, 1, 1)
 n_neighbor_bounds_flow(::Val{:Outlet}) = n_neighbor_bounds(1, 1, 1, 1)
 n_neighbor_bounds_flow(::Val{:Terminal}) = n_neighbor_bounds(1, M, 0, 0)
-n_neighbor_bounds_flow(::Val{:Junction}) = n_neighbor_bounds(1, M, 1, M)
+# The required links of a Junction depend on its group, see `valid_junction_group`: in a group
+# with exactly one Basin a Junction may have only inflows or only outflows. These bounds also
+# generate the Python validation, which runs before the Junction groups are simplified.
+n_neighbor_bounds_flow(::Val{:Junction}) = n_neighbor_bounds(0, M, 0, M)
 n_neighbor_bounds_flow(::Val{:PidControl}) = n_neighbor_bounds(0, 0, 0, 0)
 n_neighbor_bounds_flow(::Val{:ContinuousControl}) = n_neighbor_bounds(0, 0, 0, 0)
 n_neighbor_bounds_flow(::Val{:DiscreteControl}) = n_neighbor_bounds(0, 0, 0, 0)
@@ -198,6 +202,8 @@ sort_key(::Type{Schema.Basin.Subgrid}) = (:subgrid_id, :basin_level)
 sort_key(::Type{Schema.Basin.SubgridTime}) = (:subgrid_id, :time, :basin_level)
 sort_key(::Type{Schema.Basin.Time}) = (:node_id, :time)
 
+sort_key(::Type{Schema.Junction.Static}) = (:node_id, :to_node_id)
+
 sort_key(::Type{Schema.ContinuousControl.Function}) = (:node_id, :input)
 sort_key(::Type{Schema.ContinuousControl.Variable}) = (:node_id, :listen_node_id, :variable)
 
@@ -237,7 +243,6 @@ sort_key(::Type{Schema.Pump.Time}) = (:node_id, :time)
 sort_key(::Type{Schema.TabulatedRatingCurve.Static}) = (:node_id, :control_state, :level)
 sort_key(::Type{Schema.TabulatedRatingCurve.Time}) = (:node_id, :time, :level)
 
-sort_key(::Type{Schema.UserDemand.Concentration}) = (:node_id, :substance, :time)
 sort_key(::Type{Schema.UserDemand.Static}) = (:node_id, :demand_priority)
 sort_key(::Type{Schema.UserDemand.Time}) = (:node_id, :demand_priority, :time)
 
@@ -293,22 +298,54 @@ function valid_unique_rows(table::StructVector{T})::Bool where {T <: Table}
 end
 
 """
-Check that the return_factor and min_level of each UserDemand node are the same for all its
-demand priorities (at the same time), since they cannot differ per demand priority.
+Check that the return_factor of each UserDemand node is between 0 and 1, and that its
+return_factor and min_level are the same for all its demand priorities (at the same time),
+since they cannot differ per demand priority.
 """
 function valid_user_demand_parameters(
         table::StructVector{T},
     )::Bool where {T <: Union{Schema.UserDemand.Static, Schema.UserDemand.Time}}
     errors = false
     for node_group in IterTools.groupby(row -> row.node_id, table)
-        parameters = Dict{Union{Nothing, DateTime}, Tuple{Float64, Float64}}()
+        parameters = Dict{Union{Nothing, DateTime}, Tuple{Float64, Union{Float64, Missing}}}()
         for row in node_group
             time = T <: Schema.UserDemand.Time ? row.time : nothing
+            if !(0 <= row.return_factor <= 1)
+                @error "The return_factor of UserDemand #$(row.node_id) must be between 0 and 1, got $(row.return_factor)."
+                errors = true
+                break
+            end
             row_parameters = (row.return_factor, row.min_level)
             if !isequal(get!(parameters, time, row_parameters), row_parameters)
                 @error "The return_factor and min_level of UserDemand #$(row.node_id) must be the same for all demand priorities."
                 errors = true
                 break
+            end
+        end
+    end
+    return !errors
+end
+
+"""
+Check that the min_level of a UserDemand is not below the bottom of the Basin(s) it abstracts
+from. The reduction of the abstraction for low storage works from the bottom, so a lower
+min_level would never be reached, which is more likely a mistake than intended. An empty
+min_level, which means no minimum level, is read as -Inf and passes.
+"""
+function valid_user_demand_min_level_above_bottom(
+        user_demand::UserDemand,
+        basin::Basin,
+    )::Bool
+    errors = false
+    for (id, inflow_links, min_level) in
+        zip(user_demand.node_id, user_demand.inflow_links, user_demand.min_level)
+        for link_metadata in inflow_links
+            id_in = link_metadata.link[1]
+            id_in.is_basin || continue
+            basin_bottom_level = basin_bottom(basin, id_in)
+            if -Inf < min_level < basin_bottom_level
+                @error "The min_level of $id is below the bottom of source $id_in. Set it at or above the bottom, or leave it empty for no minimum level." min_level basin_bottom_level
+                errors = true
             end
         end
     end
@@ -321,6 +358,15 @@ function valid_config(config::Config)::Bool
     if config.starttime >= config.endtime
         errors = true
         @error "The model starttime must be before the endtime."
+    end
+
+    (; reduced_implicit_solve) = config.solver
+    if !isnothing(reduced_implicit_solve) &&
+            reduced_implicit_solve &&
+            !use_reduced_implicit_solve(config.solver)
+        errors = true
+        @error "The reduced implicit solve is not supported by solver algorithm \
+            $(config.solver.algorithm), only by $(join(reduced_implicit_solve_algorithms(), ", "))."
     end
 
     (; intervention_interval, dt, dtmin, dtmax, reltol_linearization) = config.allocation
@@ -345,6 +391,24 @@ function valid_config(config::Config)::Bool
     if !isnothing(dt) && !(dt > 0)
         errors = true
         @error "The fixed allocation timestep dt must be positive." dt
+    end
+
+    valid_results_config(config.results) || (errors = true)
+
+    return !errors
+end
+
+function valid_results_config(results::Results)::Bool
+    errors = false
+    (; compression_level, significant_bits) = results
+
+    if !(0 <= compression_level <= 9)
+        errors = true
+        @error "The results compression_level must be between 0 and 9." compression_level
+    end
+    if !(0 <= significant_bits <= 52)
+        errors = true
+        @error "The results significant_bits must be between 1 and 52, or 0 to disable quantization." significant_bits
     end
 
     return !errors
@@ -387,6 +451,51 @@ function valid_links(graph::MetaGraph)::Bool
             errors = true
             @error "Cannot connect a $type_src to a $type_dst." id_src id_dst
         end
+    end
+    return !errors
+end
+
+"""
+Test whether a connected group of Junctions has the links it needs. The Junctions must form a
+tree, together with the Basin if the group has exactly one Basin as a neighbor. Such a group
+connects each other neighbor to that Basin, so each of its Junctions needs at least two links.
+Otherwise a Junction connects its upstream with its downstream nodes, so it needs both.
+"""
+function valid_junction_group(
+        graph::MetaGraph,
+        group::Vector{NodeID},
+        basin_ids::Vector{NodeID},
+    )::Bool
+    errors = false
+    has_one_basin = length(basin_ids) == 1
+    n_tree_links = 0
+    for junction_id in group
+        n_in = 0
+        n_out = 0
+        for neighbor in inflow_ids(graph, junction_id)
+            n_in += 1
+            n_tree_links +=
+                is_plain_junction(neighbor) ||
+                (has_one_basin && neighbor.type == NodeType.Basin)
+        end
+        for neighbor in outflow_ids(graph, junction_id)
+            n_out += 1
+            n_tree_links += has_one_basin && neighbor.type == NodeType.Basin
+        end
+        if has_one_basin
+            if n_in + n_out < 2
+                errors = true
+                @error "$junction_id must have at least 2 flow links (got $(n_in + n_out))."
+            end
+        elseif n_in < 1 || n_out < 1
+            errors = true
+            @error "$junction_id must have at least 1 flow inneighbor and 1 flow outneighbor (got $n_in and $n_out), since its Junction group does not have exactly one Basin as a neighbor."
+        end
+    end
+    # A tree has one link less than nodes, and each link is counted once
+    if n_tree_links != length(group) + has_one_basin - 1
+        errors = true
+        @error "The links of a Junction group must form a tree, without cycles." basin_ids group
     end
     return !errors
 end
@@ -526,27 +635,20 @@ end
 
 """
 Validate the entries for a single subgrid element.
+
+The subgrid levels can repeat, since the h(h) relation can have flat segments, for instance
+for an element with a bed level above the lowest Basin level. The Basin levels, at which
+the relation is interpolated, must be unique, which is checked as part of the table row
+uniqueness validation.
 """
 function valid_subgrid(
         subgrid_id::Int32,
         node_id::Int32,
         node_to_basin::Dict{Int32, NodeID},
-        basin_level::Vector{Float64},
-        subgrid_level::Vector{Float64},
     )::Bool
-    errors = false
-
-    if !(node_id in keys(node_to_basin))
-        errors = true
-        @error "The node_id of the Basin / subgrid does not exist." node_id subgrid_id
-    end
-
-    if !allunique(subgrid_level)
-        errors = true
-        @error "Basin / subgrid subgrid_id $(subgrid_id) has repeated element levels, this cannot be interpolated."
-    end
-
-    return !errors
+    valid = node_id in keys(node_to_basin)
+    valid || @error "The node_id of the Basin / subgrid does not exist." node_id subgrid_id
+    return valid
 end
 
 function valid_demand(
@@ -579,7 +681,7 @@ function valid_min_upstream_level!(
     for (id, min_upstream_level) in zip(node.node_id, node.min_upstream_level)
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             if all(==(-Inf), min_upstream_level.u)
                 min_upstream_level.u .= basin_bottom_level
             elseif minimum(min_upstream_level.u) < basin_bottom_level
@@ -641,7 +743,7 @@ function valid_tabulated_curve_level(
         )
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             # for the complete timeseries this needs to hold
             for interpolation_index in index_lookup.u
                 qh = tabulated_rating_curve.interpolations[interpolation_index]
@@ -663,11 +765,11 @@ function incomplete_subnetwork(
     )::Bool
     errors = false
 
-    # analyze the subnetwork without junctions
+    # analyze the subnetwork without the Junction nodes that were removed from the graph
     node_ids_without_junctions = OrderedDict{Int32, OrderedSet{NodeID}}()
     for (subnetwork_id, node_ids_in_subnetwork) in node_ids
         node_ids_without_junctions[subnetwork_id] =
-            OrderedSet(filter(x -> x.type != NodeType.Junction, node_ids_in_subnetwork))
+            OrderedSet(filter(!is_plain_junction, node_ids_in_subnetwork))
     end
 
 
@@ -706,6 +808,76 @@ function valid_n_neighbors(graph::MetaGraph)::Bool
         errors |= !valid_n_neighbors(node_type, graph)
     end
 
+    errors |= !valid_junction_connectivity(graph)
+
+    return !errors
+end
+
+"""
+Validate the connectivity of the Junction nodes that divide the flow or supply a UserDemand
+(the routed Junction nodes, which have rows in `Junction / static`), and of the UserDemand nodes
+that abstract from them. The other Junction nodes were removed from the graph already.
+"""
+function valid_junction_connectivity(graph)
+    errors = false
+    source_types = (
+        NodeType.Pump,
+        NodeType.Outlet,
+        NodeType.TabulatedRatingCurve,
+        NodeType.FlowBoundary,
+        NodeType.UserDemand,
+    )
+    target_types =
+        (NodeType.Basin, NodeType.LevelBoundary, NodeType.Terminal, NodeType.UserDemand)
+
+    for id in labels(graph)
+        if id.type == NodeType.UserDemand
+            n_routed_in = 0
+            n_other_in = 0
+            for inflow_id in inflow_ids(graph, id)
+                if inflow_id.is_routed
+                    n_routed_in += 1
+                else
+                    n_other_in += 1
+                end
+            end
+            if !iszero(n_routed_in) && (n_routed_in + n_other_in > 1)
+                @error "$id must have either one or more Basin inflow links, or exactly one inflow link from a Junction that divides the flow or supplies a UserDemand."
+                errors = true
+            end
+        elseif id.is_routed
+            n_user_demand_out = 0
+            n_other_out = 0
+            for outflow_id in outflow_ids(graph, id)
+                if outflow_id.type == NodeType.UserDemand
+                    n_user_demand_out += 1
+                elseif outflow_id.is_routed || outflow_id.type in target_types
+                    n_other_out += 1
+                else
+                    @error "$id divides the flow or supplies a UserDemand, so it cannot flow into $outflow_id: it has no level, and it can only flow into Basin, LevelBoundary, Terminal, UserDemand or Junction nodes."
+                    errors = true
+                end
+            end
+            for inflow_id in inflow_ids(graph, id)
+                if !(inflow_id.is_routed || inflow_id.type in source_types)
+                    @error "$id divides the flow or supplies a UserDemand, so its inflow must come from a Pump, Outlet, TabulatedRatingCurve, FlowBoundary, UserDemand or such a Junction, not from $inflow_id."
+                    errors = true
+                end
+            end
+            if isempty(inflow_ids(graph, id))
+                @error "$id has rows in Junction / static but no inflow link."
+                errors = true
+            end
+            if n_user_demand_out > 1
+                @error "$id cannot have more than one UserDemand outflow."
+                errors = true
+            elseif iszero(n_other_out)
+                @error "$id cannot only flow out into a UserDemand node, the remainder flow needs somewhere to go."
+                errors = true
+            end
+        end
+    end
+
     return !errors
 end
 
@@ -713,7 +885,6 @@ function valid_n_neighbors(node_name::Symbol, graph::MetaGraph)::Bool
     node_type = NodeType.T(node_name)
 
     errors = false
-    # return !errors
     for node_id in labels(graph)
         node_id.type == node_type || continue
         # listen links are not part of the graph, only validated in python
@@ -924,6 +1095,7 @@ end
 Validates the initialisation of basins. Each basin at least need a level-area or level-storage relationship.
 We recommend to initialise all basins in the same way, which can be level-area, level-storage or both.
 If basins diverge from this recommendation we log info about it for the modeler.
+Returns whether the profiles are valid.
 """
 function validate_consistent_basin_initialization(
         profiles::StructVector{Schema.Basin.Profile},
@@ -998,7 +1170,7 @@ function validate_consistent_basin_initialization(
         end
     end
 
-    return errors
+    return !errors
 end
 
 function invalid_nested_interpolation_times(

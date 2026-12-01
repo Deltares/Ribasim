@@ -32,9 +32,10 @@ STYLE_DIR = Path(__file__).parent / "styles"
 class Table:
     """Base class for Ribasim input layers."""
 
-    def __init__(self, input_type: str, path: Path):
+    def __init__(self, input_type: str, path: Path, save_style: bool = False):
         self.input_type = input_type
         self._path = path
+        self._save_style = save_style
 
     @property
     def labels(self) -> Any:
@@ -44,10 +45,10 @@ class Table:
         self.layer = QgsVectorLayer(
             f"{self._path}|layername={self.input_type}", self.input_type
         )
-        # Load style from database if exists, otherwise load and save default qml style
+        # Load style from database if exists, otherwise load default qml style, and save
+        # it if the GeoPackage has no styles yet, see `load_nodes_from_geopackage`.
         _, success = self.layer.loadDefaultStyle()
-        if not success:
-            self.load_default_style()
+        if not success and self.load_default_style() and self._save_style:
             self.save_style()
 
         return self.layer
@@ -59,9 +60,12 @@ class Table:
     def stylename(self) -> str:
         return f"{self.input_type.replace(' / ', '_')}Style"
 
-    def load_default_style(self):
+    def load_default_style(self) -> bool:
         fn = STYLE_DIR / f"{self.stylename()}.qml"
-        self.layer.loadNamedStyle(str(fn))
+        if not fn.exists():
+            return False
+        _, success = self.layer.loadNamedStyle(str(fn))
+        return success
 
     def save_style(self):
         self.layer.saveStyleToDatabase(self.stylename(), "", True, "")
@@ -92,6 +96,7 @@ tables = {
     "FlowBoundary / area",
     "FlowDemand / static",
     "FlowDemand / time",
+    "Junction / static",
     "LevelBoundary / concentration",
     "LevelBoundary / static",
     "LevelBoundary / time",
@@ -108,7 +113,6 @@ tables = {
     "Pump / time",
     "TabulatedRatingCurve / static",
     "TabulatedRatingCurve / time",
-    "UserDemand / concentration",
     "UserDemand / static",
     "UserDemand / time",
 }
@@ -117,8 +121,12 @@ tables = {
 def load_nodes_from_geopackage(path: Path) -> dict[str, Table]:
     # List the names in the geopackage
     gpkg_names = geopackage.layers(path)
+    # Save the default styles only to a GeoPackage without styles, as Ribasim Python
+    # writes the styles it has. Writing puts the GeoPackage in WAL mode, and the WAL
+    # files that QGIS keeps next to it would corrupt a model written over it.
+    save_style = not geopackage.has_styles(path)
     nodes = {}
     for layername in gpkg_names:
         if layername in tables:
-            nodes[layername] = Table(layername, path)
+            nodes[layername] = Table(layername, path, save_style)
     return nodes

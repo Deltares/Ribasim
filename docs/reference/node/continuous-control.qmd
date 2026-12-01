@@ -9,8 +9,8 @@ The `ContinuousControl` node allows for fine control of a controllable property 
 2. Define a piecewise linear function by providing datapoints which get interpolated. The controlled parameter is then set to the outcome of this function given the value of the compound variable.
 
 :::{.callout-note}
-Having `ContinuousControl` nodes depend on eachother or `PidControl` nodes does *not* work.
-For instance, if one `ContinuousControl` node sets the flow rate of a pump, this flow rate cannot be used as the input of another `ContinuousControl` node. This will not throw an error but will produce incorrect results.
+A `ContinuousControl` node can listen to a flow that is set by another `ContinuousControl` or `PidControl` node, also via a [Junction](/reference/node/junction.qmd): the listened flow is computed first.
+A circular dependency, for instance two `ContinuousControl` nodes that listen to the flow the other one sets, is an error.
 :::
 
 # Tables
@@ -49,7 +49,7 @@ table_from_schema(
     Ribasim.Schema.ContinuousControl.Variable;
     restrictions = Dict(
         :compound_variable_id => "empty for the compound variable the node listens to, otherwise the ID of a compound variable that other rows refer to",
-        :listen_node_id => "cannot be a Junction, required unless `variable` is `compound_variable.<id>`, then it must be empty",
+        :listen_node_id => "a Junction only with variable \"flow_rate\", required unless `variable` is `compound_variable.<id>`, then it must be empty",
         :variable => "must be \"level\", \"flow_rate\" or `compound_variable.<id>` with the `compound_variable_id` of another compound variable of this node, not creating a cycle",
         :look_ahead => "only on transient boundary conditions, non-negative",
         :function => "must be \"identity\", \"exponential\", \"inverse\", \"power(n)\" with `n` an integer, or \"sin\"; the argument must be in the domain of the function",
@@ -202,3 +202,8 @@ continuous_control.Function(
 ```
 
 Compound variables can be nested to any depth, but not refer to themselves, directly or indirectly.
+
+# Behavior in allocation
+
+[Allocation](/concept/allocation.qmd) assumes that the flow rate that this node sets on a Pump or Outlet stays the same until the next intervention time, set by `intervention_interval` in the [allocation settings](/reference/usage.qmd#sec-allocation-settings).
+Since a ContinuousControl node changes the flow rate continuously, the simulated flows can differ from what allocation planned.

@@ -234,7 +234,7 @@ table_from_schema(
     Ribasim.Schema.DiscreteControl.Variable;
     restrictions = Dict(
         :compound_variable_id => "groups the rows of one compound variable, which the conditions refer to",
-        :listen_node_id => "cannot be a Junction, required unless `variable` is `compound_variable.<id>`, then it must be empty",
+        :listen_node_id => "a Junction only with variable `flow_rate`, required unless `variable` is `compound_variable.<id>`, then it must be empty",
         :variable => "must be `level`, `storage`, `flow_rate`, `concentration.<substance>`, `concentration_external.<substance>` or `compound_variable.<id>` with the `compound_variable_id` of another compound variable of this node, not creating a cycle",
         :look_ahead => "only on transient boundary conditions, non-negative",
         :function => "must be `identity`, `exponential`, `inverse`, `power(n)` with `n` an integer, or `sin`; the argument must be in the domain of the function",
@@ -250,6 +250,7 @@ These variables can be listened to:
 - The flow rate through one of these node types: Pump, Outlet, TabulatedRatingCurve, LinearResistance, ManningResistance
 - The inflow rate of a UserDemand
 - The flow rate of a FlowBoundary (supports look ahead)
+- The flow rate of a [Junction](/reference/node/junction.qmd#equations)
 - The concentration of a substance in a Basin, with variable `concentration.<substance>`, e.g. `concentration.Cl`
 - The external concentration of a substance in a Basin, with variable `concentration_external.<substance>`, as given in the [`Basin / concentration_external`](/reference/node/basin.qmd#concentration-external) table
 
@@ -519,3 +520,9 @@ discrete_control.Logic(
 ```
 
 Compound variables can be nested to any depth, but not refer to themselves, directly or indirectly.
+
+# Behavior in allocation
+
+[Allocation](/concept/allocation.qmd) uses the parameters that DiscreteControl has set at the moment allocation runs, at each intervention time.
+It cannot foresee that DiscreteControl changes them before the next intervention time, set by `intervention_interval` in the [allocation settings](/reference/usage.qmd#sec-allocation-settings), so after such a change the simulated flows can differ from what allocation planned.
+Since `allocation_controlled` of a Pump, Outlet or TabulatedRatingCurve can differ per control state, DiscreteControl can switch allocation control of these nodes on and off.
