@@ -1284,8 +1284,8 @@ demand_interpolation: Timeseries interpolation objects for demands
 demand_from_timeseries: If false the demand comes from the BMI or is fixed
 allocated: water flux currently allocated to UserDemand per demand priority (node_idx, demand_priority_idx)
 return_factor: the factor in [0,1] of how much of the abstracted water is given back to the system
-min_level: The level of the source Basin below which the UserDemand does not abstract
-    (not applied to inflow from Junction nodes, which have no level)
+min_level: The level of the source Basin below which the UserDemand does not abstract,
+    -Inf if the input leaves it empty (not applied to inflow from Junction nodes, which have no level)
 cumulative_inflow: The summed inflow since the start of the simulation
 in_routed_subgraph: whether the UserDemand node is part of one of the Junction subgraphs,
     in which case its flows are computed in `formulate_junction_flow!`

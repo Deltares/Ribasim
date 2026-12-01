@@ -1518,8 +1518,10 @@ function connector_flow_capacity_bounds(
             lower = max(0.0, min_flow_rate(t), min_flow_rate(t + Δt_allocation))
             upper = min(max_flow_rate(t), max_flow_rate(t + Δt_allocation))
             # The physical layer applies the level based reduction factors after clamping
-            # to these bounds, so allocation cannot realize more than this
-            factor = level_reduction_factor(node, node_id, p, t)
+            # to these bounds, so allocation cannot realize more than this. Like in the
+            # linearized connector rows, LevelBoundary levels are read at the end of the
+            # timestep, while Basin levels are those at its start.
+            factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
             # Treat what is left of the capacity as closed when it is negligible
             if factor < 1 && factor * upper < MIN_SCALED_CAPACITY * scaling_flow
                 return (0.0, 0.0)

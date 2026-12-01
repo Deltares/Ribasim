@@ -453,6 +453,19 @@ end
     pump.min_upstream_level[pump_id.idx].u .= 10.0
     @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0, scaling.flow) ==
         (0.0, 0.0)
+
+    # Like in the linearized connector rows, LevelBoundary levels are read at the end of the
+    # allocation timestep, where the LevelBoundary downstream of Outlet #10 is above the Basin
+    outlet_id = NodeID(:Outlet, 10, p_independent)
+    basin_level = Ribasim.get_level(0.0, p, outlet.inflow_link[outlet_id.idx].link[1], 0.0)
+    level_boundary_id = outlet.downstream_level_id[outlet_id.idx]
+    p_independent.level_boundary.level[level_boundary_id.idx] = Ribasim.ConstantInterpolation(
+        [basin_level - 1.0, basin_level + 1.0],
+        [0.0, 43200.0];
+        extrapolation = Ribasim.ConstantExtrapolation,
+    )
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow) ==
+        (0.0, 0.0)
 end
 
 @testitem "Level reduction factors limit the capacity of allocation controlled nodes" begin

@@ -852,21 +852,21 @@ end
         "The return_factor of UserDemand #4 must be between 0 and 1, got -0.1."
 end
 
-@testitem "UserDemand min_level required for Basin inflow" begin
-    using Logging
+@testitem "UserDemand without min_level" begin
+    using DataFrames: DataFrame
 
     toml_path = normpath(
         @__DIR__,
-        "../../generated_testmodels/invalid_user_demand_missing_min_level/ribasim.toml",
+        "../../generated_testmodels/user_demand_without_min_level/ribasim.toml",
     )
     @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
 
-    logger = TestLogger()
-    with_logger(logger) do
-        @test_throws "Errors encountered when parsing UserDemand data." Ribasim.Model(toml_path)
-    end
-    @test [string(log.message) for log in logger.logs if log.level == Logging.Error] ==
-        ["UserDemand #2 abstracts from a Basin, so a min_level must be provided."]
+    # Without a minimum level only the low storage reduction stops the abstraction,
+    # so the Basin is drained to near its bottom of 0.0
+    level = DataFrame(Ribasim.basin_data(model)).level
+    @test last(level) < model.config.solver.depth_threshold
 end
 
 @testitem "UserDemand min_level above Basin bottom" begin
@@ -889,7 +889,7 @@ end
     @test length(logger.logs) == 1
     @test logger.logs[1].level == Error
     @test logger.logs[1].message ==
-        "Minimum level of UserDemand #2 is lower than bottom of source Basin #1"
+        "The min_level of UserDemand #2 is below the bottom of source Basin #1. Set it at or above the bottom, or leave it empty for no minimum level."
 end
 
 @testitem "Node table validation" begin
