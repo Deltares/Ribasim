@@ -43,6 +43,7 @@ When a change may affect the allocation problems, delete `generated_testmodels/`
 - The root `Project.toml` is the Julia development environment (`--project`, used by `utils/` scripts); `core/Project.toml` is the Ribasim package (`--project=core`).
 - Avoid heap allocations at simulation time: allocate memory at model initialization and compute in place.
 - Avoid type instabilities in the Julia simulation code; the core is compiled into a shared library.
+- Give struct fields default values constructed from earlier fields (`@kwdef`), rather than writing separate constructor functions.
 - Adding a node type touches Julia, Python, QGIS and the docs; follow `docs/dev/addnode.qmd`.
 - User-facing changes get an entry in `docs/changelog.qmd`.
 - Comments explain why, not what.
