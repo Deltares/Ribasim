@@ -673,6 +673,7 @@ function TabulatedRatingCurve(db::DB, config::Config, graph::MetaGraph)
 
     errors && error("Errors occurred when parsing TabulatedRatingCurve data.")
 
+    set_rating_curve_tables!(rating_curve)
     return rating_curve
 end
 
@@ -1036,6 +1037,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     errors && error("Errors encountered when parsing Basin data.")
 
     areas, levels, storage, node_ids = interpolate_basin_profile!(basin, profiles)
+    set_basin_profiles!(basin)
 
     if config.logging.verbosity == Debug
         dir = joinpath(config.dir, config.results_dir)
@@ -1127,9 +1129,14 @@ function CompoundVariable(
         end
         # Placeholder until actual ref is known
         variable = row.variable
+        type = listen_variable_type(variable)
+        if isnothing(type)
+            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance> and concentration_external.<substance>" listen_node_id node_id variable
+            error("Invalid `variable`.")
+        end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
-        subvariable = SubVariable(listen_node_id, variable, weight, look_ahead)
+        subvariable = SubVariable(; listen_node_id, variable, weight, look_ahead, type)
         push!(subvariables, subvariable)
     end
 
@@ -1143,6 +1150,9 @@ function CompoundVariable(
         cyclic_time;
         field = :threshold_low,
     )
+    constant_value(itp) = is_constant_in_time(itp) ? first(itp.u) : NaN
+    append!(compound_variable.threshold_high_value, constant_value.(threshold_high))
+    append!(compound_variable.threshold_low_value, constant_value.(threshold_low))
     return compound_variable
 end
 
