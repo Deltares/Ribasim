@@ -968,28 +968,28 @@ function compound_variable_value(
             basin.concentration_data.concentration_state[var_idx, listen_node_id.idx]
         end
 
-        value += subvariable.coefficient *
-            apply_function(subvariable, weight * sub_value + subvariable.offset)
+        term = weight * sub_value
+        value += subvariable.plain ? term : apply_function(subvariable, term)
     end
     return value
 end
 
-"Apply the function of a subvariable to the weighted variable plus offset."
+"The term `coefficient * f(x + offset)` of a subvariable, where `x` is the weighted variable."
 function apply_function(subvariable::SubVariable, x)
-    (; func, power) = subvariable
-    return if func === :identity
+    (; func, power, coefficient, offset) = subvariable
+    x += offset
+    y = if func == VariableFunction.Identity
         x
-    elseif func === :exponential
+    elseif func == VariableFunction.Exponential
         exp(x)
-    elseif func === :inverse
+    elseif func == VariableFunction.Inverse
         inv(x)
-    elseif func === :power
+    elseif func == VariableFunction.Power
         x^power
-    elseif func === :sin
+    else # func == VariableFunction.Sin
         sin(x)
-    else
-        error("Unsupported function $func.")
     end
+    return coefficient * y
 end
 
 function set_control_params!(p::Parameters, node_id::NodeID, control_state::String)::Nothing

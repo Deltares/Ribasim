@@ -257,8 +257,8 @@ end
 
 @testitem "Compound variable functions and nesting" begin
     using StructArrays: StructVector
-    using Ribasim: CompoundVariable, NodeID, NodeType, Schema, compound_variable_value,
-        parse_subvariable_function
+    using Ribasim: CompoundVariable, NodeID, NodeType, Schema, VariableFunction,
+        compound_variable_value, parse_subvariable_function
 
     toml_path = normpath(
         @__DIR__,
@@ -292,9 +292,9 @@ end
     @test_throws ErrorException parse_compound(3)
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
-    @test parse_subvariable_function("identity", node_id) == (:identity, 1)
-    @test parse_subvariable_function("sin", node_id) == (:sin, 1)
-    @test parse_subvariable_function("power(-2)", node_id) == (:power, -2)
+    @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1)
+    @test parse_subvariable_function("sin", node_id) == (VariableFunction.Sin, 1)
+    @test parse_subvariable_function("power(-2)", node_id) == (VariableFunction.Power, -2)
     @test_throws ErrorException parse_subvariable_function("power(1.5)", node_id)
     @test_throws ErrorException parse_subvariable_function("cos", node_id)
 end

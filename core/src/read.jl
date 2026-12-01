@@ -1103,19 +1103,23 @@ end
 
 """
 Parse the `function` of a subvariable, one of "identity", "exponential", "inverse",
-"sin" or "power(n)" with n an integer. Returns the function as a Symbol and the power.
+"sin" or "power(n)" with n an integer. Returns the function and the power.
 """
-function parse_subvariable_function(name::AbstractString, node_id::NodeID)::Tuple{Symbol, Int}
+function parse_subvariable_function(
+        name::AbstractString,
+        node_id::NodeID,
+    )::Tuple{VariableFunction.T, Int}
     name = strip(name)
-    if name in ("identity", "exponential", "inverse", "sin")
-        return Symbol(name), 1
-    end
+    name == "identity" && return VariableFunction.Identity, 1
+    name == "exponential" && return VariableFunction.Exponential, 1
+    name == "inverse" && return VariableFunction.Inverse, 1
+    name == "sin" && return VariableFunction.Sin, 1
     m = match(r"^power\(\s*([+-]?\d+)\s*\)$", name)
     if isnothing(m)
         @error "Unsupported variable function `$name` for $node_id, must be \"identity\", \"exponential\", \"inverse\", \"power(integer)\" or \"sin\"."
         error("Invalid `function`.")
     end
-    return :power, parse(Int, only(m.captures))
+    return VariableFunction.Power, parse(Int, only(m.captures))
 end
 
 """
@@ -1136,13 +1140,14 @@ function CompoundVariable(
     node_id =
         NodeID(node_type, only(unique(variables_compound_variable.node_id)), node_ids_all)
 
-    # Only numbered compound variables participate in cycle detection.
-    compound_variable_id = first(variables_compound_variable).compound_variable_id
-    stack = copy(stack)
-    !ismissing(compound_variable_id) && push!(stack, compound_variable_id)
-
-    compound_variable = CompoundVariable(; node_id)
-    (; subvariables, nested, threshold_high, threshold_low) = compound_variable
+    # Most compound variables do not refer to others. Those share one empty vector, since
+    # every object that is allocated here spreads the data of the control nodes in memory.
+    has_nested = any(startswith(NESTED_VARIABLE_PREFIX), variables_compound_variable.variable)
+    nested = has_nested ? CompoundVariable[] : NO_NESTED_COMPOUND_VARIABLES
+    compound_variable = CompoundVariable(; node_id, nested)
+    (; subvariables, threshold_high, threshold_low) = compound_variable
+    # Without this the first push! reserves space for 4 subvariables, where most have 1
+    sizehint!(subvariables, length(variables_compound_variable))
 
     # Each row defines a subvariable
     for row in variables_compound_variable
@@ -1183,7 +1188,12 @@ function CompoundVariable(
             if isnothing(nested_id) || !haskey(definitions, nested_id)
                 @error "Variable refers to a compound variable that is not defined." node_id variable
                 error("Invalid `variable`.")
-            elseif nested_id in stack
+            end
+            # Only numbered compound variables can be referred to, so only those are in the stack
+            compound_variable_id = first(variables_compound_variable).compound_variable_id
+            stack_nested =
+                ismissing(compound_variable_id) ? stack : vcat(stack, compound_variable_id)
+            if nested_id in stack_nested
                 @error "Compound variables refer to each other in a cycle." node_id variable
                 error("Invalid `variable`.")
             end
@@ -1194,7 +1204,7 @@ function CompoundVariable(
                     node_type,
                     node_ids_all;
                     definitions,
-                    stack,
+                    stack = stack_nested,
                 ),
             )
             nested_idx = length(nested)

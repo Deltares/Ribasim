@@ -1147,30 +1147,56 @@ const TimeDependentCache{T} = @NamedTuple{
 
 @enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable
 
+"The function f of a term of a compound variable"
+@enumx VariableFunction Identity Exponential Inverse Power Sin
+
 """
 A term of a compound variable: `coefficient * f(weight * variable + offset)`.
 listen_node_id: The node the variable is obtained from, or the listening node itself for a nested compound variable
 variable: The name of the variable
 weight: Factor multiplying the variable inside f
 look_ahead: Look ahead in time for time series variables
-func: The function f, one of :identity, :exponential, :inverse, :power, :sin
-power: The exponent for f = :power
+type: The type of `variable`, to not compare strings when evaluating the subvariable
+plain: Whether the term is `weight * variable`, as it is without `function`, `coefficient` and `offset`
+func: The function f
+nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
+power: The exponent for f = Power
 coefficient: Factor multiplying the outcome of f
 offset: Constant added to the weighted variable inside f
-nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
-type: The type of `variable`, to not compare strings when evaluating the subvariable
+
+Models can have many thousands of plain terms. Evaluating those only reads the fields up to
+`plain`, which fit in one cache line, so they are as fast as before the terms got a function.
 """
-@kwdef struct SubVariable
+struct SubVariable
     listen_node_id::NodeID
     variable::String
     weight::Float64
     look_ahead::Float64
-    func::Symbol = :identity
-    power::Int = 1
-    coefficient::Float64 = 1.0
-    offset::Float64 = 0.0
-    nested::Int = 0
-    type::ListenVariableType.T = listen_variable_type(variable)
+    type::ListenVariableType.T
+    plain::Bool
+    func::VariableFunction.T
+    nested::Int32
+    power::Int
+    coefficient::Float64
+    offset::Float64
+end
+
+function SubVariable(;
+        listen_node_id,
+        variable,
+        weight,
+        look_ahead,
+        type = listen_variable_type(variable),
+        func = VariableFunction.Identity,
+        nested = 0,
+        power = 1,
+        coefficient = 1.0,
+        offset = 0.0,
+    )
+    plain = func == VariableFunction.Identity && isone(coefficient) && iszero(offset)
+    return SubVariable(
+        listen_node_id, variable, weight, look_ahead, type, plain, func, nested, power, coefficient, offset,
+    )
 end
 
 "Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
@@ -1199,7 +1225,6 @@ end
 The data for a single compound variable for DiscreteControl.
 node_id:: The ID of the DiscreteControl that listens to this variable
 subvariables: data for one single subvariable
-nested: the compound variables that subvariables refer to, see `SubVariable.nested`
 threshold_high: the thresholds this compound variable will be
     compared against when the condition in the previous timestep is false
 threshold_low: the thresholds this compound variable will be
@@ -1208,13 +1233,18 @@ threshold_low: the thresholds this compound variable will be
 @kwdef struct CompoundVariable
     node_id::NodeID
     subvariables::Vector{SubVariable} = SubVariable[]
-    nested::Vector{CompoundVariable} = CompoundVariable[]
     threshold_high::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     threshold_low::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     # The thresholds that are constant in time, NaN for those that vary in time
     threshold_high_value::Vector{Float64} = Float64[]
     threshold_low_value::Vector{Float64} = Float64[]
+    # The compound variables that subvariables refer to, see `SubVariable.nested`. This comes
+    # last to keep the fields above, which every evaluation reads, in one cache line.
+    nested::Vector{CompoundVariable} = CompoundVariable[]
 end
+
+"The `nested` of the compound variables that do not refer to others, which is never changed"
+const NO_NESTED_COMPOUND_VARIABLES = CompoundVariable[]
 
 """
 node_id: node ID of the DiscreteControl node
