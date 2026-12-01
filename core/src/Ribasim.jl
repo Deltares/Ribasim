@@ -31,6 +31,9 @@ using DifferentiationInterface:
 
 using ForwardDiff: derivative as forward_diff
 
+# Math functions that return NaN outside their domain instead of throwing.
+import NaNMath
+
 # Algorithms for solving ODEs.
 using OrdinaryDiffEqCore:
     OrdinaryDiffEqCore,

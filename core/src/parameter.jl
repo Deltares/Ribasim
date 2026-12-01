@@ -1176,7 +1176,7 @@ struct SubVariable
     plain::Bool
     func::VariableFunction.T
     nested::Int32
-    power::Int
+    power::Float64
     coefficient::Float64
     offset::Float64
 end
@@ -1189,7 +1189,7 @@ function SubVariable(;
         type = listen_variable_type(variable),
         func = VariableFunction.Identity,
         nested = 0,
-        power = 1,
+        power = 1.0,
         coefficient = 1.0,
         offset = 0.0,
     )

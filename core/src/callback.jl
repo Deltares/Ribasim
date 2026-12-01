@@ -985,7 +985,9 @@ function apply_function(subvariable::SubVariable, x)
     elseif func == VariableFunction.Inverse
         inv(x)
     elseif func == VariableFunction.Power
-        x^power
+        # An integer power is exact and also defined for negative x. Otherwise a negative x
+        # is outside the domain, which gives NaN rather than a DomainError.
+        isinteger(power) ? x^Int(power) : NaNMath.pow(x, power)
     else # func == VariableFunction.Sin
         sin(x)
     end

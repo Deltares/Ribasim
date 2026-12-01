@@ -1103,23 +1103,25 @@ end
 
 """
 Parse the `function` of a subvariable, one of "identity", "exponential", "inverse",
-"sin" or "power(n)" with n an integer. Returns the function and the power.
+"sin" or "power(n)" with n a number. Returns the function and the power.
 """
 function parse_subvariable_function(
         name::AbstractString,
         node_id::NodeID,
-    )::Tuple{VariableFunction.T, Int}
+    )::Tuple{VariableFunction.T, Float64}
     name = strip(name)
-    name == "identity" && return VariableFunction.Identity, 1
-    name == "exponential" && return VariableFunction.Exponential, 1
-    name == "inverse" && return VariableFunction.Inverse, 1
-    name == "sin" && return VariableFunction.Sin, 1
-    m = match(r"^power\(\s*([+-]?\d+)\s*\)$", name)
-    if isnothing(m)
-        @error "Unsupported variable function `$name` for $node_id, must be \"identity\", \"exponential\", \"inverse\", \"power(integer)\" or \"sin\"."
-        error("Invalid `function`.")
+    name == "identity" && return VariableFunction.Identity, 1.0
+    name == "exponential" && return VariableFunction.Exponential, 1.0
+    name == "inverse" && return VariableFunction.Inverse, 1.0
+    name == "sin" && return VariableFunction.Sin, 1.0
+    if startswith(name, "power(") && endswith(name, ")")
+        power = tryparse(Float64, chopsuffix(chopprefix(name, "power("), ")"))
+        if !isnothing(power) && isfinite(power)
+            return VariableFunction.Power, power
+        end
     end
-    return VariableFunction.Power, parse(Int, only(m.captures))
+    @error "Unsupported variable function `$name` for $node_id, must be \"identity\", \"exponential\", \"inverse\", \"power(n)\" with n a number, or \"sin\"."
+    error("Invalid `function`.")
 end
 
 """

@@ -292,10 +292,12 @@ end
     @test_throws ErrorException parse_compound(3)
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
-    @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1)
-    @test parse_subvariable_function("sin", node_id) == (VariableFunction.Sin, 1)
-    @test parse_subvariable_function("power(-2)", node_id) == (VariableFunction.Power, -2)
-    @test_throws ErrorException parse_subvariable_function("power(1.5)", node_id)
+    @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1.0)
+    @test parse_subvariable_function("sin", node_id) == (VariableFunction.Sin, 1.0)
+    @test parse_subvariable_function("power(-2)", node_id) == (VariableFunction.Power, -2.0)
+    @test parse_subvariable_function(" power( 1.5 ) ", node_id) == (VariableFunction.Power, 1.5)
+    @test_throws ErrorException parse_subvariable_function("power(x)", node_id)
+    @test_throws ErrorException parse_subvariable_function("power(Inf)", node_id)
     @test_throws ErrorException parse_subvariable_function("cos", node_id)
 end
 
