@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - QGIS: The fractional flow plot follows the water through Junctions with rows in `Junction / static`, also into Junctions without rows, and takes the tracers of FlowBoundary, LevelBoundary and UserDemand nodes into account. Without concentration results it says that it needs them, instead of that it could not find a Basin. [#3446](https://github.com/Deltares/Ribasim/pull/3446)
 - Python: `Model.plot` lists the node types in the legend again, draws one direction marker per link instead of one per segment, and keeps node icons the same size at any DPI.
 - QGIS: FlowBoundary areas are orange, like the FlowBoundary node, instead of the old purple.
+- Python: writing a model over one that is open in QGIS no longer corrupts its database. The WAL files that QGIS left next to the old database were applied to the new one. `Model.write` now removes them, and gives a clear error on Windows when it cannot.
+- QGIS: loading a model written by Ribasim Python no longer writes to its database. The plugin saved a style for every table without one, also an empty one, which left WAL files next to the database while QGIS was open. Now it only saves the default styles to a database without any styles.
 
 ## [v2026.2.0-rc1] - 2026-11-11
 
