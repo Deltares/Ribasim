@@ -830,13 +830,13 @@ so it can also serve as a `flow_function` for allocation's linearization (see `l
 function pump_or_outlet_flow(
         node::Union{Pump, Outlet},
         node_id::NodeID,
-        s_a::Number,
-        s_b::Number,
+        s_a::A,
+        s_b::B,
         p::Parameters,
-        t::Number,
-        flow_rate::Number,
+        t::Time,
+        flow_rate::R,
         component_cache::NamedTuple
-    )::Number
+    )::Number where {A <: Number, B <: Number, Time <: Number, R <: Number}
     (; allocation, flow_demand, level_difference_threshold) = p.p_independent
     (;
         current_min_flow_rate,
@@ -853,10 +853,13 @@ function pump_or_outlet_flow(
     min_upstream_level = node.min_upstream_level[node_idx]
     max_downstream_level = node.max_downstream_level[node_idx]
 
-    src_level = get_level(s_a, p, inflow_id, t)
-    dst_level = get_level(s_b, p, downstream_id, t)
+    # Levels and factors are constants for some nodes. Declaring one type for them keeps the
+    # types concrete, so that this does not allocate when differentiating.
+    T = promote_type(A, B, Time, R)
+    src_level::T = get_level(s_a, p, inflow_id, t)
+    dst_level::T = get_level(s_b, p, downstream_id, t)
 
-    q = flow_rate * get_low_storage_factor(s_a, p, inflow_id)
+    q::T = flow_rate * get_low_storage_factor(s_a, p, inflow_id)
 
     lower_bound =
         eval_time_interpolation(min_flow_rate, current_min_flow_rate, node_idx, p, t)
