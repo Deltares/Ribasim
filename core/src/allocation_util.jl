@@ -17,6 +17,14 @@ function set_variable_bounds!(
 end
 
 """
+Add a nonnegative slack variable, to write an inequality as an equality. Whether the
+inequality is active then follows from a variable bound alone.
+"""
+function add_slack!(problem::JuMP.Model, name::String)::JuMP.VariableRef
+    return JuMP.@variable(problem, lower_bound = 0.0, base_name = name)
+end
+
+"""
 Give a container of variables with indices of type `K` a concrete type, also when it is empty.
 JuMP infers the types from the elements, so an empty container gets `Any` types. Then the code
 compiled for a model with for instance FlowDemand nodes can't be reused for a model without.

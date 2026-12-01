@@ -469,7 +469,7 @@ function set_flow_change_rhs!(
         end
         previous_flow = node.flow_rate[node_id.idx] / scaling.flow
         for sign in (-1, 1)
-            # flow_change - sign * flow ≥ -sign * previous_flow
+            # flow_change - sign * flow - slack == -sign * previous_flow
             JuMP.set_normalized_rhs(constraints[node_id, sign], -sign * previous_flow)
         end
     end
@@ -787,6 +787,26 @@ function set_demands!(
     return nothing
 end
 
+"""
+Set the right hand side of a storage error constraint. Without a level on this side it is
+-Inf, so the error is not restricted from below. An equality needs a finite right hand side,
+so then the slack variable is freed instead.
+"""
+function set_storage_error_rhs!(
+        constraint::JuMP.ConstraintRef,
+        slack::JuMP.VariableRef,
+        rhs::Float64,
+    )::Nothing
+    if rhs == -Inf
+        JuMP.has_lower_bound(slack) && JuMP.delete_lower_bound(slack)
+        JuMP.set_normalized_rhs(constraint, 0.0)
+    else
+        JuMP.set_lower_bound(slack, 0.0)
+        JuMP.set_normalized_rhs(constraint, rhs)
+    end
+    return nothing
+end
+
 function set_demands!(
         allocation_model::AllocationModel,
         level_demand::LevelDemand,
@@ -813,6 +833,8 @@ function set_demands!(
     level_demand_error = problem[:level_demand_error]
     storage_constraint_lower = problem[:storage_constraint_lower]
     storage_constraint_upper = problem[:storage_constraint_upper]
+    storage_slack_lower = problem[:storage_slack_lower]
+    storage_slack_upper = problem[:storage_slack_upper]
 
     # Update optimization problem with current level demands
     # Mathematical formulation:
@@ -899,12 +921,14 @@ function set_demands!(
             d_out = isnan(d_out) ? 0.0 : d_out
 
             # Set current and starting storage in error constraints
-            JuMP.set_normalized_rhs(
+            set_storage_error_rhs!(
                 storage_constraint_lower[basin_id, demand_priority],
+                storage_slack_lower[basin_id, demand_priority],
                 (target_storage_min - storage_now) / scaling.storage,
             )
-            JuMP.set_normalized_rhs(
+            set_storage_error_rhs!(
                 storage_constraint_upper[basin_id, demand_priority],
+                storage_slack_upper[basin_id, demand_priority],
                 (storage_now - target_storage_max) / scaling.storage,
             )
 
@@ -1693,7 +1717,9 @@ function rebuild_control_constraints!(
     delete_control_constraints!(allocation_model, :outlet_constraint)
     delete_control_constraints!(allocation_model, :tabulated_rating_curve_constraint)
     delete_control_constraints!(allocation_model, :tabulated_rating_curve_capacity_constraint)
+    delete_control_constraints!(allocation_model, :tabulated_rating_curve_capacity_slack)
     delete_control_constraints!(allocation_model, :flow_change_constraint)
+    delete_control_constraints!(allocation_model, :flow_change_slack)
     delete_control_constraints!(allocation_model, :flow_change)
     add_pump!(allocation_model, p_independent)
     add_outlet!(allocation_model, p_independent)

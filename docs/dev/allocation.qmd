@@ -210,6 +210,8 @@ user_demand_error = JuMP.@variable(
 
 ## Constraints
 
+All constraints are equalities. An inequality, like the error constraints below, is written as an equality with a nonnegative slack variable: $a^T x \ge b$ becomes $a^T x - s = b$ with $s \ge 0$. The inequality is then made active by setting the upper bound of $s$ to 0, so restricting the problem only takes changes of variable bounds.
+
 ### Flow Conservation
 
 **Mathematical formulation:**
@@ -313,7 +315,8 @@ problem[:user_demand_relative_error_constraint] = JuMP.@constraint(
         node_id = user_demand_ids_subnetwork,
         demand_priority = DemandPriorityIterator(node_id, p_independent),
     ],
-    d * user_demand_error[node_id, demand_priority, :first] ≥
+    d * user_demand_error[node_id, demand_priority, :first] -
+        add_slack!(problem, "user_demand_relative_error_slack[$node_id,$demand_priority]") ==
         d - user_demand_allocated[node_id, demand_priority],
     base_name = "user_demand_relative_error_constraint"
 )
@@ -339,7 +342,8 @@ problem[:storage_constraint_lower] = JuMP.@constraint(
         node_id = basin_ids_subnetwork_with_level_demand,
         demand_priority = DemandPriorityIterator(node_id, p_independent),
     ],
-    level_demand_error[node_id, demand_priority, :lower, :first] ≥
+    level_demand_error[node_id, demand_priority, :lower, :first] -
+        storage_slack_lower[node_id, demand_priority] ==
         minimum_storage - (starting_storage + storage_change[node_id]),
     base_name = "storage_constraint_lower"
 )
@@ -349,6 +353,7 @@ problem[:storage_constraint_lower] = JuMP.@constraint(
 - The error represents the storage deficit below the minimum level
 - `level_demand_error` is indexed by `(node_id, demand_priority, side, objective_ord)` with `side ∈ (:lower, :upper)`
 - Separate constraints exist for the upper side, and the demands themselves only appear as constraint constants (they are not decision variables)
+- Without a level on a side the constraint must not restrict the error. Its right hand side would be $-\infty$, which an equality cannot have, so the slack variable of that constraint is freed instead
 
 ### Return Flow Constraints
 
@@ -557,13 +562,15 @@ over the allocation controlled nodes $i$, ordered by node type and node ID.
 ```julia
 # From add_flow_change!, which update_control_states! calls every allocation timestep
 flow_change = JuMP.@variable(problem, [node_ids], lower_bound = 0.0)
+flow_change_slack = JuMP.@variable(problem, [node_ids, (-1, 1)], lower_bound = 0.0)
 JuMP.@constraint(
     problem,
     [node_id = node_ids, sign = (-1, 1)],
-    flow_change[node_id] ≥ sign * allocation_controlled_flows[node_id],
+    flow_change[node_id] - flow_change_slack[node_id, sign] ==
+        sign * allocation_controlled_flows[node_id],
 )
 # From set_flow_change_rhs!, called in set_simulation_data!:
-# flow_change - sign * flow ≥ -sign * previous_flow
+# flow_change - sign * flow - slack == -sign * previous_flow
 JuMP.set_normalized_rhs(constraints[node_id, sign], -sign * previous_flow)
 ```
 
