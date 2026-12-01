@@ -36,6 +36,7 @@ from ribasim_testmodels.allocation import (
     switch_allocation_control_model,
     tied_routes_model,
     two_basin_user_demand_model,
+    user_demand_min_level_model,
     user_demand_model,
     user_demand_without_min_level_model,
 )
@@ -266,6 +267,7 @@ __all__ = [
     "trivial_model",
     "two_basin_model",
     "two_basin_user_demand_model",
+    "user_demand_min_level_model",
     "user_demand_model",
     "user_demand_without_min_level_model",
 ]

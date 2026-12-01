@@ -715,7 +715,6 @@ end
 
     @test_throws "Cannot obtain variable `level` from $pump_id." value(pump_id, "level")
     @test_throws "Cannot obtain variable `flow_rate` from $basin_id." value(basin_id, "flow_rate")
-    @test_throws "Unsupported listen variable foo." value(basin_id, "foo")
 
     value, flow, p_independent = listen("outlet")
     for id in p_independent.outlet.node_id

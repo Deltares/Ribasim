@@ -672,6 +672,7 @@ function TabulatedRatingCurve(db::DB, config::Config, graph::MetaGraph)
 
     errors && error("Errors occurred when parsing TabulatedRatingCurve data.")
 
+    set_rating_curve_tables!(rating_curve)
     return rating_curve
 end
 
@@ -1035,6 +1036,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     errors && error("Errors encountered when parsing Basin data.")
 
     areas, levels, storage, node_ids = interpolate_basin_profile!(basin, profiles)
+    set_basin_profiles!(basin)
 
     if config.logging.verbosity == Debug
         dir = joinpath(config.dir, config.results_dir)
@@ -1098,9 +1100,6 @@ function get_threshold!(
     return nothing
 end
 
-"Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
-const NESTED_VARIABLE_PREFIX = "compound_variable."
-
 """
 Parse the `function` of a subvariable, one of "identity", "exponential", "inverse",
 "sin" or "power(n)" with n an integer. Returns the function as a Symbol and the power.
@@ -1162,6 +1161,11 @@ function CompoundVariable(
             @error "Can only listen to the flow_rate of a Junction node" listen_node_id node_id variable
             error("Invalid `listen_node_id`.")
         end
+        type = listen_variable_type(variable)
+        if isnothing(type)
+            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance>, concentration_external.<substance> and compound_variable.<id>" listen_node_id node_id variable
+            error("Invalid `variable`.")
+        end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
         coefficient =
@@ -1196,7 +1200,7 @@ function CompoundVariable(
         end
 
         subvariable = SubVariable(;
-            listen_node_id, variable, weight, look_ahead, func, power, coefficient, offset,
+            listen_node_id, variable, weight, look_ahead, type, func, power, coefficient, offset,
             nested = nested_idx,
         )
         push!(subvariables, subvariable)
@@ -1212,6 +1216,9 @@ function CompoundVariable(
         cyclic_time;
         field = :threshold_low,
     )
+    constant_value(itp) = is_constant_in_time(itp) ? first(itp.u) : NaN
+    append!(compound_variable.threshold_high_value, constant_value.(threshold_high))
+    append!(compound_variable.threshold_low_value, constant_value.(threshold_low))
     return compound_variable
 end
 
@@ -1566,14 +1573,25 @@ end
 function UserDemand(db::DB, config::Config, graph::MetaGraph)
     static = fill_demand_priority!(load_structvector(db, config, Schema.UserDemand.Static))
     time = fill_demand_priority!(load_structvector(db, config, Schema.UserDemand.Time))
+    concentration_time = load_structvector(db, config, Schema.UserDemand.Concentration)
     node_id = get_node_ids(db, NodeType.UserDemand)
     cyclic_times = get_cyclic_time(db, "UserDemand")
     demand_priorities = get_all_demand_priorities(db, config)
 
     substances = get_substances(db, config)
+    concentration_itp = get_concentration_itp(
+        concentration_time,
+        node_id,
+        substances,
+        nothing,
+        cyclic_times,
+        config;
+        continuity_tracer = false,
+    )
 
     user_demand = UserDemand(;
         node_id,
+        concentration_itp,
         demand_priorities,
         return_mass = zeros(length(substances), length(node_id)),
     )
@@ -2675,6 +2693,7 @@ function get_substances(db::DB, config::Config)::OrderedSet{Symbol}
             Schema.Basin.MassLoad,
             Schema.FlowBoundary.Concentration,
             Schema.LevelBoundary.Concentration,
+            Schema.UserDemand.Concentration,
         ]
         data = load_structvector(db, config, table)
         for row in data
