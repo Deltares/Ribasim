@@ -1275,3 +1275,35 @@ end
         @test !p.p_mutable.skip_low_storage_factor
     end
 end
+
+@testitem "linearize_flows! does not renew the time dependent cache" begin
+    # The physical layer continues at the intervention time after allocation, and reads the
+    # time series values from the cache as long as the time is the same
+    for (model_name, node_type, series_name, cache_name) in (
+            ("cyclic_demand", :user_demand, :return_factor, :current_return_factor),
+            ("pid_control", :pid_control, :target, :current_target),
+        )
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, p_mutable, time_dependent_cache, current_basin_properties) = p
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+
+        series = getfield(getfield(p_independent, node_type), series_name)
+        cache = getfield(getfield(time_dependent_cache, node_type), cache_name)
+        cached = copy(cache)
+
+        # The end of an allocation timestep where the series differs from the cache
+        idx = findfirst(!Ribasim.is_constant_in_time, series)
+        t_end = series[idx].t[2] + 86400.0
+        @test series[idx](t_end) != cached[idx]
+
+        linearization = Ribasim.FlowLinearization(; p_independent.state_ranges)
+        storage = copy(current_basin_properties.current_storage)
+        p_mutable.new_time_dependent_cache = true
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t_end)
+        @test cache == cached
+        @test p_mutable.new_time_dependent_cache
+    end
+end

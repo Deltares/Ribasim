@@ -648,6 +648,7 @@ where $\phi$ is the `low_storage_factor` variable of the Basin the water comes f
 - `formulate_fixed_control_flows!` formulates the flows with the functions of the physical layer, while the flow rates set by PidControl and ContinuousControl do not follow the storages.
 - $q_0$ is evaluated with the flag `skip_low_storage_factor` set, since $\phi$ is a decision variable and would otherwise be applied twice. The derivatives are taken including the factor.
 - A connector flow only depends on its own up- and downstream storage. So a single evaluation with dual numbers, with one partial derivative for all uplink storages and one for all downlink storages, gives all derivatives.
+- The time dependent cache is read but not renewed. The physical layer continues at the intervention time and only renews the cache at a new time, so otherwise it would use time series values from the end of the allocation timestep, like the UserDemand return factor and the PidControl target.
 
 **Key concepts:**
 
