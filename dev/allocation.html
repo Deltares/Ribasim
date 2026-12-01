@@ -1440,7 +1440,7 @@ Note
 <h1 data-number="9"><span class="header-section-number">9</span> Solving from scratch</h1>
 <p>Every optimization solves the problem from scratch with <code>optimize_cold!</code>, without start values or the basis of the previous solve. HiGHS only uses presolve when there is no basis. For large subnetworks presolve removes nearly all rows, because most flows follow from linearized flow-level relations.</p>
 <p>Start values make HiGHS construct a basis, which is slow for large subnetworks. Reusing the basis of the previous solve needs fewer iterations and has a lower median solve time, but on large subnetworks some solves take much longer and more of them end in status <code>Unknown</code>, so we prefer the more robust solve from scratch.</p>
-<p>A solve from scratch can also end in status <code>Unknown</code> or a solver error, when its solution just violates the feasibility tolerance after unscaling. A solve that doesn’t reach the optimum is first retried with slightly relaxed constraints on the previous objectives, and if that fails or there are no previous objectives, with looser feasibility tolerances. The looser tolerances are the last resort, because the next objectives can’t reach a bound found with them, so each of those solves then needs a retry as well.</p>
+<p>A solve from scratch can also end in status <code>Unknown</code> or a solver error, when its solution just violates the feasibility tolerance after unscaling. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn’t reach the optimum is retried, in this order: with slightly relaxed constraints on the previous objectives (if there are any), without presolve (only if it ended infeasible), and with looser feasibility tolerances. The looser tolerances are the last resort, because the next objectives can’t reach a bound found with them, so each of those solves then needs a retry as well.</p>
 </section>
 <section id="output-and-communication-with-physical-layer" class="level1" data-number="10">
 <h1 data-number="10"><span class="header-section-number">10</span> Output and Communication with Physical Layer</h1>
@@ -1569,8 +1569,9 @@ Note
 <span id="cb42-5"><a href="#cb42-5" aria-hidden="true" tabindex="-1"></a>        <span class="st">"time_limit"</span> <span class="op">=&gt;</span> <span class="fl">60.0</span>,</span>
 <span id="cb42-6"><a href="#cb42-6" aria-hidden="true" tabindex="-1"></a>        <span class="st">"random_seed"</span> <span class="op">=&gt;</span> <span class="fl">0</span>,</span>
 <span id="cb42-7"><a href="#cb42-7" aria-hidden="true" tabindex="-1"></a>        <span class="st">"small_matrix_value"</span> <span class="op">=&gt;</span> <span class="fl">1e-12</span>,  <span class="co"># Numerical threshold</span></span>
-<span id="cb42-8"><a href="#cb42-8" aria-hidden="true" tabindex="-1"></a>    )</span>
-<span id="cb42-9"><a href="#cb42-9" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb42-8"><a href="#cb42-8" aria-hidden="true" tabindex="-1"></a>        <span class="st">"simplex_scale_strategy"</span> <span class="op">=&gt;</span> <span class="fl">4</span>,  <span class="co"># Max value scaling</span></span>
+<span id="cb42-9"><a href="#cb42-9" aria-hidden="true" tabindex="-1"></a>    )</span>
+<span id="cb42-10"><a href="#cb42-10" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong>Tips for performance:</strong> - Use scaling to keep values O(1) - Minimize number of priorities (each adds objectives) - Simplify network topology where possible</p>
 </section>
 <section id="allocation-timestep-selection" class="level2" data-number="12.3">
