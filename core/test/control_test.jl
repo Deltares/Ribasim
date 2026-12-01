@@ -267,7 +267,7 @@ end
     @test ispath(toml_path)
     model = Ribasim.run(toml_path)
     (; p) = model.integrator
-    node_ids_all = Ribasim.get_node_ids(Ribasim.SQLite.DB(Ribasim.database_path(model.config)))
+    node_ids_all = Ribasim.get_node_ids(toml_path)
 
     V = Schema.DiscreteControl.Variable
     # 3 * (2 * flow_rate + 1)^2, which is 3 as the flow rate of FlowBoundary #2 is 0
