@@ -227,7 +227,7 @@ function linearize_connector_node!(
     # which is the point at which we want to linearize.
 
     # Without ad_active, get_level ignores the storage argument, giving zero derivatives
-    @with_flag :ad_active p for node_id in only(flow_constraint.axes)
+    @with_flags :ad_active p for node_id in only(flow_constraint.axes)
         inflow_id = inflow_link[node_id.idx].link[1]
         downstream_id = downstream_level_id[node_id.idx]
 
@@ -240,7 +240,7 @@ function linearize_connector_node!(
         # Raw (unreduced) flow: the physical low-storage scalar must not be baked in
         # here too, otherwise it would be double-applied on top of the `low_storage_factor`
         # JuMP variable below.
-        q0_raw = @with_flag :skip_low_storage_factor p flow_function(
+        q0_raw = @with_flags :skip_low_storage_factor p flow_function(
             connector_node,
             node_id,
             s_a,

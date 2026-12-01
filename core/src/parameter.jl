@@ -1601,28 +1601,36 @@ Base.show(io::IO, ::Parameters) = print(io, "Ribasim Parameters")
 Base.show(io::IO, ::MIME"text/plain", ::Parameters) = print(io, "Ribasim Parameters")
 
 """
-    @with_flag flag p expr
+    @with_flags :flag... p expr
 
-Evaluate `expr` with `p.p_mutable.<flag>` set to `true`, restoring the previous value
-afterwards (also when `expr` throws). Returns the value of `expr`. Flag must be a symbol
-(e.g. `:skip_low_storage_factor`). See [`ParametersMutable`](@ref).
+Evaluate `expr` with the given flags of `p.p_mutable` set to `true`, restoring their previous
+values afterwards (also when `expr` throws). Returns the value of `expr`. The flags must be
+literal Symbols, see [`ParametersMutable`](@ref).
 
 ```julia
-@with_flag :ad_active p begin
-    jacobian!(f!, du, J, prep, backend, x, Constant(t))
+@with_flags :ad_active :skip_low_storage_factor p begin
+    formulate_flows!(du, storage, p, t)
 end
 ```
 """
-macro with_flag(flag, p, expr)
-    isa(flag, QuoteNode) || error("The flag must be a literal Symbol.")
+macro with_flags(args...)
+    length(args) ≥ 3 || error("Usage: @with_flags :flag... p expr")
+    flags = args[1:(end - 2)]
+    p, expr = args[end - 1], args[end]
+    all(flag -> flag isa QuoteNode, flags) || error("The flags must be literal Symbols.")
+    previous = [gensym(:flag_previous) for _ in flags]
+    # All previous values are read before any flag is set, so repeated flags are restored too
+    save = [:($value = getfield(p_mutable, $flag)) for (flag, value) in zip(flags, previous)]
+    set = [:(setfield!(p_mutable, $flag, true)) for flag in flags]
+    restore = [:(setfield!(p_mutable, $flag, $value)) for (flag, value) in zip(flags, previous)]
     return quote
         p_mutable = $(esc(p)).p_mutable
-        flag_prev = getfield(p_mutable, $(flag))
-        setfield!(p_mutable, $(flag), true)
+        $(save...)
+        $(set...)
         try
             $(esc(expr))
         finally
-            setfield!(p_mutable, $(flag), flag_prev)
+            $(restore...)
         end
     end
 end

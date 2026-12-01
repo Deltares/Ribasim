@@ -1049,7 +1049,7 @@ end
 end
 
 @testitem "formulate_fixed_control_flows!" begin
-    using Ribasim: Ribasim, @with_flag
+    using Ribasim: Ribasim, @with_flags
 
     pid_flows, continuous_flows = Float64[], Float64[]
 
@@ -1086,7 +1086,7 @@ end
             )
             du = zero(u)
             du .= 1.0
-            @with_flag :ad_active p Ribasim.formulate_fixed_control_flows!(
+            @with_flags :ad_active p Ribasim.formulate_fixed_control_flows!(
                 du, storage_uplink, storage_downlink, pid_rates, continuous_rates, p, t
             )
             return du

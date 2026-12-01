@@ -148,7 +148,7 @@ backend_jac = AutoSparse(
     AutoForwardDiff(; chunksize, tag = :Ribasim);
     sparsity_detector = TracerSparsityDetector(),
 )
-∂flow_∂flow_input_prep = @with_flag :ad_active p prepare_jacobian(
+∂flow_∂flow_input_prep = @with_flags :ad_active p prepare_jacobian(
     formulate_flows_closure!,
     du,
     backend_jac,
@@ -157,7 +157,7 @@ backend_jac = AutoSparse(
 )
 ```
 
-The closures capture the `Parameters` `p`. The `@with_flag` macro sets:
+The closures capture the `Parameters` `p`. The `@with_flags` macro sets:
 
 - `p.p_mutable.ad_active = true` during AD calls
 - `p.p_mutable.skip_low_storage_factor = true` for leaving the low storage factor out of flow computations

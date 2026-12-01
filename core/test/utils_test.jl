@@ -727,31 +727,37 @@ end
     @test relaxed_root(-1.0e-8, 1.0e-8) ≈ -sqrt(1.0e-8)
 end
 
-@testitem "with_flag macro" begin
-    using Ribasim: @with_flag, ParametersMutable
+@testitem "with_flags macro" begin
+    using Ribasim: @with_flags, ParametersMutable
 
     p = (; p_mutable = ParametersMutable())
+    flags() = (p.p_mutable.ad_active, p.p_mutable.skip_low_storage_factor)
 
-    # Sets the flag during the expression and returns the value of the expression
-    @test @with_flag(:ad_active, p, p.p_mutable.ad_active)
-    @test !p.p_mutable.ad_active
-    @test @with_flag(:ad_active, p, 1 + 1) == 2
+    # Sets the flags during the expression and returns the value of the expression
+    @test @with_flags(:ad_active, p, flags()) == (true, false)
+    @test @with_flags(:ad_active, :skip_low_storage_factor, p, flags()) == (true, true)
+    @test flags() == (false, false)
 
-    # Restores the previous value, also when nested or when the expression throws
-    @with_flag :ad_active p begin
-        @with_flag :ad_active p nothing
-        @test p.p_mutable.ad_active
+    # Restores the previous values, also when nested, repeated or when the expression throws
+    @with_flags :ad_active p begin
+        @with_flags :ad_active :skip_low_storage_factor p nothing
+        @test flags() == (true, false)
     end
-    @test !p.p_mutable.ad_active
-    @test_throws "boom" @with_flag(:ad_active, p, error("boom"))
-    @test !p.p_mutable.ad_active
+    @with_flags :ad_active :ad_active p nothing
+    @test flags() == (false, false)
+    @test_throws "boom" @with_flags(:ad_active, :skip_low_storage_factor, p, error("boom"))
+    @test flags() == (false, false)
 
-    # Only a literal Symbol is accepted as flag
-    @test_throws Exception macroexpand(@__MODULE__, :(@with_flag some_variable p nothing))
+    # Only literal Symbols are accepted as flags, and at least one is needed
+    @test_throws Exception macroexpand(@__MODULE__, :(@with_flags some_variable p nothing))
+    @test_throws Exception macroexpand(
+        @__MODULE__, :(@with_flags :ad_active some_variable p nothing)
+    )
+    @test_throws Exception macroexpand(@__MODULE__, :(@with_flags p nothing))
 end
 
 @testitem "skip_low_storage_factor flag" begin
-    using Ribasim: Ribasim, @with_flag
+    using Ribasim: Ribasim, @with_flags
 
     toml_path = normpath(@__DIR__, "../../generated_testmodels/basic/ribasim.toml")
     model = Ribasim.Model(toml_path)
@@ -771,7 +777,7 @@ end
     for ad_active in (false, true)
         p.p_mutable.ad_active = ad_active
         @test get_factor() ≈ 0.5
-        @test @with_flag(:skip_low_storage_factor, p, get_factor()) == 1
+        @test @with_flags(:skip_low_storage_factor, p, get_factor()) == 1
         @test get_factor() ≈ 0.5
     end
 
@@ -791,9 +797,9 @@ end
             a = node.inflow_link[node_id.idx].link[1]
             b = node.downstream_level_id[node_id.idx]
             args = (node, node_id, storage(a), storage(b), p, t)
-            @with_flag :ad_active p begin
+            @with_flags :ad_active p begin
                 q = flow(args...)
-                q_raw = @with_flag :skip_low_storage_factor p flow(args...)
+                q_raw = @with_flags :skip_low_storage_factor p flow(args...)
                 @test q ≈ factor(q_raw > 0 ? a : b) * q_raw
                 push!(raw_flows, q_raw)
             end
