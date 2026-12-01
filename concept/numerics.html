@@ -546,7 +546,7 @@ S_i^{n+1} C_i^{n+1} - S_i^n C_i^n = \sum_j \int_{t_n}^{t_{n+1}} q_{ji} C_j \,\te
 </tbody>
 </table>
 <p>The <a href="../guide/coupling.html#sec-waterquality">Delwaq coupling</a> uses scheme 15. Adjusting the weight per Basin is also the idea of the local-theta schemes 21 and 22 of Delwaq, which however use <span class="math inline">\(\theta_i = 0\)</span> wherever that is stable, and limit the fluxes to avoid new extremes. With instantaneously mixed Basins <span class="math inline">\(\theta_i = 1/2\)</span> is more accurate, since an explicit step in which the full storage of a Basin flows out moves all of its water to the next Basin without mixing.</p>
-<p>The ResidenceTime tracer has the integral of the storage over the timestep as a source in <span class="math inline">\(F_i\)</span>, which also uses the trapezoidal rule. The UserDemand return flows are part of <span class="math inline">\(F_i\)</span> as well, with the concentrations of the Basins they came from at the start of the timestep.</p>
+<p>The ResidenceTime tracer has the integral of the storage over the timestep as a source in <span class="math inline">\(F_i\)</span>, which also uses the trapezoidal rule. The UserDemand return flows are part of <span class="math inline">\(F_i\)</span> as well, with the concentrations of the Basins they came from at the start of the timestep, plus those of the <code>UserDemand / concentration</code> table.</p>
 <p>Only the volume of a flow over a timestep is used, in its net direction, so effectively flows are constant over a timestep. The concentrations and loads from the input are constant over a timestep as well, since the solver stops at each time they change, so a pulse in one of these is followed exactly.</p>
 
 
