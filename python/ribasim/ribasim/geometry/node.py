@@ -37,9 +37,9 @@ from ribasim.input_base import (
     TableModel,
     delimiter,
 )
-from ribasim.node_icons import make_icon_box
+from ribasim.node_icons import NodeIconLegendEntry, make_icon_box
 from ribasim.schemas import _BaseSchema
-from ribasim.utils import UsedIDs, _concat, _pascal_to_snake
+from ribasim.utils import UsedIDs, _combine_string_chunks, _concat, _pascal_to_snake
 
 from .base import _GeoBaseSchema
 
@@ -101,18 +101,18 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
             ax.axis("off")
 
         COLOR_SUBNETWORK = "black"
-        COLOR_MAIN_NETWORK = "blue"
+        COLOR_PRIMARY_NETWORK = "blue"
         ALPHA = 0.25
 
-        contains_main_network = False
+        contains_primary_network = False
         contains_subnetworks = False
 
         for subnetwork_id, df_subnetwork in self.df.groupby("subnetwork_id"):
             if subnetwork_id is None:
                 continue
             elif subnetwork_id == 1:
-                contains_main_network = True
-                color = COLOR_MAIN_NETWORK
+                contains_primary_network = True
+                color = COLOR_PRIMARY_NETWORK
             else:
                 contains_subnetworks = True
                 color = COLOR_SUBNETWORK
@@ -125,8 +125,8 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
         handles = []
         labels = []
 
-        if contains_main_network:
-            handles.append(Patch(facecolor=COLOR_MAIN_NETWORK, alpha=ALPHA))
+        if contains_primary_network:
+            handles.append(Patch(facecolor=COLOR_PRIMARY_NETWORK, alpha=ALPHA))
             labels.append("Primary network")
         if contains_subnetworks:
             handles.append(Patch(facecolor=COLOR_SUBNETWORK, alpha=ALPHA))
@@ -145,7 +145,8 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
 
         Returns
         -------
-        None
+        ax : matplotlib.axes.Axes
+            The axis on which the nodes are plotted.
         """
         if ax is None:
             _, ax = plt.subplots()
@@ -154,11 +155,14 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
         if self.df.empty:
             return ax
 
-        NODE_ICON_SIZE = 22.0  # display-points per icon
+        NODE_ICON_SIZE = 16.0  # points per icon
         for nodetype, df in self.df.groupby("node_type"):
             assert isinstance(nodetype, str)
             for x, y in zip(df.geometry.x, df.geometry.y, strict=True):
                 icon_box = make_icon_box(nodetype, size=NODE_ICON_SIZE)
+                # Unlike Annotation, AnnotationBbox counts for bbox_inches="tight"
+                # also when it lies outside the view and isn't drawn, which gives
+                # zoomed-in plots a huge empty border. Leave the icons out of it.
                 marker_artist = AnnotationBbox(
                     icon_box,
                     (x, y),
@@ -166,11 +170,13 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
                     pad=0.0,
                     box_alignment=(0.5, 0.5),
                     zorder=zorder,
+                    in_layout=False,
                 )
                 ax.add_artist(marker_artist)
+            ax.add_line(NodeIconLegendEntry(nodetype))
 
         # AnnotationBbox doesn't update axes data limits, so do it manually
-        # to prevent bbox_inches='tight' from computing absurd figure sizes.
+        # to keep all nodes in view.
         geometry = self.df["geometry"]
         coords = np.column_stack((geometry.x, geometry.y))
         ax.update_datalim(coords)
@@ -226,11 +232,12 @@ class Node(PydanticBaseModel):
             geometry = Point(geometry.x, geometry.y)
         super().__init__(node_id=node_id, geometry=geometry, **kwargs)
 
-    def into_geodataframe(self, node_type: str, node_id: int) -> gpd.GeoDataFrame:
+    def into_geodataframe(
+        self, node_type: str, node_id: int, crs: str | None = None
+    ) -> gpd.GeoDataFrame:
         extra = self.model_extra if self.model_extra is not None else {}
         gdf = gpd.GeoDataFrame(
             data={
-                "node_id": pd.Series([node_id], dtype=np.int32),
                 "node_type": pd.Series([node_type], dtype=str),
                 "name": pd.Series([self.name], dtype=str),
                 "subnetwork_id": pd.Series([self.subnetwork_id], dtype=pd.Int32Dtype()),
@@ -241,8 +248,10 @@ class Node(PydanticBaseModel):
                 **extra,
             },
             geometry=[self.geometry],
+            crs=crs,
         )
-        gdf.set_index("node_id", inplace=True)
+        # Assigning the index is much cheaper than `set_index`, which copies the table
+        gdf.index = pd.Index(np.array([node_id], dtype=np.int32), name="node_id")
         return gdf
 
 
@@ -496,14 +505,15 @@ class NodeModel(ParentModel, ChildModel):
             new_table = _concat([existing_table, table_to_append], ignore_index=True)
             # Restore index name lost by ignore_index=True (normally set by pandera).
             new_table.index.name = type(existing_member).tableschema()._index_name()
+            _combine_string_chunks(new_table)
             with existing_member._no_validate():
                 existing_member.df = new_table
 
         node_table = node.into_geodataframe(
-            node_type=self.__class__.__name__, node_id=node_id
+            node_type=self.__class__.__name__, node_id=node_id, crs=model.crs
         )
-        node_table.set_crs(model.crs, inplace=True)
         df = _concat([model.node.df, node_table])
+        _combine_string_chunks(df)
 
         has_extra_cols = (
             node.model_extra is not None

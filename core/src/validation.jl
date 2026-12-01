@@ -328,17 +328,26 @@ function valid_user_demand_parameters(
 end
 
 """
-Check that a min_level is provided for the UserDemand nodes that abstract from Basin(s),
-since the abstraction is reduced below this level. It is not needed for Junction inflow,
-which has no level.
+Check that the min_level of a UserDemand is not below the bottom of the Basin(s) it abstracts
+from. The reduction of the abstraction for low storage works from the bottom, so a lower
+min_level would never be reached, which is more likely a mistake than intended. An empty
+min_level, which means no minimum level, is read as -Inf and passes.
 """
-function valid_user_demand_min_level(user_demand::UserDemand)::Bool
+function valid_user_demand_min_level_above_bottom(
+        user_demand::UserDemand,
+        basin::Basin,
+    )::Bool
     errors = false
     for (id, inflow_links, min_level) in
         zip(user_demand.node_id, user_demand.inflow_links, user_demand.min_level)
-        if isnan(min_level) && any(link_metadata.link[1].is_basin for link_metadata in inflow_links)
-            @error "$id abstracts from a Basin, so a min_level must be provided."
-            errors = true
+        for link_metadata in inflow_links
+            id_in = link_metadata.link[1]
+            id_in.is_basin || continue
+            basin_bottom_level = basin_bottom(basin, id_in)
+            if -Inf < min_level < basin_bottom_level
+                @error "The min_level of $id is below the bottom of source $id_in. Set it at or above the bottom, or leave it empty for no minimum level." min_level basin_bottom_level
+                errors = true
+            end
         end
     end
     return !errors
@@ -627,27 +636,20 @@ end
 
 """
 Validate the entries for a single subgrid element.
+
+The subgrid levels can repeat, since the h(h) relation can have flat segments, for instance
+for an element with a bed level above the lowest Basin level. The Basin levels, at which
+the relation is interpolated, must be unique, which is checked as part of the table row
+uniqueness validation.
 """
 function valid_subgrid(
         subgrid_id::Int32,
         node_id::Int32,
         node_to_basin::Dict{Int32, NodeID},
-        basin_level::Vector{Float64},
-        subgrid_level::Vector{Float64},
     )::Bool
-    errors = false
-
-    if !(node_id in keys(node_to_basin))
-        errors = true
-        @error "The node_id of the Basin / subgrid does not exist." node_id subgrid_id
-    end
-
-    if !allunique(subgrid_level)
-        errors = true
-        @error "Basin / subgrid subgrid_id $(subgrid_id) has repeated element levels, this cannot be interpolated."
-    end
-
-    return !errors
+    valid = node_id in keys(node_to_basin)
+    valid || @error "The node_id of the Basin / subgrid does not exist." node_id subgrid_id
+    return valid
 end
 
 function valid_demand(
@@ -680,7 +682,7 @@ function valid_min_upstream_level!(
     for (id, min_upstream_level) in zip(node.node_id, node.min_upstream_level)
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             if all(==(-Inf), min_upstream_level.u)
                 min_upstream_level.u .= basin_bottom_level
             elseif minimum(min_upstream_level.u) < basin_bottom_level
@@ -742,7 +744,7 @@ function valid_tabulated_curve_level(
         )
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             # for the complete timeseries this needs to hold
             for interpolation_index in index_lookup.u
                 qh = tabulated_rating_curve.interpolations[interpolation_index]
@@ -1084,6 +1086,7 @@ end
 Validates the initialisation of basins. Each basin at least need a level-area or level-storage relationship.
 We recommend to initialise all basins in the same way, which can be level-area, level-storage or both.
 If basins diverge from this recommendation we log info about it for the modeler.
+Returns whether the profiles are valid.
 """
 function validate_consistent_basin_initialization(
         profiles::StructVector{Schema.Basin.Profile},
@@ -1158,7 +1161,7 @@ function validate_consistent_basin_initialization(
         end
     end
 
-    return errors
+    return !errors
 end
 
 function invalid_nested_interpolation_times(

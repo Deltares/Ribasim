@@ -9,6 +9,7 @@ from ribasim_testmodels.allocation import (
     allocation_control_model,
     allocation_example_model,
     allocation_off_flow_demand_model,
+    allocation_rating_curve_max_downstream_level_model,
     allocation_training_model,
     basin_overflow_model,
     cyclic_demand_model,
@@ -29,12 +30,14 @@ from ribasim_testmodels.allocation import (
     multiple_route_priorities_model,
     outlet_allocation_discrete_control_model,
     polder_management_model,
+    polder_management_short_supply_model,
     small_primary_secondary_network_model,
     small_primary_secondary_network_verification_model,
     switch_allocation_control_model,
     tied_routes_model,
     two_basin_user_demand_model,
     user_demand_model,
+    user_demand_without_min_level_model,
 )
 from ribasim_testmodels.backwater import backwater_model
 from ribasim_testmodels.basic import (
@@ -51,7 +54,14 @@ from ribasim_testmodels.basic import (
     tabulated_rating_curve_model,
 )
 from ribasim_testmodels.bucket import bucket_model, leaky_bucket_model
-from ribasim_testmodels.continuous_control import outlet_continuous_control_model
+from ribasim_testmodels.continuous_control import (
+    chained_continuous_control_model,
+    junction_chained_continuous_control_model,
+    outlet_continuous_control_model,
+    pid_continuous_control_model,
+    pid_derivative_switch_model,
+    pid_listened_by_continuous_control_model,
+)
 from ribasim_testmodels.discrete_control import (
     circular_flow_model,
     compound_variable_condition_model,
@@ -79,6 +89,7 @@ from ribasim_testmodels.equations import (
     rating_curve_model,
 )
 from ribasim_testmodels.invalid import (
+    invalid_circular_control_model,
     invalid_control_states_model,
     invalid_discrete_control_model,
     invalid_junction_connector_split_model,
@@ -93,7 +104,6 @@ from ribasim_testmodels.invalid import (
     invalid_qh_model,
     invalid_subnetwork_to_primary_model,
     invalid_unstable_model,
-    invalid_user_demand_missing_min_level_model,
 )
 from ribasim_testmodels.junction import (
     junction_allocation_model,
@@ -140,6 +150,7 @@ __all__ = [
     "allocation_control_model",
     "allocation_example_model",
     "allocation_off_flow_demand_model",
+    "allocation_rating_curve_max_downstream_level_model",
     "allocation_training_model",
     "backwater_model",
     "basic_basin_both_area_and_storage_model",
@@ -149,6 +160,7 @@ __all__ = [
     "basic_transient_model",
     "basin_overflow_model",
     "bucket_model",
+    "chained_continuous_control_model",
     "circular_flow_model",
     "compound_variable_condition_model",
     "concentration_condition_model",
@@ -167,6 +179,7 @@ __all__ = [
     "flow_condition_model",
     "flow_demand_discrete_control_model",
     "flow_demand_model",
+    "invalid_circular_control_model",
     "invalid_control_states_model",
     "invalid_discrete_control_model",
     "invalid_junction_connector_split_model",
@@ -181,11 +194,11 @@ __all__ = [
     "invalid_qh_model",
     "invalid_subnetwork_to_primary_model",
     "invalid_unstable_model",
-    "invalid_user_demand_missing_min_level_model",
     "junction_allocation_model",
     "junction_allocation_shortage_model",
     "junction_bidirectional",
     "junction_chained",
+    "junction_chained_continuous_control_model",
     "junction_combined",
     "junction_continuous_control_model",
     "junction_control",
@@ -222,9 +235,13 @@ __all__ = [
     "outlet_allocation_discrete_control_model",
     "outlet_continuous_control_model",
     "outlet_model",
+    "pid_continuous_control_model",
     "pid_control_equation_model",
     "pid_control_model",
+    "pid_derivative_switch_model",
+    "pid_listened_by_continuous_control_model",
     "polder_management_model",
+    "polder_management_short_supply_model",
     "precompile_workload_allocation_model",
     "precompile_workload_model",
     "pump_discrete_control_model",
@@ -248,6 +265,7 @@ __all__ = [
     "two_basin_model",
     "two_basin_user_demand_model",
     "user_demand_model",
+    "user_demand_without_min_level_model",
 ]
 
 # provide a mapping from model name to its constructor, so we can iterate over all models

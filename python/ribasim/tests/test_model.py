@@ -16,6 +16,8 @@ try:
 except ImportError:
     # pre-v1 API
     from datacompy.core import Compare
+from matplotlib.patches import Patch
+from packaging.version import Version
 from pydantic import ValidationError
 from pyproj import CRS
 from ribasim import Node
@@ -24,7 +26,7 @@ from ribasim.geometry.link import LinkTable
 from ribasim.geometry.node import NodeData, NodeTable
 from ribasim.input_base import esc_id
 from ribasim.model import Model
-from ribasim.nodes import basin, pid_control
+from ribasim.nodes import basin, pid_control, pump
 from ribasim_testmodels import (
     basic_model,
     outlet_model,
@@ -130,9 +132,34 @@ def test_tabulated_rating_curve_model(tabulated_rating_curve, tmp_path):
     )
 
 
+def _legend(ax) -> dict:
+    legend = ax.get_legend()
+    labels = [text.get_text() for text in legend.get_texts()]
+    return dict(zip(labels, legend.legend_handles, strict=True))
+
+
 def test_plot(basic, discrete_control_of_pid_control):
-    basic.plot()
+    # Node types are listed in the legend, drawn with their icon.
+    legend = _legend(basic.plot())
+    assert set(basic.node.df["node_type"]) | {"Flow link"} <= legend.keys()
+    assert isinstance(legend["Basin"], Patch)
+
+    # Zoomed in on one node, the icons outside the view don't grow the tight bbox.
+    ax = basic.plot(legend=False)
+    assert ax.get_legend() is None
+    node = basic.node.df.geometry.iloc[0]
+    ax.set_xlim(node.x - 0.1, node.x + 0.1)
+    ax.set_ylim(node.y - 0.1, node.y + 0.1)
+    assert ax.figure.get_tightbbox().width <= ax.figure.get_figwidth()
+
     discrete_control_of_pid_control.plot()
+
+
+def test_plot_areas(tabulated_rating_curve):
+    assert "Basin area" in _legend(tabulated_rating_curve.plot())
+    assert "Basin area" not in _legend(
+        tabulated_rating_curve.plot(indicate_areas=False)
+    )
 
 
 def test_control_link_adds_listen_links(discrete_control_of_pid_control):
@@ -363,6 +390,39 @@ def test_link_table(basic):
 
 def empty_model() -> Model:
     return Model(starttime="2020-01-01", endtime="2021-01-01", crs="EPSG:28992")
+
+
+@pytest.mark.skipif(
+    Version(pd.__version__) < Version("3"),
+    reason="Before pandas 3, strings are by default not stored in Arrow chunks",
+)
+def test_add_keeps_string_columns_contiguous():
+    """Each `add` appends an Arrow chunk to the string columns, which are merged again."""
+    model = empty_model()
+    source = model.basin.add(Node(1, Point(0, 0)))
+    n = 70  # more than the number of chunks that `add` allows
+    control_states = ["on" if i % 2 == 0 else None for i in range(n)]
+    for i, control_state in enumerate(control_states):
+        node = model.pump.add(
+            Node(i + 2, Point(1, i), name=f"pump {i}"),
+            [pump.Static(flow_rate=[1.0], control_state=[control_state])],
+        )
+        model.link.add(source, node, name=f"link {i}")
+
+    assert model.pump.static.df is not None
+    for column in (
+        model.node.df["node_type"],
+        model.node.df["name"],
+        model.link.df["link_type"],
+        model.link.df["name"],
+        model.pump.static.df["control_state"],
+    ):
+        assert column.array.__arrow_array__().num_chunks <= 64  # ty: ignore[unresolved-attribute]
+
+    assert model.node.df["name"].tolist()[1:] == [f"pump {i}" for i in range(n)]
+    assert model.link.df["name"].tolist() == [f"link {i}" for i in range(n)]
+    control_state = model.pump.static.df["control_state"].fillna("missing")
+    assert control_state.tolist() == [state or "missing" for state in control_states]
 
 
 def test_empty_model_tables():

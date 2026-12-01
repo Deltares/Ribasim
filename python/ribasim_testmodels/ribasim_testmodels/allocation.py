@@ -96,6 +96,30 @@ def user_demand_model() -> Model:
     return model
 
 
+def user_demand_without_min_level_model() -> Model:
+    """UserDemand abstracting from a Basin without a min_level, so without a minimum level."""
+    model = Model(
+        starttime=datetime(2020, 1, 1),
+        endtime=datetime(2021, 1, 1),
+        crs="EPSG:28992",
+    )
+    bsn = model.basin.add(
+        Node(1, Point(0, 0)),
+        [
+            basin.State(level=[1.0]),
+            basin.Profile(level=[0.0, 2.0], area=[100.0, 200.0]),
+        ],
+    )
+    ud = model.user_demand.add(
+        Node(2, Point(1, 0)),
+        [user_demand.Static(demand_priority=[1], demand=[1e-4], return_factor=0.5)],
+    )
+    trm = model.terminal.add(Node(3, Point(2, 0)))
+    model.link.add(bsn, ud)
+    model.link.add(ud, trm)
+    return model
+
+
 def two_basin_user_demand_model() -> Model:
     """Two Basins supplying a single UserDemand, exercising multi-inflow with route priority.
 
@@ -275,7 +299,7 @@ def allocation_example_model() -> Model:
         Node(3, Point(1, 1), subnetwork_id=2),
         [
             user_demand.Static(
-                demand=[1.5], return_factor=0.0, min_level=-1.0, demand_priority=1
+                demand=[1.5], return_factor=0.0, min_level=0.0, demand_priority=1
             )
         ],
     )
@@ -288,7 +312,7 @@ def allocation_example_model() -> Model:
         Node(6, Point(3, 1), subnetwork_id=2),
         [
             user_demand.Static(
-                demand=[1.0], return_factor=0.0, min_level=-1.0, demand_priority=3
+                demand=[1.0], return_factor=0.0, min_level=0.0, demand_priority=3
             )
         ],
     )
@@ -442,10 +466,13 @@ def medium_primary_secondary_network_model() -> Model:
         [outlet_data_2],
     )
 
-    # outlet towards second basin
-    model.outlet.add(
+    # The primary network has Pumps between its Basins: an Outlet only flows when the upstream
+    # level is higher than the downstream level, and allocation takes that into account
+    # per allocation timestep, which makes the result depend on how the network is split.
+    # pump towards second basin
+    model.pump.add(
         Node(4, Point(1.5, 0), subnetwork_id=1, route_priority=0),
-        [outlet_data],
+        [pump_data],
     )
 
     # second basin
@@ -457,10 +484,10 @@ def medium_primary_secondary_network_model() -> Model:
         [pump_data],
     )
 
-    # outlet towards fourth basin
-    model.outlet.add(
+    # pump towards third basin
+    model.pump.add(
         Node(16, Point(2.5, 0), subnetwork_id=1, route_priority=0),
-        [outlet_data],
+        [pump_data],
     )
 
     # third basin
@@ -472,10 +499,10 @@ def medium_primary_secondary_network_model() -> Model:
         [outlet_data_2],
     )
 
-    # outlet towards fourth basin
-    model.outlet.add(
+    # pump towards fourth basin
+    model.pump.add(
         Node(9, Point(3.5, 0), subnetwork_id=1, route_priority=0),
-        [outlet_data],
+        [pump_data],
     )
 
     # fourth basin
@@ -533,14 +560,14 @@ def medium_primary_secondary_network_model() -> Model:
 
     model.link.add(model.flow_boundary[1], model.basin[2])
     model.link.add(model.basin[2], model.outlet[3])
-    model.link.add(model.basin[2], model.outlet[4])
-    model.link.add(model.outlet[4], model.basin[5])
+    model.link.add(model.basin[2], model.pump[4])
+    model.link.add(model.pump[4], model.basin[5])
     model.link.add(model.basin[5], model.pump[6])
-    model.link.add(model.basin[5], model.outlet[16])
-    model.link.add(model.outlet[16], model.basin[7])
+    model.link.add(model.basin[5], model.pump[16])
+    model.link.add(model.pump[16], model.basin[7])
     model.link.add(model.basin[7], model.outlet[8])
-    model.link.add(model.basin[7], model.outlet[9])
-    model.link.add(model.outlet[9], model.basin[10])
+    model.link.add(model.basin[7], model.pump[9])
+    model.link.add(model.pump[9], model.basin[10])
     model.link.add(model.basin[10], model.pump[11])
     model.link.add(model.basin[10], model.user_demand[12])
     model.link.add(model.user_demand[12], model.basin[10])
@@ -1231,7 +1258,7 @@ def allocation_control_model() -> Model:
                 time=["2020-01-01", "2020-06-01", "2021-01-01"],
                 demand=[0.0, 10.0, 0.0],
                 return_factor=0.0,
-                min_level=-5.0,
+                min_level=0.0,
                 demand_priority=1,
             )
         ],
@@ -1579,7 +1606,7 @@ def tied_routes_model() -> Model:
                 time=time,
                 demand=1 + 0.1 * np.sin(day / 5),
                 return_factor=0,
-                min_level=-5,
+                min_level=0.0,
             )
         ],
     )
@@ -1615,11 +1642,25 @@ def tied_routes_model() -> Model:
     return model
 
 
-def polder_management_model() -> Model:
-    """Set up a model where the water level in the boezem is be higher than in the polder system.
+def polder_management_model(river_inlet_max_flow_rate: float = 10.0) -> Model:
+    """Set up a polder-boezem system that keeps its levels and its flow directions.
 
-    To maintain the target water levels in dry periods in the polder system, a water supply of 2 m³/s is required during two periods of the year: day 90 to 180 and day 270 to 366.
-    Flushing is included as well: 1.5 m³/s during day 90 to 180.
+    In wet periods (day 0 to 90 and 180 to 270) water must flow polder > boezem > river,
+    in dry periods (day 90 to 180 and 270 to 366) river > boezem > polder.
+    Flushing of the polder is included as well: 1.5 m³/s during day 90 to 180.
+
+    This takes three things:
+
+    - The polders have a higher demand priority than the boezem, with the flushing in between.
+      Then the boezem does not drain into a polder that is above its target level,
+      and a polder does not refill a boezem that is below its target level.
+    - Only one LevelDemand per boezem, with a small band between its minimum and maximum level.
+      Otherwise allocation moves water between the boezem Basins through the polder,
+      instead of through the narrow channel between them.
+    - Level limits on the structures: the inlet to the polder closes when the boezem is
+      more than 0.5 m below its target or the polder is above its target, and the drainage pumping
+      station stops when the boezem is more than 0.5 m above its target or the polder is below its target.
+      Allocation takes these limits into account.
     """
     model = Model(
         starttime=datetime(2020, 1, 1),
@@ -1672,10 +1713,10 @@ def polder_management_model() -> Model:
         [level_demand.Static(min_level=[0.9], max_level=[0.9], demand_priority=[1])],
     )
 
-    # Level demand on boezem 3 maintain 1.2 m
+    # Level demand on boezem 3 maintain 1.2 m, after the polders and the flushing
     level3 = model.level_demand.add(
         Node(102, Point(2.0, -1), name="boezem#3 level demand"),
-        [level_demand.Static(min_level=[1.2], max_level=[1.2], demand_priority=[1])],
+        [level_demand.Static(min_level=[1.15], max_level=[1.25], demand_priority=[3])],
     )
 
     # increase initial level of the boezem
@@ -1698,12 +1739,15 @@ def polder_management_model() -> Model:
         Node(12, Point(1.0, 0)),
         [
             outlet.Static(
-                allocation_controlled=True, flow_rate=[0.0], max_flow_rate=10.0
+                allocation_controlled=True,
+                flow_rate=[0.0],
+                max_flow_rate=river_inlet_max_flow_rate,
             )
         ],
     )
 
     # --- Outlet 5 Controlled by Allocation ---
+    # Closes when the boezem is more than 0.5 m below its target, or the polder is above its target
     outlet5 = model.outlet.add(
         Node(5, Point(2, 1), name="inlaat"),
         [
@@ -1711,6 +1755,8 @@ def polder_management_model() -> Model:
                 allocation_controlled=True,
                 flow_rate=[0.0],
                 max_flow_rate=5.0,
+                min_upstream_level=[0.7],
+                max_downstream_level=[1.05],
             )
         ],
     )
@@ -1739,6 +1785,8 @@ def polder_management_model() -> Model:
                 allocation_controlled=True,
                 flow_rate=[0.0],
                 max_flow_rate=20.0,
+                min_upstream_level=[0.85],
+                max_downstream_level=[1.7],
             )
         ],
     )
@@ -1793,6 +1841,16 @@ def polder_management_model() -> Model:
     model.link.add(outlet10, level_boundary17)
 
     return model
+
+
+def polder_management_short_supply_model() -> Model:
+    """Set up the polder management model with a river inlet that cannot supply the dry period.
+
+    The river inlet delivers at most 2 m³/s, against 4 m³/s evaporation and 1.5 m³/s flushing.
+    The boezem is not drained below the minimum upstream level of the polder inlet,
+    0.5 m below its target. The shortage is taken by the polders and the flushing.
+    """
+    return polder_management_model(river_inlet_max_flow_rate=2.0)
 
 
 def switch_allocation_control_model() -> Model:
@@ -1939,6 +1997,55 @@ def level_demand_with_rating_curve_model() -> Model:
     model.link.add(bsn, trc)
     model.link.add(trc, trm)
     model.link.add(ld, bsn)
+
+    return model
+
+
+def allocation_rating_curve_max_downstream_level_model() -> Model:
+    """Create a model with an allocation-controlled TabulatedRatingCurve that is closed by its `max_downstream_level`.
+
+    The downstream Basin starts above `max_downstream_level`, and has a LevelDemand that it never meets.
+    Allocation must plan no flow through the rating curve, since the physical layer keeps it closed.
+    """
+    model = Model(
+        starttime=datetime(2020, 1, 1),
+        endtime=datetime(2020, 1, 21),
+        crs="EPSG:28992",
+        experimental=Experimental(allocation=True),
+    )
+
+    fb = model.flow_boundary.add(
+        Node(1, Point(0, 0), subnetwork_id=1),
+        [flow_boundary.Static(flow_rate=[0.2])],
+    )
+    up = model.basin.add(
+        Node(2, Point(1, 0), subnetwork_id=1),
+        [basin.Profile(area=1e5, level=[0.0, 5.0]), basin.State(level=[2.0])],
+    )
+    trc = model.tabulated_rating_curve.add(
+        Node(3, Point(2, 0), subnetwork_id=1),
+        [
+            tabulated_rating_curve.Static(
+                level=[0.0, 3.0],
+                flow_rate=[0.0, 3.0],
+                allocation_controlled=True,
+                max_downstream_level=1.2,
+            )
+        ],
+    )
+    down = model.basin.add(
+        Node(4, Point(3, 0), subnetwork_id=1),
+        [basin.Profile(area=1e5, level=[0.0, 5.0]), basin.State(level=[1.5])],
+    )
+    ld = model.level_demand.add(
+        Node(5, Point(3, 1), subnetwork_id=1),
+        [level_demand.Static(min_level=[2.5], max_level=[2.6], demand_priority=1)],
+    )
+
+    model.link.add(fb, up)
+    model.link.add(up, trc)
+    model.link.add(trc, down)
+    model.link.add(ld, down)
 
     return model
 

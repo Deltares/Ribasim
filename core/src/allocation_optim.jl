@@ -345,8 +345,12 @@ function set_simulation_data!(
         t_level,
     )
 
-    # Allocation controlled: Q(h_a) linearized around the current upstream level.
-    # All factors that reduce the flow are in [0, 1], so they are left out.
+    # Allocation controlled: Q(h_a) linearized around the current upstream level, scaled by
+    # the level reduction factors, which are held constant over the allocation timestep.
+    # The factor is not linearized: its derivative is zero outside the level difference
+    # threshold band, and inside it a linearized capacity could become negative, which makes
+    # the problem infeasible since the flow must be at least 0.
+    # The low storage factor is left out, since it is in [0, 1] and the physical layer applies it.
     (; scaling) = allocation_model
     (; interpolations, current_interpolation_index) = tabulated_rating_curve
     capacity_constraint = problem[:tabulated_rating_curve_capacity_constraint]
@@ -355,12 +359,16 @@ function set_simulation_data!(
         h_a = get_level(NaN, p, inflow_id, t_level)
         qh = interpolations[current_interpolation_index[node_id.idx](t_level)]
         constraint = capacity_constraint[node_id]
-        JuMP.set_normalized_rhs(constraint, qh(h_a) / scaling.flow)
+        factor = level_reduction_factor(tabulated_rating_curve, node_id, p, t_level)
+        capacity = factor * qh(h_a)
+        # Treat what is left of the capacity as closed when it is negligible, see MIN_SCALED_CAPACITY
+        closed = (factor < 1) && (capacity < MIN_SCALED_CAPACITY * scaling.flow)
+        JuMP.set_normalized_rhs(constraint, closed ? 0.0 : capacity / scaling.flow)
         if inflow_id.type == NodeType.Basin
             set_partial_derivative_wrt_level!(
                 allocation_model,
                 inflow_id,
-                forward_diff(qh, h_a),
+                closed ? 0.0 : factor * forward_diff(qh, h_a),
                 p,
                 constraint,
             )
@@ -406,8 +414,7 @@ function set_simulation_data!(
             t_,
             component_cache,
         ),
-        component_cache,
-        !is_pump;
+        component_cache;
         apply_low_storage_factor,
     )
 
@@ -876,7 +883,7 @@ function set_demands!(
         level_demand_id = basin.level_demand_id[basin_id.idx]
 
         level_now = current_level[basin_id.idx]
-        level_min_prev_priority = basin_bottom(basin, basin_id)[2]
+        level_min_prev_priority = basin_bottom(basin, basin_id)
         level_max_prev_priority = Inf
         A = current_area[basin_id.idx]
         storage_now = current_storage[basin_id.idx]
@@ -987,6 +994,12 @@ function optimize_multi_objective!(
                     JuMP.set_normalized_rhs(constraint, bound + LEXICOGRAPHIC_SLACK * max(1.0, abs(bound)))
                 end
                 optimize_cold!(problem)
+            end
+            if JuMP.termination_status(problem) == JuMP.INFEASIBLE
+                # Presolve can report a feasible problem as infeasible, when a row has a
+                # coefficient that is small compared to the feasibility tolerance, like the
+                # linearized flow of a rating curve that is just dry
+                optimize_cold!(problem; presolve = false)
             end
             if JuMP.termination_status(problem) != JuMP.OPTIMAL
                 # A solution can just violate the tolerance after unscaling, which ends in status
@@ -1478,6 +1491,14 @@ function update_allocation_controlled!(
 end
 
 """
+The capacity of a Pump or Outlet that its level limits leave, in units of `scaling.flow`,
+below which it is treated as closed. A level that rests at its limit leaves a capacity of
+~1e-6 m³/s. Scaled, that is below the feasibility tolerance of the solver
+(`FEASIBILITY_TOLERANCE`), and next to a demand this makes the allocation problem infeasible.
+"""
+const MIN_SCALED_CAPACITY = 1.0e-6
+
+"""
 Flow capacity imposed on a link by one of the nodes it connects.
 Flows set by a linearized flow-level relation get no bounds, since these would only
 follow from the same linearization.
@@ -1487,6 +1508,7 @@ function connector_flow_capacity_bounds(
         p::Parameters,
         t::Float64,
         Δt_allocation::Float64,
+        scaling_flow::Float64,
     )::Tuple{Float64, Float64}
     (; tabulated_rating_curve, pump, outlet) = p.p_independent
 
@@ -1499,10 +1521,18 @@ function connector_flow_capacity_bounds(
             max_flow_rate = node.max_flow_rate[node_id.idx]
             # Take the tightest bounds over the allocation time step, since allocation
             # assigns a single flow rate for the whole step
-            return (
-                max(0.0, min_flow_rate(t), min_flow_rate(t + Δt_allocation)),
-                min(max_flow_rate(t), max_flow_rate(t + Δt_allocation)),
-            )
+            lower = max(0.0, min_flow_rate(t), min_flow_rate(t + Δt_allocation))
+            upper = min(max_flow_rate(t), max_flow_rate(t + Δt_allocation))
+            # The physical layer applies the level based reduction factors after clamping
+            # to these bounds, so allocation cannot realize more than this. Like in the
+            # linearized connector rows, LevelBoundary levels are read at the end of the
+            # timestep, while Basin levels are those at its start.
+            factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
+            # Treat what is left of the capacity as closed when it is negligible
+            if factor < 1 && factor * upper < MIN_SCALED_CAPACITY * scaling_flow
+                return (0.0, 0.0)
+            end
+            return (factor * lower, factor * upper)
         end
     elseif node_id.type == NodeType.TabulatedRatingCurve &&
             tabulated_rating_curve.allocation_controlled[node_id.idx]
@@ -1535,7 +1565,7 @@ function update_flow_variable_bounds!(
         lower, upper = -Inf, Inf
         for node_id in flow_link
             node_lower, node_upper =
-                connector_flow_capacity_bounds(node_id, p, t, Δt_allocation)
+                connector_flow_capacity_bounds(node_id, p, t, Δt_allocation, scaling.flow)
             lower = max(lower, node_lower)
             upper = min(upper, node_upper)
         end

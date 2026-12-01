@@ -49,6 +49,7 @@ export algorithm,
     table_types,
     showexperimental,
     use_reduced_implicit_solve,
+    show_progress,
     reduced_implicit_solve_algorithms
 
 "Schema.Basin.State -> :Basin"
@@ -219,6 +220,7 @@ end
 
 @option struct Logging <: TableOption
     verbosity::LogLevel = Info
+    progress::Union{Bool, Nothing} = nothing
 end
 
 @option struct RoutePriority <: TableOption
@@ -465,11 +467,25 @@ function algorithm(solver::Solver)::OrdinaryDiffEqAlgorithm
         kwargs[:autodiff] = get_ad_type(solver)
     end
 
-    if function_accepts_kwarg(algotype, :step_limiter!)
+    # The `step_limiter` passed to `init` only runs after a step is accepted. NordsieckBDF
+    # builds its history from the state before that, so the next step would continue from
+    # the unlimited state. Its own (deprecated) `step_limiter!` runs inside the step, before
+    # the error estimate and the history update.
+    if algotype <: NordsieckBDF
         kwargs[:step_limiter!] = Ribasim.limit_flow!
     end
 
     return algotype(; kwargs...)
+end
+
+"""
+Whether to show the progress bar. The `RIBASIM_PROGRESS` environment variable takes precedence,
+since whether a progress bar is useful depends on where the output goes. If it is not set,
+the `[logging] progress` setting is used, defaulting to true.
+"""
+function show_progress(logging::Logging)::Bool
+    default = something(logging.progress, true)
+    return Base.get_bool_env("RIBASIM_PROGRESS", default; throw = true)::Bool
 end
 
 """
