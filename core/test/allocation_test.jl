@@ -766,6 +766,13 @@ end
         Ribasim.FEASIBILITY_TOLERANCE
     @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
         Ribasim.FEASIBILITY_TOLERANCE
+
+    # The same holds for a retry without presolve
+    Ribasim.optimize_cold!(problem; presolve = false)
+    @test JuMP.get_attribute(problem, "presolve") == "off"
+    @test JuMP.value(first(x)) >= 0
+    Ribasim.optimize_cold!(problem)
+    @test JuMP.get_attribute(problem, "presolve") == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin

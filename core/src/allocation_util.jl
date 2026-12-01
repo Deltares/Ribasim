@@ -281,15 +281,18 @@ problem of a large subnetwork, since most flows follow from linearized flow-leve
 Solves that do reuse a basis need fewer iterations, but on large subnetworks they can take
 much longer and more often end in status Unknown.
 
-The tolerances are set for every solve instead of being reset after a solve with other
-tolerances, because changing an attribute after a solve makes JuMP reject its solution.
+Presolve can be turned off for a retry, see `optimize_multi_objective!`.
+The tolerances and presolve are set for every solve instead of being reset after a retry,
+because changing an attribute after a solve makes JuMP reject its solution.
 """
 function optimize_cold!(
         problem::JuMP.Model;
         feasibility_tolerance::Float64 = FEASIBILITY_TOLERANCE,
+        presolve::Bool = true,
     )::Nothing
     JuMP.set_attribute(problem, "primal_feasibility_tolerance", feasibility_tolerance)
     JuMP.set_attribute(problem, "dual_feasibility_tolerance", feasibility_tolerance)
+    JuMP.set_attribute(problem, "presolve", presolve ? "choose" : "off")
     status = HiGHS.Highs_clearSolver(JuMP.unsafe_backend(problem))
     @assert status == HiGHS.kHighsStatusOk
     JuMP.optimize!(problem)
