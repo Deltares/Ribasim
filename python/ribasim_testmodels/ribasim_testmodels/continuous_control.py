@@ -397,7 +397,7 @@ def continuous_control_functions_model() -> Model:
     # used by the compound variable of the node, formed by the rows without ID.
     # The flow rate of the outlet is then given by the sum of the following terms:
     # 2 * (0.01 * 5 + 0.5)^2 + 0.4 * exp(-0.5 * 2) + 0.3 / (2 * 3)
-    # + 0.1 * sin(0.5 * 2) + (0 * 2 + 0.1)
+    # + 0.1 * (0.5 * 2)^0.5 + (0 * 2 + 0.1)
     model.continuous_control.add(
         Node(6, Point(2, 1)),
         [
@@ -421,7 +421,7 @@ def continuous_control_functions_model() -> Model:
                     "power(2)",
                     "exponential",
                     "inverse",
-                    "sin",
+                    "power(0.5)",
                     "identity",
                 ],
                 coefficient=[1.0, 1.0, 2.0, 0.4, 0.3, 0.1, 1.0],

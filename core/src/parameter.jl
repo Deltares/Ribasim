@@ -1148,7 +1148,7 @@ const TimeDependentCache{T} = @NamedTuple{
 @enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable
 
 "The function f of a term of a compound variable"
-@enumx VariableFunction Identity Exponential Inverse Power Sin
+@enumx VariableFunction Identity Exponential Inverse Power
 
 """
 A term of a compound variable: `coefficient * f(weight * variable + offset)`.

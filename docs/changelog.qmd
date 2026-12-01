@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- DiscreteControl and ContinuousControl: compound variable terms now support a `function` (`identity`, `exponential`, `inverse`, `power(n)` or `sin`), `coefficient` and `offset` in the `Variable` table, and a variable can refer to another compound variable with `compound_variable.<id>` to nest expressions. [#2944](https://github.com/Deltares/Ribasim/issues/2944)
+- DiscreteControl and ContinuousControl: compound variable terms now support a `function` (`identity`, `exponential`, `inverse` or `power(n)`), `coefficient` and `offset` in the `Variable` table, and a variable can refer to another compound variable with `compound_variable.<id>` to nest expressions. [#2944](https://github.com/Deltares/Ribasim/issues/2944)
 - QGIS: Plot the fractional flow of a selected node, such as a Pump or a Junction, and of the flow an Observation node observes, together with the observed flow. [#3446](https://github.com/Deltares/Ribasim/pull/3446)
 - ContinuousControl can listen to flows set by other ContinuousControl or PidControl nodes, also via Junctions. Before, such a flow was read as 0 without an error. A circular dependency in the control of flows is now an error. [#3408](https://github.com/Deltares/Ribasim/issues/3408)
 - The reduced linear solve is now exact for chained control, so the Newton iterations of models where ContinuousControl listens to a flow set by ContinuousControl or PidControl converge as fast as those without.

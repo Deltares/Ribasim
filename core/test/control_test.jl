@@ -293,7 +293,7 @@ end
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
     @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1.0)
-    @test parse_subvariable_function("sin", node_id) == (VariableFunction.Sin, 1.0)
+    @test parse_subvariable_function("inverse", node_id) == (VariableFunction.Inverse, 1.0)
     @test parse_subvariable_function("power(-2)", node_id) == (VariableFunction.Power, -2.0)
     @test parse_subvariable_function(" power( 1.5 ) ", node_id) == (VariableFunction.Power, 1.5)
     @test_throws ErrorException parse_subvariable_function("power(x)", node_id)
@@ -463,7 +463,7 @@ end
         2 * (0.01 * q_sum + 0.5)^2 + # nested, power(2)
         0.4 * exp(-0.5 * 2.0) + # exponential
         0.3 / (2.0 * 3.0) + # inverse
-        0.1 * sin(0.5 * 2.0) + # sin
+        0.1 * sqrt(0.5 * 2.0) + # power(0.5)
         (0.0 * 2.0 + 0.1) # constant
 
     flow_data = DataFrame(Ribasim.flow_data(model))
