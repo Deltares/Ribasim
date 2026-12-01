@@ -806,10 +806,13 @@ end
         (; p, u, t) = model.integrator
         allocation_model = only(p.p_independent.allocation.allocation_models)
         du = zero(u)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, u, du, t)
+        storage = p.current_basin_properties.current_storage
+        linearization = p.p_independent.allocation.flow_linearization[]
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t + 86400.0)
+        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
         kept = control_constraint_data(allocation_model.problem)
         Ribasim.rebuild_control_constraints!(allocation_model, p.p_independent)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, u, du, t)
+        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
         return kept, control_constraint_data(allocation_model.problem)
     end
 

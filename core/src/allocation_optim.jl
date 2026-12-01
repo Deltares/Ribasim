@@ -1,15 +1,14 @@
 """
-Transfer data about physical processes from the simulation to the optimization. `u` is the
-physical state and `du` holds the physical rates at the latest intervention, as computed by
-`water_balance!`.
+Transfer data about physical processes from the simulation to the optimization.
+`linearization` holds the linearized flows at the end of the allocation timestep, see
+`linearize_flows!`.
 """
 function set_simulation_data!(
         allocation_model::AllocationModel,
         p::Parameters,
         t::Float64,
         Δt_allocation,
-        u,
-        du,
+        linearization::FlowLinearization,
         t_known::Float64,
     )::Nothing
     (;
@@ -27,7 +26,7 @@ function set_simulation_data!(
 
     errors |= set_simulation_data!(allocation_model, basin, p, Δt_allocation)
     set_simulation_data!(allocation_model, flow_boundary, p, t_known)
-    set_linearized_connector_constraints!(allocation_model, p, u, du, t_level)
+    set_linearized_connector_constraints!(allocation_model, p.p_independent, linearization)
     set_simulation_data!(allocation_model, tabulated_rating_curve, p, t_level)
     set_simulation_data!(allocation_model, user_demand, junction, t)
     set_flow_change_rhs!(allocation_model, p.p_independent)
@@ -276,10 +275,8 @@ allocation.
 """
 function set_linearized_connector_constraints!(
         allocation_model::AllocationModel,
-        p::Parameters,
-        u::RibasimStateCVector{Float64},
-        du::RibasimStateCVector{Float64},
-        t_level::Float64,
+        p_independent::ParametersIndependent,
+        linearization::FlowLinearization,
     )::Nothing
     (; problem) = allocation_model
     constraints = (
@@ -289,10 +286,7 @@ function set_linearized_connector_constraints!(
         problem[:pump_constraint],
         problem[:outlet_constraint],
     )
-    (; allocation, inflow_id, downlink_level_id, flow_ranges) = p.p_independent
-    linearization = allocation.flow_linearization[]
-    storage = p.current_basin_properties.current_storage
-    linearize_flows!(linearization, p, storage, u, du, t_level)
+    (; inflow_id, downlink_level_id, flow_ranges) = p_independent
     (; q0, ∂q_∂s_up, ∂q_∂s_down) = linearization
 
     for constraint in constraints, node_id in only(constraint.axes)
@@ -1680,10 +1674,16 @@ function update_allocation!(
 
     update_scaling!(p, t, Δt, t_known)
 
+    # The flows do not depend on the subnetwork, so they are linearized once for all of them.
+    # LevelBoundary levels are read with foresight at the end of the allocation timestep.
+    linearization = allocation.flow_linearization[]
+    storage = p.current_basin_properties.current_storage
+    linearize_flows!(linearization, p, storage, u, du, t + Δt)
+
     for secondary_network in get_secondary_networks(allocation_models)
         update_control_states!(secondary_network, p_independent)
         # Transfer data about physical processes from the simulation to the optimization
-        set_simulation_data!(secondary_network, p, t, Δt, u, du, t_known)
+        set_simulation_data!(secondary_network, p, t, Δt, linearization, t_known)
 
         # Set demands for all priorities
         reset_demand_coefficients(secondary_network)
@@ -1700,7 +1700,7 @@ function update_allocation!(
 
         update_control_states!(primary_network, p_independent)
         # Transfer data about physical processes from the simulation to the optimization
-        set_simulation_data!(primary_network, p, t, Δt, u, du, t_known)
+        set_simulation_data!(primary_network, p, t, Δt, linearization, t_known)
 
         reset_demand_coefficients(primary_network)
         for secondary_network in
