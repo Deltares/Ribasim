@@ -132,6 +132,9 @@ function limit_flow!(integrator, flow, flow_prev, t, user_demand::UserDemand)
             )
         end
     end
+
+    # The return flow is a state of its own, which the solver can bring slightly below zero
+    @. flow.horizontal.user_demand_outflow = max(flow.horizontal.user_demand_outflow, flow_prev.horizontal.user_demand_outflow)
     return nothing
 end
 
