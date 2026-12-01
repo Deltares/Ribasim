@@ -362,6 +362,7 @@ end
 
     @test alg isa NordsieckBDF
     @test alg.step_limiter! == Ribasim.limit_flow!
+    @test model.integrator.opts.step_limiter! == Ribasim.limit_flow!
     @test alg.nlsolve == NLNewton()
     @test alg.linsolve ==
         Ribasim.config.RibasimLinearSolve(KLUFactorization(; check_pattern = false), true)
@@ -394,6 +395,25 @@ end
     u.flow.horizontal.pump[1] = uprev.flow.horizontal.pump[1] - 1.0
     Ribasim.limit_flow!(u, integrator, p, integrator.t)
     @test u.flow.horizontal.pump[1] == uprev.flow.horizontal.pump[1]
+end
+
+@testitem "Step limiter keeps the UserDemand return flow non-negative" begin
+    using SciMLBase: step!
+
+    model = Ribasim.Model(
+        normpath(@__DIR__, "../../generated_testmodels/tracer_user_demand/ribasim.toml"),
+    )
+    (; integrator) = model
+    (; p, uprev) = integrator
+    step!(integrator)
+
+    # The return flow is a state of its own, which the solver can bring slightly below zero.
+    # The `UserDemand / concentration` table would then remove mass from the receiving Basin.
+    u = copy(integrator.u)
+    (; user_demand_outflow) = u.flow.horizontal
+    user_demand_outflow[1] = uprev.flow.horizontal.user_demand_outflow[1] - 1.0e-9
+    Ribasim.limit_flow!(u, integrator, p, integrator.t)
+    @test user_demand_outflow[1] == uprev.flow.horizontal.user_demand_outflow[1]
 end
 
 @testitem "Residual scaling" begin

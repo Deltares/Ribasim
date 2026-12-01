@@ -382,7 +382,7 @@ module Schema
             node_id::Int32
             demand::Union{Missing, Float64} = 0.0
             return_factor::Float64
-            min_level::Union{Float64, Missing} = NaN
+            min_level::Union{Float64, Missing} = -Inf
             demand_priority::Union{Missing, Int32} = 1
         end
 
@@ -391,8 +391,15 @@ module Schema
             time::DateTime
             demand::Float64
             return_factor::Float64
-            min_level::Union{Float64, Missing} = NaN
+            min_level::Union{Float64, Missing} = -Inf
             demand_priority::Union{Missing, Int32} = 1
+        end
+
+        struct Concentration <: Table
+            node_id::Int32
+            time::DateTime
+            substance::String
+            concentration::Float64
         end
 
     end

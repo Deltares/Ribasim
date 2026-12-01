@@ -56,7 +56,7 @@ Issues and PRs are on https://github.com/Deltares/Ribasim and planned on the [Te
 - A new issue says in one line where it came from, such as a review or a failing model.
 - Label the issues and PRs you create with the areas they touch (`--label`, see `gh label list`), such as `core`, `python`, `QGIS`, `allocation`, `performance` or `documentation`. Issues also get a type (`--type` `Bug`, `Feature` or `Task`), and PRs that break existing models get `breaking`.
 - Always open PRs as drafts (`gh pr create --draft`) that say `Closes #<number>`; the person you work for marks them ready and runs `pixi run issue-status <number> Review`. Closing the issue moves it to "Done".
-- Issues, PR descriptions and comments start with a concise version that says the details are folded below:
+- Issues, PR descriptions, comments and reviews start with a concise version that says the details are folded below. They end with a line that says an agent wrote them, as GitHub shows them under the name of the person you work for:
 
   ```md
   <details>
@@ -64,6 +64,8 @@ Issues and PRs are on https://github.com/Deltares/Ribasim and planned on the [Te
 
   ...
   </details>
+
+  🤖 Generated with <agent>
   ```
 
 - Leave out what only mattered during the session, such as local paths, branch names and dead ends.

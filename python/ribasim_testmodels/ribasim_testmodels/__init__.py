@@ -36,7 +36,9 @@ from ribasim_testmodels.allocation import (
     switch_allocation_control_model,
     tied_routes_model,
     two_basin_user_demand_model,
+    user_demand_min_level_model,
     user_demand_model,
+    user_demand_without_min_level_model,
 )
 from ribasim_testmodels.backwater import backwater_model
 from ribasim_testmodels.basic import (
@@ -103,7 +105,6 @@ from ribasim_testmodels.invalid import (
     invalid_qh_model,
     invalid_subnetwork_to_primary_model,
     invalid_unstable_model,
-    invalid_user_demand_missing_min_level_model,
 )
 from ribasim_testmodels.junction import (
     junction_allocation_model,
@@ -194,7 +195,6 @@ __all__ = [
     "invalid_qh_model",
     "invalid_subnetwork_to_primary_model",
     "invalid_unstable_model",
-    "invalid_user_demand_missing_min_level_model",
     "junction_allocation_model",
     "junction_allocation_shortage_model",
     "junction_bidirectional",
@@ -265,7 +265,9 @@ __all__ = [
     "trivial_model",
     "two_basin_model",
     "two_basin_user_demand_model",
+    "user_demand_min_level_model",
     "user_demand_model",
+    "user_demand_without_min_level_model",
 ]
 
 # provide a mapping from model name to its constructor, so we can iterate over all models
