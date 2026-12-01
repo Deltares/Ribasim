@@ -755,6 +755,12 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
         # Loop over the compound variables listened to by this discrete control node
         for compound_variable in compound_variables_node
             value = compound_variable_value(compound_variable, current_storage, du.flow, p, t)
+            # NaN compares false to every threshold, which would hide that a `function`
+            # was evaluated outside of its domain
+            if isnan(value)
+                errors = true
+                @error lazy"A compound variable of $node_id is not a number at t = $t s. The argument of each `function` in its Variable table must stay within the domain of that function."
+            end
 
             # Loop over the thresholds associated with the current compound variable
             for threshold_idx in eachindex(compound_variable.threshold_high)

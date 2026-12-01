@@ -256,49 +256,111 @@ end
 end
 
 @testitem "Compound variable functions and nesting" begin
+    using Logging: NullLogger, with_logger
     using StructArrays: StructVector
     using Ribasim: CompoundVariable, NodeID, NodeType, Schema, VariableFunction,
-        compound_variable_value, parse_subvariable_function
+        compound_variable_value, continuous_control_compound_variable,
+        parse_subvariable_function
 
     toml_path = normpath(
         @__DIR__,
         "../../generated_testmodels/compound_variable_condition/ribasim.toml",
     )
     @test ispath(toml_path)
-    model = Ribasim.run(toml_path)
+    model = Ribasim.Model(toml_path)
     (; p) = model.integrator
     node_ids_all = Ribasim.get_node_ids(toml_path)
+    # The errors are logged before they are thrown
+    throws(f, message) = @test_throws message with_logger(f, NullLogger())
 
+    # The flow rate q of FlowBoundary #3 goes from 0 to 2 over the simulation, so it is 1 halfway
+    t = 0.5 * Ribasim.seconds_since(model.config.endtime, model.config.starttime)
     V = Schema.DiscreteControl.Variable
-    # 3 * (2 * flow_rate + 1)^2, which is 3 as the flow rate of FlowBoundary #2 is 0
-    inner = V(6, 1, 2, "flow_rate", 2.0, 0.0, "power(2)", 3.0, 1.0)
-    # 0.5 * exp(compound variable 1) + 1
-    outer = V(6, 2, missing, "compound_variable.1", 1.0, 0.0, "exponential", 0.5, 0.0)
-    cyclic = V(6, 3, missing, "compound_variable.3", 1.0, 0.0, "identity", 1.0, 0.0)
-    rows = StructVector([inner, outer, cyclic])
-    definitions = Dict{Int32, StructVector}(i => rows[[i]] for i in 1:3)
+    rows = StructVector(
+        [
+            # 1: 3 * (2q + 1)^2
+            V(6, 1, 3, "flow_rate", 2.0, 0.0, "power(2)", 3.0, 1.0),
+            # 2: 0.5 * exp(0.1 * compound variable 1)
+            V(6, 2, missing, "compound_variable.1", 0.1, 0.0, "exponential", 0.5, 0.0),
+            # 3: sqrt(q + 3) + 1 / (compound variable 2)
+            V(6, 3, 3, "flow_rate", 1.0, 0.0, "power(0.5)", 1.0, 3.0),
+            V(6, 3, missing, "compound_variable.2", 1.0, 0.0, "inverse", 1.0, 0.0),
+            # 4: sqrt(q - 3), outside the domain
+            V(6, 4, 3, "flow_rate", 1.0, 0.0, "power(0.5)", 1.0, -3.0),
+            # 5 and 6 refer to each other, 7 to itself
+            V(6, 5, missing, "compound_variable.6", 1.0, 0.0, "identity", 1.0, 0.0),
+            V(6, 6, missing, "compound_variable.5", 1.0, 0.0, "identity", 1.0, 0.0),
+            V(6, 7, missing, "compound_variable.7", 1.0, 0.0, "identity", 1.0, 0.0),
+            # Invalid references
+            V(6, 8, missing, "compound_variable.99", 1.0, 0.0, "identity", 1.0, 0.0),
+            V(6, 9, missing, "compound_variable.1", 1.0, 3600.0, "identity", 1.0, 0.0),
+            V(6, 10, 3, "compound_variable.1", 1.0, 0.0, "identity", 1.0, 0.0),
+            V(6, 11, missing, "flow_rate", 1.0, 0.0, "identity", 1.0, 0.0),
+        ],
+    )
+    definitions = Dict{Int32, StructVector}(
+        id => filter(row -> row.compound_variable_id == id, rows) for
+            id in unique(rows.compound_variable_id)
+    )
     parse_compound(id) = CompoundVariable(
         definitions[id],
         NodeType.DiscreteControl,
         node_ids_all;
         definitions,
     )
+    value(id) = compound_variable_value(parse_compound(id), zeros(1), zeros(1), p, t)
 
-    compound_variable = parse_compound(2)
-    @test only(compound_variable.subvariables).nested == 1
-    value = compound_variable_value(compound_variable, zeros(1), zeros(1), p, 0.0)
-    @test value ≈ 0.5 * exp(3.0)
+    @test only(parse_compound(1).subvariables).plain == false
+    @test only(parse_compound(2).subvariables).nested == 1
+    @test value(1) ≈ 27
+    @test value(2) ≈ 0.5 * exp(2.7)
+    @test value(3) ≈ 2 + 1 / (0.5 * exp(2.7))
+    @test isnan(value(4))
 
-    @test_throws ErrorException parse_compound(3)
+    throws(() -> parse_compound(5), "Invalid `variable`.")
+    throws(() -> parse_compound(7), "Invalid `variable`.")
+    throws(() -> parse_compound(8), "Invalid `variable`.")
+    throws(() -> parse_compound(9), "Invalid `look_ahead`.")
+    throws(() -> parse_compound(10), "Invalid `listen_node_id`.")
+    throws(() -> parse_compound(11), "Invalid `listen_node_id`.")
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
     @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1.0)
     @test parse_subvariable_function("inverse", node_id) == (VariableFunction.Inverse, 1.0)
     @test parse_subvariable_function("power(-2)", node_id) == (VariableFunction.Power, -2.0)
     @test parse_subvariable_function(" power( 1.5 ) ", node_id) == (VariableFunction.Power, 1.5)
-    @test_throws ErrorException parse_subvariable_function("power(x)", node_id)
-    @test_throws ErrorException parse_subvariable_function("power(Inf)", node_id)
-    @test_throws ErrorException parse_subvariable_function("cos", node_id)
+    throws(() -> parse_subvariable_function("power(x)", node_id), "Invalid `function`.")
+    throws(() -> parse_subvariable_function("power(Inf)", node_id), "Invalid `function`.")
+    throws(() -> parse_subvariable_function("cos", node_id), "Invalid `function`.")
+
+    # A compound variable outside the domain of its function stops DiscreteControl,
+    # as NaN compares false to every threshold
+    compound_variable = only(only(p.p_independent.discrete_control.compound_variables))
+    compound_variable.subvariables[1] = only(parse_compound(4).subvariables)
+    throws(
+        () -> Ribasim.apply_discrete_control!(model.integrator),
+        "Errors encountered when applying DiscreteControl",
+    )
+
+    # ContinuousControl #8 of this model listens to the flow rate of LinearResistance #2
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/outlet_continuous_control/ribasim.toml")
+    node_ids_all = Ribasim.get_node_ids(toml_path)
+    node_id = NodeID(NodeType.ContinuousControl, 8, node_ids_all)
+    C = Schema.ContinuousControl.Variable
+    parse_continuous(rows...) =
+        continuous_control_compound_variable(StructVector(collect(rows)), node_id, node_ids_all)
+    root = C(8, missing, missing, "compound_variable.1", 1.0, 0.0, "power(2)", 1.0, 0.0)
+    definition = C(8, 1, 2, "flow_rate", 1.0, 0.0, "identity", 1.0, 0.0)
+
+    compound_variable = parse_continuous(root, definition)
+    @test only(compound_variable.subvariables).nested == 1
+    @test only(only(compound_variable.nested).subvariables).plain
+    # Without a compound variable for the node to listen to
+    throws(() -> parse_continuous(definition), "Invalid `compound_variable_id`.")
+    # A compound variable that nothing refers to is validated too
+    unused = C(8, 2, 2, "flow_rate", 1.0, 0.0, "cos", 1.0, 0.0)
+    throws(() -> parse_continuous(root, definition, unused), "Invalid `function`.")
 end
 
 @testitem "Flow through node control" begin

@@ -1175,6 +1175,10 @@ function CompoundVariable(
         end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
+        if is_nested && !iszero(look_ahead)
+            @error "A variable referring to a compound variable cannot have a `look_ahead`, set it on the variables of that compound variable." node_id variable
+            error("Invalid `look_ahead`.")
+        end
         coefficient =
             coalesce(row.coefficient, schema_default(typeof(row), Val(:coefficient)))
         offset = coalesce(row.offset, schema_default(typeof(row), Val(:offset)))
@@ -1234,6 +1238,21 @@ function CompoundVariable(
     return compound_variable
 end
 
+"""
+Parse compound variables that are only defined to be referred to, to validate them.
+Those that nothing refers to are otherwise not parsed.
+"""
+function validate_definitions(
+        definitions::AbstractDict,
+        node_type::NodeType.T,
+        node_ids_all::Vector{NodeID},
+    )::Nothing
+    for variables in values(definitions)
+        CompoundVariable(variables, node_type, node_ids_all; definitions)
+    end
+    return nothing
+end
+
 function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Config)
     condition = load_structvector(db, config, Schema.DiscreteControl.Condition)
     compound_variable = load_structvector(db, config, Schema.DiscreteControl.Variable)
@@ -1261,8 +1280,15 @@ function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Conf
         variables_node = get(variable_groups_lookup, id, compound_variable[1:0])
         variable_by_compound = group_lookup_by_compound_variable_id(variables_node)
 
-        for conditions_compound_variable in
-            pregroup_by_compound_variable_id(conditions_node)
+        condition_groups = pregroup_by_compound_variable_id(conditions_node)
+        # Compound variables without conditions can only be referred to by others
+        if length(variable_by_compound) > length(condition_groups)
+            condition_ids = [first(group).compound_variable_id for group in condition_groups]
+            without_conditions = filter(pair -> first(pair) ∉ condition_ids, variable_by_compound)
+            validate_definitions(without_conditions, NodeType.DiscreteControl, node_ids_all)
+        end
+
+        for conditions_compound_variable in condition_groups
             compound_variable_id = first(conditions_compound_variable).compound_variable_id
             variables_compound_variable = get(
                 variable_by_compound,
@@ -1397,25 +1423,35 @@ function continuous_control_compound_variables(db::DB, config::Config, ids)
     # Loop over the ContinuousControl node IDs
     for id in ids
         variable_data = filter(row -> row.node_id == id, data)
-        # Rows without compound_variable_id define the compound variable used by the node,
-        # rows with an ID define compound variables that those can refer to
-        root_data = filter(row -> ismissing(row.compound_variable_id), variable_data)
-        definitions = Dict{Int32, StructVector}()
-        for row_id in unique(skipmissing(variable_data.compound_variable_id))
-            definitions[row_id] =
-                filter(row -> isequal(row.compound_variable_id, row_id), variable_data)
-        end
+        node_id = NodeID(NodeType.ContinuousControl, id, node_ids_all)
         push!(
             compound_variables,
-            CompoundVariable(
-                root_data,
-                NodeType.ContinuousControl,
-                node_ids_all;
-                definitions,
-            ),
+            continuous_control_compound_variable(variable_data, node_id, node_ids_all),
         )
     end
     return compound_variables
+end
+
+"The compound variable a ContinuousControl node listens to, from its rows of the Variable table."
+function continuous_control_compound_variable(
+        variable_data::StructVector,
+        node_id::NodeID,
+        node_ids_all::Vector{NodeID},
+    )::CompoundVariable
+    # Rows without compound_variable_id define the compound variable used by the node,
+    # rows with an ID define compound variables that those can refer to
+    root_data = filter(row -> ismissing(row.compound_variable_id), variable_data)
+    if isempty(root_data)
+        @error "$node_id has no rows without a `compound_variable_id` in the Variable table. Those define the compound variable that the node listens to, rows with a `compound_variable_id` can only be referred to."
+        error("Invalid `compound_variable_id`.")
+    end
+    definitions = Dict{Int32, StructVector}()
+    for row_id in unique(skipmissing(variable_data.compound_variable_id))
+        definitions[row_id] =
+            filter(row -> isequal(row.compound_variable_id, row_id), variable_data)
+    end
+    validate_definitions(definitions, NodeType.ContinuousControl, node_ids_all)
+    return CompoundVariable(root_data, NodeType.ContinuousControl, node_ids_all; definitions)
 end
 
 function ContinuousControl(db::DB, config::Config)::ContinuousControl
