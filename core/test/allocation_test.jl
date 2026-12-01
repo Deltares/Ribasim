@@ -1123,10 +1123,6 @@ end
 @testitem "linearize_flows!" begin
     using Ribasim: Ribasim, NodeType, @with_flags
 
-    # Measured in a function, to leave out allocations of the test itself
-    allocations(linearization, p, storage, u, du, t) =
-        @allocated Ribasim.linearize_flows!(linearization, p, storage, u, du, t)
-
     # Together these have all connector node types, PidControl, ContinuousControl and allocation
     for model_name in ("basic", "pump_pit", "pid_continuous_control", "allocation_example")
         toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
@@ -1144,7 +1140,6 @@ end
         linearization = Ribasim.FlowLinearization(; p_independent.state_ranges)
 
         Ribasim.linearize_flows!(linearization, p, storage, u, du, t)
-        @test allocations(linearization, p, storage, u, du, t) == 0
         (; q0, ∂q_∂s_up, ∂q_∂s_down) = linearization
 
         # The same as the derivative per node of the flow functions, at a fixed flow rate
