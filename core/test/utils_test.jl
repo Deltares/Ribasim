@@ -807,15 +807,6 @@ end
     end
     @test any(!iszero, raw_flows)
 
-    # The flag replaces the keyword arguments
-    for flow in (
-            Ribasim.linear_resistance_flow,
-            Ribasim.manning_resistance_flow,
-            Ribasim.tabulated_rating_curve_flow,
-            Ribasim.pump_or_outlet_flow,
-        )
-        @test all(m -> !(:apply_low_storage_factor in Base.kwarg_decl(m)), methods(flow))
-    end
 end
 
 @testitem "ParametersMutable is concretely typed" begin
@@ -844,47 +835,4 @@ end
             -derivative * scaling.storage / scaling.flow
     end
 
-    # It replaces the level based version
-    # A session with Revise keeps the name of a removed function, without methods
-    old_name = :set_partial_derivative_wrt_level!
-    @test !isdefined(Ribasim, old_name) || isempty(methods(getfield(Ribasim, old_name)))
-end
-
-@testitem "Allocation problems agree numerically" begin
-    import JuMP
-    import BasicModelInterface as BMI
-
-    # For the duration of the refactor: unlike "Allocation problem consistency" this
-    # allows rounding differences with the reference files
-    include("../../utils/utils.jl")
-    number = r"(?<![\w#.])\d+(\.\d+)?([eE][-+]?\d+)?(?![\w#.])"
-    structure(problem) = replace(problem, number => "N")
-    numbers(problem) = [parse(Float64, m.match) for m in eachmatch(number, problem)]
-
-    compared = String[]
-    for toml_path in get_testmodels()
-        model_name = basename(dirname(toml_path))
-        reference_dir = normpath(@__DIR__, "data/allocation_problems", model_name)
-        isdir(reference_dir) || continue
-        model = Ribasim.Model(toml_path)
-        BMI.update_until(model, 86400.0)
-
-        for allocation_model in model.integrator.p.p_independent.allocation.allocation_models
-            (; problem, subnetwork_id) = allocation_model
-            file_name = "allocation_problem_$subnetwork_id.lp"
-            path = joinpath(mktempdir(), file_name)
-            JuMP.write_to_file(problem, path)
-            current = read(path, String)
-            reference = read(joinpath(reference_dir, file_name), String)
-
-            same_structure = structure(current) == structure(reference)
-            same_numbers = same_structure && all(
-                isapprox.(numbers(current), numbers(reference); rtol = 1.0e-10, atol = 1.0e-13),
-            )
-            same_numbers || @error "Allocation problem differs" model_name subnetwork_id
-            @test same_numbers
-            push!(compared, model_name)
-        end
-    end
-    @test !isempty(compared)
 end
