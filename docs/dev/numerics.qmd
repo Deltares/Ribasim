@@ -75,7 +75,7 @@ The `Parameters` struct (defined in `core/src/parameter.jl`) is split into four 
 | `p_independent` | All node data, graph, interpolations, pre-allocated buffers |
 | `current_basin_properties` | Cached values that depend on both state and time (current storage, level, area, low storage factor) |
 | `time_dependent_cache` | Cached values that depend only on time (forcing interpolations) |
-| `p_mutable` | Flags controlling cache validity (`new_time_dependent_cache`), Jacobian refreshing (`refresh_jac`) and AD (`ad_active`) |
+| `p_mutable` | Flags controlling cache validity (`new_time_dependent_cache`), Jacobian refreshing (`refresh_jac`), AD (`ad_active`) and the low storage factor (`skip_low_storage_factor`) |
 
 This split is driven by AD requirements — see [Jacobian computation](#jacobian-computation) below.
 
@@ -157,12 +157,10 @@ backend_jac = AutoSparse(
 )
 ```
 
-The closures capture the `Parameters` `p`. The `@with_flags` macro sets:
+The closures capture the `Parameters` `p`. The `@with_flags` macro sets flags of `p.p_mutable` while an expression runs:
 
-- `p.p_mutable.ad_active = true` during AD calls
-- `p.p_mutable.skip_low_storage_factor = true` for leaving the low storage factor out of flow computations
-
-so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.
+- `ad_active`: during AD calls, so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.
+- `skip_low_storage_factor`: to leave the low storage factor out of flow computations, which allocation needs.
 
 When `sparse = false` the AD backend is not wrapped in `AutoSparse`, and the Jacobians are dense matrices.
 
