@@ -177,6 +177,34 @@ function set_storage_derivative!(
     return nothing
 end
 
+"""
+Formulate all flows for the given up- and downlink storages. The flow rates set by PidControl
+and ContinuousControl do not follow these storages, but are given in `pid_flow_rates` and
+`continuous_flow_rates`, with one value per node of these types.
+"""
+function formulate_fixed_control_flows!(
+        du::RibasimStateCVector,
+        storage_uplink::FlowCVector,
+        storage_downlink::FlowCVector,
+        pid_flow_rates::Vector{Float64},
+        continuous_flow_rates::Vector{Float64},
+        p::Parameters,
+        t::Number,
+    )::Nothing
+    (; pid_control, continuous_control) = p.p_independent
+    args = (storage_uplink, storage_downlink, p, t)
+
+    du .= 0.0
+    formulate_uncontrolled_flows!(du, args...)
+    for (node_id, flow_rate) in zip(pid_control.controlled_node_id, pid_flow_rates)
+        formulate_controlled_flow!(du, node_id, flow_rate, args...)
+    end
+    for (node_id, flow_rate) in zip(continuous_control.controlled_node_id, continuous_flow_rates)
+        formulate_controlled_flow!(du, node_id, flow_rate, args...)
+    end
+    return nothing
+end
+
 function linearize_connector_node!(
         allocation_model::AllocationModel,
         connector_node::AbstractParameterNode,

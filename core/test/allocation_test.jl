@@ -1047,3 +1047,72 @@ end
     @test JuMP.normalized_coefficient(constraint, storage_change) ≈
         -∂q_∂s * scaling.storage / scaling.flow
 end
+
+@testitem "formulate_fixed_control_flows!" begin
+    using Ribasim: Ribasim, @with_flag
+
+    pid_flows, continuous_flows = Float64[], Float64[]
+
+    # The second model has both PidControl and ContinuousControl
+    for model_name in ("basic", "pid_continuous_control")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, current_basin_properties) = p
+        (; flow_ranges, pid_control, continuous_control) = p_independent
+        du_physical = zero(u)
+        Ribasim.water_balance!(du_physical, u, p, t)
+
+        flow_idx(id) = flow_ranges.horizontal[Symbol(lowercase(string(id.type)))][id.idx]
+        pid_idxs = Int[flow_idx(id) for id in pid_control.controlled_node_id]
+        continuous_idxs = Int[flow_idx(id) for id in continuous_control.controlled_node_id]
+        controlled_idxs = [pid_idxs; continuous_idxs]
+        append!(pid_flows, du_physical.flow[pid_idxs])
+        append!(continuous_flows, du_physical.flow[continuous_idxs])
+
+        # With the Basins far from empty and no limit active, a PID controlled flow equals
+        # its flow rate
+        pid_flow_rates = Float64[du_physical.flow[idx] for idx in pid_idxs]
+        continuous_flow_rates = copy(continuous_control.continuous_control_compound_variables)
+
+        function formulate(pid_rates, continuous_rates; storage_factor = 1.0)
+            storage_uplink = zero(p_independent.storage_uplink)
+            storage_downlink = zero(p_independent.storage_downlink)
+            Ribasim.set_uplink_downlink_storage!(
+                storage_uplink,
+                storage_downlink,
+                storage_factor .* current_basin_properties.current_storage,
+                p_independent,
+            )
+            du = zero(u)
+            du .= 1.0
+            @with_flag :ad_active p Ribasim.formulate_fixed_control_flows!(
+                du, storage_uplink, storage_downlink, pid_rates, continuous_rates, p, t
+            )
+            return du
+        end
+
+        rates = (pid_flow_rates, continuous_flow_rates)
+
+        # All flows are those of the physical layer
+        du = formulate(rates...)
+        @test du.flow ≈ du_physical.flow
+
+        # The given storages are used
+        @test !(formulate(rates...; storage_factor = 0.5).flow ≈ du_physical.flow)
+
+        # Controlled flow rates do not follow the storages
+        du = formulate(rates...; storage_factor = 1.01)
+        @test du.flow[controlled_idxs] ≈ du_physical.flow[controlled_idxs]
+
+        # The flow rates of controlled nodes are the given ones
+        du = formulate(zero(pid_flow_rates), continuous_flow_rates)
+        @test all(iszero, du.flow[pid_idxs])
+        du = formulate(pid_flow_rates, zero(continuous_flow_rates))
+        @test all(iszero, du.flow[continuous_idxs])
+    end
+
+    # Both kinds of control occur with a nonzero flow
+    @test any(!iszero, pid_flows)
+    @test any(!iszero, continuous_flows)
+end
