@@ -492,8 +492,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#trivial" id="toc-trivial" class="nav-link" data-scroll-target="#trivial"><span class="header-section-number">100</span> trivial</a></li>
   <li><a href="#two_basin" id="toc-two_basin" class="nav-link" data-scroll-target="#two_basin"><span class="header-section-number">101</span> two_basin</a></li>
   <li><a href="#two_basin_user_demand" id="toc-two_basin_user_demand" class="nav-link" data-scroll-target="#two_basin_user_demand"><span class="header-section-number">102</span> two_basin_user_demand</a></li>
-  <li><a href="#user_demand" id="toc-user_demand" class="nav-link" data-scroll-target="#user_demand"><span class="header-section-number">103</span> user_demand</a></li>
-  <li><a href="#user_demand_without_min_level" id="toc-user_demand_without_min_level" class="nav-link" data-scroll-target="#user_demand_without_min_level"><span class="header-section-number">104</span> user_demand_without_min_level</a></li>
+  <li><a href="#user_demand_min_level" id="toc-user_demand_min_level" class="nav-link" data-scroll-target="#user_demand_min_level"><span class="header-section-number">103</span> user_demand_min_level</a></li>
+  <li><a href="#user_demand" id="toc-user_demand" class="nav-link" data-scroll-target="#user_demand"><span class="header-section-number">104</span> user_demand</a></li>
+  <li><a href="#user_demand_without_min_level" id="toc-user_demand_without_min_level" class="nav-link" data-scroll-target="#user_demand_without_min_level"><span class="header-section-number">105</span> user_demand_without_min_level</a></li>
   </ul>
 </nav>
     </div>
@@ -1076,13 +1077,19 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <p>With allocation on, the UserDemand (demand = 2) initially draws 1 from each basin. As FlowBoundary 1’s supply decays toward zero, Basin 3 can no longer keep up; the LP shifts the deficit onto Basin 4 (the higher-priority-number fallback) so total UD inflow stays at 2. The allocation-controlled outlet from Basin 4 plus a LevelDemand hold Basin 4’s level at 1 m, letting the excess supply from FlowBoundary 2 drain to Terminal 8 when the UD does not need it.</p>
 <p><img src="test-models_files/figure-html/cell-2-output-295.png" width="482" height="315"></p>
 </section>
-<section id="user_demand" class="level1" data-number="103">
-<h1 data-number="103"><span class="header-section-number">103</span> user_demand</h1>
-<p>Create a UserDemand test model with static and dynamic UserDemand on the same basin. <img src="test-models_files/figure-html/cell-2-output-298.png" width="609" height="245"></p>
+<section id="user_demand_min_level" class="level1" data-number="103">
+<h1 data-number="103"><span class="header-section-number">103</span> user_demand_min_level</h1>
+<p>Two Basins that start at the min_level of their UserDemand, supplied from a much larger Basin.</p>
+<p>Basin #3 is supplied by an allocation controlled Outlet, Basin #7 by an allocation controlled Pump.</p>
+<p><img src="test-models_files/figure-html/cell-2-output-298.png" width="649" height="315"></p>
 </section>
-<section id="user_demand_without_min_level" class="level1" data-number="104">
-<h1 data-number="104"><span class="header-section-number">104</span> user_demand_without_min_level</h1>
-<p>UserDemand abstracting from a Basin without a min_level, so without a minimum level. <img src="test-models_files/figure-html/cell-2-output-301.png" width="609" height="167"></p>
+<section id="user_demand" class="level1" data-number="104">
+<h1 data-number="104"><span class="header-section-number">104</span> user_demand</h1>
+<p>Create a UserDemand test model with static and dynamic UserDemand on the same basin. <img src="test-models_files/figure-html/cell-2-output-301.png" width="609" height="245"></p>
+</section>
+<section id="user_demand_without_min_level" class="level1" data-number="105">
+<h1 data-number="105"><span class="header-section-number">105</span> user_demand_without_min_level</h1>
+<p>UserDemand abstracting from a Basin without a min_level, so without a minimum level. <img src="test-models_files/figure-html/cell-2-output-304.png" width="609" height="167"></p>
 
 
 </section>
