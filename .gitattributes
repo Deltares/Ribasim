@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Keep the entries of both sides instead of conflicting, check the result around releases.
+docs/changelog.qmd merge=union
+
 # SCM syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true
 
