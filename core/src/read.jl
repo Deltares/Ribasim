@@ -14,6 +14,7 @@ function initialize_allocation!(
     )::Nothing
     (; graph, allocation, pump, outlet) = p_independent
     (; subnetwork_ids, allocation_models) = allocation
+    allocation.flow_linearization[] = FlowLinearization(; p_independent.state_ranges)
     subnetwork_ids_ = sort(collect(keys(graph[].node_ids)))
 
     # If no subnetworks are defined, there is no allocation to initialize

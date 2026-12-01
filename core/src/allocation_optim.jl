@@ -205,6 +205,78 @@ function formulate_fixed_control_flows!(
     return nothing
 end
 
+"""
+Linearize all flows around the Basin `storage`, and write the result to `linearization`:
+
+- `q0`: the flows without the low storage factor, which in allocation is a decision variable
+- `∂q_∂s_up`, `∂q_∂s_down`: the derivatives of the flows including the low storage factor with
+  respect to the up- and downstream storage
+
+The derivatives only hold for connector nodes, since only their flows depend on their own up-
+and downstream storage alone. Flow rates set by PidControl and ContinuousControl are not
+differentiated. They follow from the physical state `u` and rates `du`.
+"""
+function linearize_flows!(
+        linearization::FlowLinearization,
+        p::Parameters,
+        storage::Vector{Float64},
+        u::RibasimStateCVector{Float64},
+        du::RibasimStateCVector{Float64},
+        t::Float64,
+    )::Nothing
+    (; p_independent) = p
+    (; continuous_control) = p_independent
+    (;
+        storage_uplink,
+        storage_downlink,
+        storage_uplink_dual,
+        storage_downlink_dual,
+        du_dual,
+        pid_flow_rates,
+        q0,
+        ∂q_∂s_up,
+        ∂q_∂s_down,
+    ) = linearization
+
+    # PidControl reads the storages and errors of the physical layer
+    for idx in eachindex(pid_flow_rates)
+        pid_flow_rates[idx] = get_pid_value(
+            du,
+            p_independent.storage_uplink,
+            p_independent.storage_downlink,
+            u.pid_integral,
+            p,
+            t,
+            idx,
+        )
+    end
+    continuous_flow_rates = continuous_control.continuous_control_compound_variables
+
+    set_uplink_downlink_storage!(storage_uplink, storage_downlink, storage, p_independent)
+
+    # A connector flow only depends on its own up- and downlink storage. So a single
+    # evaluation, with the first partial for all uplink storages and the second for all
+    # downlink storages, gives all derivatives.
+    storage_uplink_dual .= ForwardDiff.Dual{LinearizationTag}.(storage_uplink, 1.0, 0.0)
+    storage_downlink_dual .= ForwardDiff.Dual{LinearizationTag}.(storage_downlink, 0.0, 1.0)
+
+    @with_flags :ad_active :skip_low_storage_factor p formulate_fixed_control_flows!(
+        q0, storage_uplink, storage_downlink, pid_flow_rates, continuous_flow_rates, p, t
+    )
+    @with_flags :ad_active p formulate_fixed_control_flows!(
+        du_dual,
+        storage_uplink_dual,
+        storage_downlink_dual,
+        pid_flow_rates,
+        continuous_flow_rates,
+        p,
+        t,
+    )
+    ∂q_∂s_up .= ForwardDiff.partials.(du_dual, 1)
+    ∂q_∂s_down .= ForwardDiff.partials.(du_dual, 2)
+    return nothing
+end
+
 function linearize_connector_node!(
         allocation_model::AllocationModel,
         connector_node::AbstractParameterNode,

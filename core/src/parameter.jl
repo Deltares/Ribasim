@@ -399,6 +399,37 @@ struct AllocationControlRecordDatum
     flow_rate::Float64
 end
 
+"""Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""
+struct LinearizationTag end
+
+"""A number with a partial derivative to the uplink and one to the downlink storage"""
+const LinearizationDual = ForwardDiff.Dual{LinearizationTag, Float64, 2}
+
+"""
+Memory for `linearize_flows!`, allocated at model initialization for the `state_ranges`.
+
+- `storage_uplink`, `storage_downlink`: the storages per flow at which the flows are linearized
+- `storage_uplink_dual`, `storage_downlink_dual`: the same storages as dual numbers
+- `du_dual`: the flows as dual numbers
+- `pid_flow_rates`: the flow rate per PidControl node
+- `q0`: the flows without the low storage factor
+- `∂q_∂s_up`, `∂q_∂s_down`: the derivatives of the flows with respect to the up- and downstream
+  storage
+"""
+@kwdef struct FlowLinearization
+    state_ranges::RibasimStateTuple
+    storage_uplink::FlowCVector{Float64} = zero(cvector_from_axes(state_ranges.flow))
+    storage_downlink::FlowCVector{Float64} = zero(storage_uplink)
+    storage_uplink_dual::FlowCVector{LinearizationDual} =
+        similar(storage_uplink, LinearizationDual)
+    storage_downlink_dual::FlowCVector{LinearizationDual} = similar(storage_uplink_dual)
+    pid_flow_rates::Vector{Float64} = zeros(length(state_ranges.pid_integral))
+    q0::RibasimStateCVector{Float64} = zero(cvector_from_axes(state_ranges))
+    du_dual::RibasimStateCVector{LinearizationDual} = similar(q0, LinearizationDual)
+    ∂q_∂s_up::RibasimStateCVector{Float64} = zero(q0)
+    ∂q_∂s_down::RibasimStateCVector{Float64} = zero(q0)
+end
+
 """
 Data for the allocation timestepping
 """
@@ -438,6 +469,7 @@ record_demand: A record of demands and allocated flows for nodes that have these
 record_flow: A record of all flows computed by allocation optimization, eventually saved to
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
+flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -452,6 +484,8 @@ record_control: A record of all flow rates assigned to pumps and outlets by allo
     record_demand::Vector{DemandRecordDatum} = []
     record_flow::Vector{FlowRecordDatum} = []
     record_control::Vector{AllocationControlRecordDatum} = []
+    # Set when allocation is initialized, since its size follows from the model
+    flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
 end
 
 """

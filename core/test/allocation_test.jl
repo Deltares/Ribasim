@@ -1116,3 +1116,84 @@ end
     @test any(!iszero, pid_flows)
     @test any(!iszero, continuous_flows)
 end
+
+@testitem "linearize_flows!" begin
+    using Ribasim: Ribasim, NodeType, @with_flags
+
+    # Measured in a function, to leave out allocations of the test itself
+    allocations(linearization, p, storage, u, du, t) =
+        @allocated Ribasim.linearize_flows!(linearization, p, storage, u, du, t)
+
+    # Together these have all connector node types, PidControl, ContinuousControl and allocation
+    for model_name in ("basic", "pump_pit", "pid_continuous_control", "allocation_example")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, time_dependent_cache, current_basin_properties) = p
+        (; flow_ranges, continuous_control, storage_uplink, storage_downlink) = p_independent
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+        storage = copy(current_basin_properties.current_storage)
+
+        # With allocation the memory is allocated when the model is initialized
+        (; allocation) = p_independent
+        @test isassigned(allocation.flow_linearization) == Ribasim.is_active(allocation)
+        linearization = Ribasim.FlowLinearization(; p_independent.state_ranges)
+
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t)
+        @test allocations(linearization, p, storage, u, du, t) == 0
+        (; q0, ∂q_∂s_up, ∂q_∂s_down) = linearization
+
+        # The same as the derivative per node of the flow functions, at a fixed flow rate
+        for node in (
+                    p_independent.pump,
+                    p_independent.outlet,
+                    p_independent.linear_resistance,
+                    p_independent.manning_resistance,
+                    p_independent.tabulated_rating_curve,
+                ),
+                node_id in node.node_id
+
+            a = node.inflow_link[node_id.idx].link[1]
+            b = node.downstream_level_id[node_id.idx]
+            s_a = a.is_basin ? storage[a.idx] : 0.0
+            s_b = b.is_basin ? storage[b.idx] : 0.0
+            idx = flow_ranges.horizontal[Symbol(Ribasim.snake_case(string(node_id.type)))][node_id.idx]
+
+            q = if node_id.type in (NodeType.Pump, NodeType.Outlet)
+                cache = node_id.type == NodeType.Pump ? time_dependent_cache.pump :
+                    time_dependent_cache.outlet
+                flow_rate = Ribasim.pump_or_outlet_flow_rate(
+                    node,
+                    node_id.idx,
+                    du,
+                    continuous_control.continuous_control_compound_variables,
+                    u.pid_integral,
+                    storage_uplink,
+                    storage_downlink,
+                    p,
+                    t,
+                    cache,
+                )
+                (x, y) -> Ribasim.pump_or_outlet_flow(node, node_id, x, y, p, t, flow_rate, cache)
+            else
+                flow = if node_id.type == NodeType.LinearResistance
+                    Ribasim.linear_resistance_flow
+                elseif node_id.type == NodeType.ManningResistance
+                    Ribasim.manning_resistance_flow
+                else
+                    Ribasim.tabulated_rating_curve_flow
+                end
+                (x, y) -> flow(node, node_id, x, y, p, t)
+            end
+
+            @with_flags :ad_active p begin
+                @test q0.flow[idx] ≈ @with_flags :skip_low_storage_factor p q(s_a, s_b)
+                @test ∂q_∂s_up.flow[idx] ≈ Ribasim.forward_diff(x -> q(x, s_b), s_a)
+                @test ∂q_∂s_down.flow[idx] ≈ Ribasim.forward_diff(y -> q(s_a, y), s_b)
+            end
+        end
+        @test !p.p_mutable.ad_active
+        @test !p.p_mutable.skip_low_storage_factor
+    end
+end
