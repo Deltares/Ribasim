@@ -15,10 +15,6 @@ function set_simulation_data!(
     (;
         basin,
         flow_boundary,
-        linear_resistance,
-        manning_resistance,
-        pump,
-        outlet,
         user_demand,
         junction,
         tabulated_rating_curve,
@@ -31,11 +27,8 @@ function set_simulation_data!(
 
     errors |= set_simulation_data!(allocation_model, basin, p, Δt_allocation)
     set_simulation_data!(allocation_model, flow_boundary, p, t_known)
-    set_simulation_data!(allocation_model, linear_resistance, p, t_level)
-    set_simulation_data!(allocation_model, manning_resistance, p, t_level)
+    set_linearized_connector_constraints!(allocation_model, p, u, du, t_level)
     set_simulation_data!(allocation_model, tabulated_rating_curve, p, t_level)
-    set_simulation_data!(allocation_model, pump, p, u, du, t_level)
-    set_simulation_data!(allocation_model, outlet, p, u, du, t_level)
     set_simulation_data!(allocation_model, user_demand, junction, t)
     set_flow_change_rhs!(allocation_model, p.p_independent)
 
@@ -277,137 +270,100 @@ function linearize_flows!(
     return nothing
 end
 
-function linearize_connector_node!(
+"""
+Set the linearized flow constraints of the connector nodes which are not controlled by
+allocation.
+"""
+function set_linearized_connector_constraints!(
         allocation_model::AllocationModel,
-        connector_node::AbstractParameterNode,
-        flow_constraint,
-        flow_function::Function,
         p::Parameters,
+        u::RibasimStateCVector{Float64},
+        du::RibasimStateCVector{Float64},
         t_level::Float64,
+    )::Nothing
+    (; problem) = allocation_model
+    constraints = (
+        problem[:linear_resistance_constraint],
+        problem[:manning_resistance_constraint],
+        problem[:tabulated_rating_curve_constraint],
+        problem[:pump_constraint],
+        problem[:outlet_constraint],
     )
-    (; problem, scaling) = allocation_model
-    (; inflow_link, downstream_level_id) = connector_node
-    (; current_storage) = p.current_basin_properties
+    (; allocation, inflow_id, downlink_level_id, flow_ranges) = p.p_independent
+    linearization = allocation.flow_linearization[]
+    storage = p.current_basin_properties.current_storage
+    linearize_flows!(linearization, p, storage, u, du, t_level)
+    (; q0, ∂q_∂s_up, ∂q_∂s_down) = linearization
 
-    # Mathematical formulation: Taylor series linearization around current state
-    # Q^{n+1} ≈ Q^n + (∂Q/∂h_a)(h_a^{n+1} - h_a^n) + (∂Q/∂h_b)(h_b^{n+1} - h_b^n)
-    #
-    # This is a semi-implicit (linearized) scheme, not a fully implicit Euler step: the partial
-    # derivatives are frozen at the start of the allocation time step, while the level unknowns
-    # (h_a^{n+1}, h_b^{n+1}) being solved for are those predicted at its end.
-    # For levels that come from a Basin `get_level` yields the level at the beginning of the time step,
-    # which is the point at which we want to linearize.
-
-    # Without ad_active, get_level ignores the storage argument, giving zero derivatives
-    @with_flags :ad_active p for node_id in only(flow_constraint.axes)
-        inflow_id = inflow_link[node_id.idx].link[1]
-        downstream_id = downstream_level_id[node_id.idx]
-
-        # Flow functions expect storage values (not levels) and internally convert to levels
-        s_a = inflow_id.is_basin ? current_storage[inflow_id.idx] : 0.0
-        s_b = downstream_id.is_basin ? current_storage[downstream_id.idx] : 0.0
-
-        constraint = flow_constraint[node_id]
-
-        # Raw (unreduced) flow: the physical low-storage scalar must not be baked in
-        # here too, otherwise it would be double-applied on top of the `low_storage_factor`
-        # JuMP variable below.
-        q0_raw = @with_flags :skip_low_storage_factor p flow_function(
-            connector_node,
-            node_id,
-            s_a,
-            s_b,
-            p,
-            t_level
+    for constraint in constraints, node_id in only(constraint.axes)
+        flow_idx = flow_ranges.horizontal[node_type_map[node_id.type]][node_id.idx]
+        set_linearized_connector_constraint!(
+            allocation_model,
+            constraint[node_id],
+            inflow_id[flow_idx],
+            downlink_level_id[flow_idx],
+            q0.flow[flow_idx],
+            ∂q_∂s_up.flow[flow_idx],
+            ∂q_∂s_down.flow[flow_idx],
         )
-
-        # The basin whose low_storage_factor governs this flow, matching the
-        # upstream/downstream selection in low_storage_factor_resistance_node.
-        relevant_id = q0_raw > 0 ? inflow_id : downstream_id
-        lsf = get_low_storage_factor(problem, relevant_id)
-
-        # Reset both candidate coefficients every call: flow direction (and hence
-        # which basin's low_storage_factor applies) can flip between allocation steps.
-        for basin_id in (inflow_id, downstream_id)
-            basin_id.is_basin || continue
-            JuMP.set_normalized_coefficient(
-                constraint,
-                get_low_storage_factor(problem, basin_id),
-                0.0,
-            )
-        end
-
-        if lsf isa JuMP.VariableRef
-            JuMP.set_normalized_coefficient(constraint, lsf, -q0_raw / scaling.flow)
-            JuMP.set_normalized_rhs(constraint, 0.0)
-        else
-            JuMP.set_normalized_rhs(constraint, q0_raw / scaling.flow)
-        end
-
-        # Only linearize if the level comes from a Basin
-        if inflow_id.is_basin
-            ∂q_∂s_a = forward_diff(
-                storage_a ->
-                flow_function(connector_node, node_id, storage_a, s_b, p, t_level),
-                s_a,
-            )
-            set_storage_derivative!(allocation_model, constraint, inflow_id, ∂q_∂s_a)
-        end
-
-        if downstream_id.is_basin
-            ∂q_∂s_b = forward_diff(
-                storage_b ->
-                flow_function(connector_node, node_id, s_a, storage_b, p, t_level),
-                s_b,
-            )
-            set_storage_derivative!(allocation_model, constraint, downstream_id, ∂q_∂s_b)
-        end
     end
-    return
-end
-
-function set_simulation_data!(
-        allocation_model::AllocationModel,
-        linear_resistance::LinearResistance,
-        p::Parameters,
-        t_level::Float64,
-    )::Nothing
-    (; problem) = allocation_model
-    linear_resistance_constraint = problem[:linear_resistance_constraint]
-
-    linearize_connector_node!(
-        allocation_model,
-        linear_resistance,
-        linear_resistance_constraint,
-        linear_resistance_flow,
-        p,
-        t_level,
-    )
-
     return nothing
 end
 
-function set_simulation_data!(
+"""
+Set the linearized flow constraint of one connector node:
+
+    Q = q0 * low_storage_factor + ∂q_∂s_a * ΔS_a + ∂q_∂s_b * ΔS_b
+
+This is a semi-implicit (linearized) scheme, not a fully implicit Euler step: the derivatives
+are frozen at the start of the allocation time step, while the storage changes being solved
+for are those predicted at its end.
+"""
+function set_linearized_connector_constraint!(
         allocation_model::AllocationModel,
-        manning_resistance::ManningResistance,
-        p::Parameters,
-        t_level::Float64,
+        constraint::JuMP.ConstraintRef,
+        inflow_id::NodeID,
+        downstream_id::NodeID,
+        q0::Float64,
+        ∂q_∂s_a::Float64,
+        ∂q_∂s_b::Float64,
     )::Nothing
-    (; problem) = allocation_model
-    manning_resistance_constraint = problem[:manning_resistance_constraint]
+    (; problem, scaling) = allocation_model
 
-    linearize_connector_node!(
-        allocation_model,
-        manning_resistance,
-        manning_resistance_constraint,
-        manning_resistance_flow,
-        p,
-        t_level,
-    )
+    # The basin whose low_storage_factor governs this flow, matching the
+    # upstream/downstream selection in low_storage_factor_resistance_node.
+    relevant_id = q0 > 0 ? inflow_id : downstream_id
+    lsf = get_low_storage_factor(problem, relevant_id)
 
+    # Reset both candidate coefficients every call: flow direction (and hence
+    # which basin's low_storage_factor applies) can flip between allocation steps.
+    for basin_id in (inflow_id, downstream_id)
+        basin_id.is_basin || continue
+        JuMP.set_normalized_coefficient(
+            constraint,
+            get_low_storage_factor(problem, basin_id),
+            0.0,
+        )
+    end
+
+    if lsf isa JuMP.VariableRef
+        JuMP.set_normalized_coefficient(constraint, lsf, -q0 / scaling.flow)
+        JuMP.set_normalized_rhs(constraint, 0.0)
+    else
+        JuMP.set_normalized_rhs(constraint, q0 / scaling.flow)
+    end
+
+    # Only linearize if the level comes from a Basin
+    inflow_id.is_basin &&
+        set_storage_derivative!(allocation_model, constraint, inflow_id, ∂q_∂s_a)
+    downstream_id.is_basin &&
+        set_storage_derivative!(allocation_model, constraint, downstream_id, ∂q_∂s_b)
     return nothing
 end
 
+"""
+Bound the flow of allocation controlled TabulatedRatingCurves by their linearized capacity.
+"""
 function set_simulation_data!(
         allocation_model::AllocationModel,
         tabulated_rating_curve::TabulatedRatingCurve,
@@ -416,16 +372,6 @@ function set_simulation_data!(
     )::Nothing
     (; problem) = allocation_model
     (; current_area) = p.current_basin_properties
-    tabulated_rating_curve_constraint = problem[:tabulated_rating_curve_constraint]
-
-    linearize_connector_node!(
-        allocation_model,
-        tabulated_rating_curve,
-        tabulated_rating_curve_constraint,
-        tabulated_rating_curve_flow,
-        p,
-        t_level,
-    )
 
     # Allocation controlled: Q(h_a) linearized around the current upstream level, scaled by
     # the level reduction factors, which are held constant over the allocation timestep.
@@ -456,56 +402,6 @@ function set_simulation_data!(
         end
     end
 
-    return nothing
-end
-
-function set_simulation_data!(
-        allocation_model::AllocationModel,
-        node::Union{Pump, Outlet},
-        p::Parameters,
-        u::CVector,
-        du::CVector,
-        t_level::Float64,
-    )::Nothing
-    (; problem) = allocation_model
-    (; storage_uplink, storage_downlink, continuous_control) = p.p_independent
-    is_pump = node isa Pump
-    component_cache = is_pump ? p.time_dependent_cache.pump : p.time_dependent_cache.outlet
-    constraint = is_pump ? problem[:pump_constraint] : problem[:outlet_constraint]
-
-    # The flow rate set by the node (e.g. by PidControl) is not linearized w.r.t. the levels
-    flow_function =
-        (node_, node_id, s_a, s_b, p_, t_) ->
-    pump_or_outlet_flow(
-        node_,
-        node_id,
-        s_a,
-        s_b,
-        p_,
-        t_,
-        pump_or_outlet_flow_rate(
-            node_,
-            node_id.idx,
-            du,
-            continuous_control.continuous_control_compound_variables,
-            u.pid_integral,
-            storage_uplink,
-            storage_downlink,
-            p_,
-            t_,
-            component_cache,
-        ),
-        component_cache,
-    )
-
-    linearize_connector_node!(
-        allocation_model,
-        node,
-        constraint,
-        flow_function,
-        p,
-        t_level,
-    )
     return nothing
 end
 

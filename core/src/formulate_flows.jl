@@ -824,8 +824,7 @@ function uncontrolled_flow_rate(
 end
 
 """
-Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages
-so it can also serve as a `flow_function` for allocation's linearization (see `linearize_connector_node!`).
+Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages.
 """
 function pump_or_outlet_flow(
         node::Union{Pump, Outlet},
