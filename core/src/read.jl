@@ -1316,7 +1316,10 @@ function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Conf
             )
         end
     end
-    return compound_variables, !errors
+    # Reading leaves the compound variables scattered over the heap, between objects that are
+    # no longer needed. DiscreteControl goes over all of them at every evaluation, which is
+    # much faster on a copy, where they are next to each other in that order.
+    return deepcopy(compound_variables), !errors
 end
 
 function DiscreteControl(db::DB, config::Config, graph::MetaGraph)::DiscreteControl
