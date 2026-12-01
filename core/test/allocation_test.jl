@@ -1108,6 +1108,27 @@ end
         -∂q_∂s * scaling.storage / scaling.flow
 end
 
+@testitem "set_storage_derivative!" begin
+    import JuMP
+
+    toml_path = normpath(
+        @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
+    )
+    model = Ribasim.Model(toml_path)
+    allocation_model = only(model.integrator.p.p_independent.allocation.allocation_models)
+    (; problem, scaling) = allocation_model
+    constraint = first(problem[:linear_resistance_constraint])
+
+    for (derivative, basin_id) in
+        zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
+        Ribasim.set_storage_derivative!(allocation_model, constraint, basin_id, derivative)
+        storage_change = problem[:basin_storage_change][basin_id]
+        # The constraint is flow - ∂q/∂S * ΔS = ..., in scaled units
+        @test JuMP.normalized_coefficient(constraint, storage_change) ≈
+            -derivative * scaling.storage / scaling.flow
+    end
+end
+
 @testitem "formulate_fixed_control_flows!" begin
     using Ribasim: Ribasim, @with_flags
 

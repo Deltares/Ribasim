@@ -836,7 +836,7 @@ For allocation controlled Pump and Outlet nodes there is no fallback bound, so a
 
 ## Orchestration: `update_allocation!`
 
-`update_allocation!` is the entry point that is called every allocation timestep. It first refreshes the physical state (`water_balance!`), the [scaling factors](#scaling-for-numerical-stability) and the linearized flows (`linearize_flows!`), and then per subnetwork performs the update sequence:
+`update_allocation!` is the entry point that is called every allocation timestep, by `update_allocation_until!`. The latter evaluates the physical state (`water_balance!`) once at the start of the intervention interval, and predicts the Basin storages from one allocation timestep to the next. `update_allocation!` first refreshes the [scaling factors](#scaling-for-numerical-stability) and the linearized flows (`linearize_flows!`), and then per subnetwork performs the update sequence:
 
 ```julia
 update_control_states!(allocation_model, p_independent)
