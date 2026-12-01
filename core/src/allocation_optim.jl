@@ -995,6 +995,12 @@ function optimize_multi_objective!(
                 end
                 optimize_cold!(problem)
             end
+            if JuMP.termination_status(problem) == JuMP.INFEASIBLE
+                # Presolve can report a feasible problem as infeasible, when a row has a
+                # coefficient that is small compared to the feasibility tolerance, like the
+                # linearized flow of a rating curve that is just dry
+                optimize_cold!(problem; presolve = false)
+            end
             if JuMP.termination_status(problem) != JuMP.OPTIMAL
                 # A solution can just violate the tolerance after unscaling, which ends in status
                 # Unknown or a solver error, also for the first objective. This is the last resort,
