@@ -697,16 +697,10 @@ function ManningResistance(db::DB, config::Config, graph::MetaGraph, basin::Basi
         manning_resistance.control_mapping,
     )
 
-    map!(
-        id -> basin_bottom(basin, inflow_id(graph, id))[2],
-        manning_resistance.upstream_bottom,
-        node_id,
-    )
-    map!(
-        id -> basin_bottom(basin, outflow_id(graph, id))[2],
-        manning_resistance.downstream_bottom,
-        node_id,
-    )
+    # The neighbor is not necessarily a Basin, then the bottom is not used
+    bottom_or_zero(id) = id.is_basin ? basin_bottom(basin, id) : 0.0
+    map!(id -> bottom_or_zero(inflow_id(graph, id)), manning_resistance.upstream_bottom, node_id)
+    map!(id -> bottom_or_zero(outflow_id(graph, id)), manning_resistance.downstream_bottom, node_id)
 
     errors && error("Errors encountered when parsing ManningResistance data.")
 
@@ -1065,7 +1059,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     for id in node_id
         # Compute the low storage threshold as the disk of water between the bottom
         # and `depth_threshold` meters above the bottom
-        bottom = basin_bottom(basin, id)[2]
+        bottom = basin_bottom(basin, id)
         basin.low_storage_threshold[id.idx] =
             get_storage_from_level(basin, id.idx, bottom + config.solver.depth_threshold)
         basin.low_storage_reserve[id.idx] = get_storage_from_level(
@@ -1527,7 +1521,6 @@ function UserDemand(db::DB, config::Config, graph::MetaGraph)
         take_first = Val((:demand_priority,)),
     )
     errors |= parse_parameter!(user_demand, config, Val(:min_level); static, time)
-    errors |= !valid_user_demand_min_level(user_demand)
     errors |= parse_demand!(user_demand, static, time, cyclic_times, demand_priorities, config)
     errors |=
         !valid_demand(

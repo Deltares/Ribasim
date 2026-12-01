@@ -238,6 +238,43 @@ end
     test_extrapolation.(user_demand.demand_interpolation[1][1:2])
 end
 
+@testitem "UserDemand min_level in allocation" begin
+    using DataFrames: DataFrame
+    using Dates: DateTime
+
+    toml_path = normpath(
+        @__DIR__,
+        "../../generated_testmodels/small_primary_secondary_network/ribasim.toml",
+    )
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+
+    # After the first two days the Basins are at the min_level of the UserDemand nodes,
+    # so allocation should not allocate water that cannot be abstracted
+    df = DataFrame(Ribasim.allocation_data(model))
+    df = df[
+        (df.node_type .== "UserDemand") .&& (df.time .>= DateTime(2020, 1, 3)) .&&
+            .!isnan.(df.demand),
+        :,
+    ]
+    @test !isempty(df)
+    @test all(df.allocated .< 0.01)
+    @test all(isapprox.(df.allocated, df.supplied; atol = 0.01))
+
+    # A UserDemand at its min_level is still supplied through an allocation controlled inflow
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/user_demand_min_level/ribasim.toml")
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+    df = DataFrame(Ribasim.allocation_data(model))
+    df = df[(df.node_type .== "UserDemand") .&& .!isnan.(df.demand), :]
+    @test sort(unique(df.node_id)) == [4, 8]
+    @test all(df.allocated .> 0.09)
+    @test all(df.supplied .> 0.01)
+end
+
 @testitem "Low storage factor only prevents negative storage" begin
     import BasicModelInterface as BMI
     import JuMP
@@ -453,6 +490,19 @@ end
     pump.min_upstream_level[pump_id.idx].u .= 10.0
     @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0, scaling.flow) ==
         (0.0, 0.0)
+
+    # Like in the linearized connector rows, LevelBoundary levels are read at the end of the
+    # allocation timestep, where the LevelBoundary downstream of Outlet #10 is above the Basin
+    outlet_id = NodeID(:Outlet, 10, p_independent)
+    basin_level = Ribasim.get_level(0.0, p, outlet.inflow_link[outlet_id.idx].link[1], 0.0)
+    level_boundary_id = outlet.downstream_level_id[outlet_id.idx]
+    p_independent.level_boundary.level[level_boundary_id.idx] = Ribasim.ConstantInterpolation(
+        [basin_level - 1.0, basin_level + 1.0],
+        [0.0, 43200.0];
+        extrapolation = Ribasim.ConstantExtrapolation,
+    )
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow) ==
+        (0.0, 0.0)
 end
 
 @testitem "Level reduction factors limit the capacity of allocation controlled nodes" begin
@@ -482,7 +532,7 @@ end
         p.p_mutable.refresh_time_dependent_cache = true
         Ribasim.update_time_dependent_cache!(p, t)
         return Ribasim.pump_or_outlet_flow(
-            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet, true
+            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet
         )
     end
 
@@ -755,6 +805,13 @@ end
         Ribasim.FEASIBILITY_TOLERANCE
     @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
         Ribasim.FEASIBILITY_TOLERANCE
+
+    # The same holds for a retry without presolve
+    Ribasim.optimize_cold!(problem; presolve = false)
+    @test JuMP.get_attribute(problem, "presolve") == "off"
+    @test JuMP.value(first(x)) >= 0
+    Ribasim.optimize_cold!(problem)
+    @test JuMP.get_attribute(problem, "presolve") == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin
