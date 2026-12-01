@@ -59,11 +59,13 @@ table_from_schema(
 
 ## Function
 
-The function table defines a smooth function $f$ interpolating between `(input, output)` datapoints for each `ContinuousControl`. The interpolation type is PCHIP, for more information see [here](https://www.mathworks.com/help/matlab/ref/pchip.html). The total computation thus looks like
+The function table defines a smooth function $g$ interpolating between `(input, output)` datapoints for each `ContinuousControl`. The interpolation type is PCHIP, for more information see [here](https://www.mathworks.com/help/matlab/ref/pchip.html). It is applied to the compound variable of the node, so the total computation looks like
 
 $$
-    f(\text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots).
+    g(\text{coefficient}_1 * f_1(\text{weight}_1 * \text{variable}_1 + \text{offset}_1) + \text{coefficient}_2 * f_2(\text{weight}_2 * \text{variable}_2 + \text{offset}_2) + \ldots).
 $$
+
+This table is separate from the `function` column of the `Variable` table, which sets $f$ per row.
 
 ```{julia}
 # | code-fold: true
@@ -109,12 +111,12 @@ continuous_control.Function(
 ## 3. Shift and scale
 
 Use the water depth above a reference level of $-1.2$ m, in cm, so the `Function` table can be given in cm.
-The offset is added inside $f$, so the compound variable is $100 * (\text{level} + (-1.2))$ with $f$ the identity.
+The offset is added inside $f$, so the compound variable is $100 * (\text{level} + 1.2)$ with $f$ the identity.
 The Pump flow rate is then $0.05$ m³/s per cm above the reference level, so $5$ m³/s at a level of $-0.2$ m.
 
 ```python
 continuous_control.Variable(
-    node_id=10, listen_node_id=[1], variable="level", offset=-1.2, coefficient=100.0
+    node_id=10, listen_node_id=[1], variable="level", offset=1.2, coefficient=100.0
 )
 continuous_control.Function(
     node_id=10, input=[0.0, 100.0], output=[0.0, 5.0], controlled_variable="flow_rate"

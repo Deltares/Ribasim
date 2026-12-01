@@ -260,8 +260,8 @@ The condition schema defines conditions of the form the `discrete_control` node 
 
 $$
 \text{condition}=\begin{cases}
-    \text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots > \text{greater\_than}(t), !\text{condition\_prev} \\
-    \text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots \geq \text{less\_than}(t), \text{condition\_prev}
+    \text{compound\_variable} > \text{threshold\_high}(t), !\text{condition\_prev} \\
+    \text{compound\_variable} \geq \text{threshold\_low}(t), \text{condition\_prev}
 \end{cases}
 $$
 
