@@ -489,7 +489,7 @@ function tabulated_rating_curve_flow(
 
     h_a = get_level(s_a, p, inflow_id, t)
     h_b = get_level(s_b, p, downstream_id, t)
-    
+
     factor = get_low_storage_factor(s_a, p, inflow_id)
     q = factor * rating_curve_flow(tabulated_rating_curve, node_id.idx, h_a)
     q *= level_reduction_factor(
