@@ -436,7 +436,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="allowed-connectivity" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Allowed connectivity</h1>
 <p>The diagram below shows every allowed upstream and downstream node type for each node type that can have flow links. Each group has its own nodes, with upstream neighbors on the left, downstream neighbors on the right, and flow directed from left to right. This is a connectivity illustration, not a valid simulation model.</p>
-<div id="575dfd81" class="cell" data-fig-height="30" data-fig-width="5" data-execution_count="1">
+<div id="a1f10ad4" class="cell" data-fig-height="30" data-fig-width="5" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">%</span>run ..<span class="op">/</span>..<span class="op">/</span>utils<span class="op">/</span>plot_node_connectivity.py</span>
@@ -963,7 +963,7 @@ Note
 <li>The nodes that connect the primary network to a secondary network are Pumps or Outlets with <code>allocation_controlled</code> set to <code>true</code>. Flow is only from the primary network into a secondary network, not between secondary networks.</li>
 <li>A Pump or Outlet that is allocation controlled has a finite <code>max_flow_rate</code>, also in every control state.</li>
 <li>The demands of a UserDemand are non-negative.</li>
-<li>For a UserDemand, <code>return_factor</code> is between 0 and 1, and <code>return_factor</code> and <code>min_level</code> are equal for all demand priorities. A UserDemand that takes water from a Basin has a <code>min_level</code>.</li>
+<li>For a UserDemand, <code>return_factor</code> is between 0 and 1, and <code>return_factor</code> and <code>min_level</code> are equal for all demand priorities. The <code>min_level</code> of a UserDemand that takes water from a Basin is empty or not below the Basin bottom.</li>
 <li>For a LevelDemand, the minimum and maximum levels of subsequent demand priorities define nested windows.</li>
 </ul>
 </section>

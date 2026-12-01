@@ -454,7 +454,7 @@ window.Quarto = {
 
 <p>A UserDemand takes water from the Basin that supplies it.</p>
 <p>When allocation is not used, a <code>UserDemand</code> node attempts to extract the full demand from the connected Basin. When allocation is used, the amount a <code>UserDemand</code> node is allowed to abstract is determined by the <a href="../../concept/allocation.html">allocation algorithm</a>. This algorithm first tries to allocate from the directly connected basin, and then from other sources whose flow can reach the <code>UserDemand</code> node. Note that <code>demand_priority</code> is used to determine the order in which the UserDemands are allocated water. This parameter is only used when allocation is active and is optional, it defaults to 1.</p>
-<p>When the connected Basin is almost empty or reaches the minimum level at which the UserDemand can extract water (<code>min_level</code>), it will stop extraction. The <code>min_level</code> must be provided when the UserDemand abstracts from Basin(s); it is not used for abstraction from a <a href="../../reference/node/junction.html">Junction</a>.</p>
+<p>When the connected Basin is almost empty or reaches the minimum level at which the UserDemand can extract water (<code>min_level</code>), it will stop extraction. The <code>min_level</code> is optional: if it is empty, there is no minimum level, and only an almost empty Basin stops the extraction. It must not be below the bottom of a Basin that the UserDemand abstracts from. It is not used for abstraction from a <a href="../../reference/node/junction.html">Junction</a>.</p>
 <p>UserDemands need an outgoing flow link along which they can send their return flow, this can also be to the same Basin from which it extracts water. The amount of return flow is always a fraction of the inflow into the UserDemand. The difference is consumed by the UserDemand.</p>
 <section id="allowed-connectivity" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Allowed connectivity</h1>
@@ -540,7 +540,7 @@ window.Quarto = {
 <td>Float64</td>
 <td>m</td>
 <td>✓</td>
-<td>NaN</td>
+<td>-Inf</td>
 <td>-</td>
 </tr>
 <tr class="odd">
@@ -622,7 +622,7 @@ window.Quarto = {
 <td>Float64</td>
 <td>m</td>
 <td>✓</td>
-<td>NaN</td>
+<td>-Inf</td>
 <td>-</td>
 </tr>
 <tr class="even">
@@ -660,7 +660,7 @@ Note
 <p>From left to right:</p>
 <ul>
 <li><span class="math inline">\(\phi_\text{storage}\)</span> smoothly reduces the UserDemand abstraction from a source Basin water depth of <code>depth_threshold</code> to the Basin bottom.</li>
-<li><span class="math inline">\(\phi_\text{level}\)</span> smoothly reduces the abstraction as the source Basin level goes from <code>min_level</code> + <code>level_difference_threshold</code> to <code>min_level</code>.</li>
+<li><span class="math inline">\(\phi_\text{level}\)</span> smoothly reduces the abstraction as the source Basin level goes from <code>min_level</code> + <code>level_difference_threshold</code> to <code>min_level</code>. Without a <code>min_level</code> it is 1.</li>
 <li>The last term is the sum of the allocations over the priorities. If the current demand happens to be lower than the allocation at some demand priority, the demand is taken instead.</li>
 </ul>
 <p>For <code>depth_threshold</code>, <code>level_difference_threshold</code> see <a href="../../reference/usage.html#sec-solver-settings">Solver settings</a>.</p>
