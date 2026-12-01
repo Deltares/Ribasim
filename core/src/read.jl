@@ -1135,7 +1135,7 @@ function CompoundVariable(
         starttime = nothing,
         cyclic_time = false,
         definitions = Dict{Int32, StructVector}(),
-        stack = Int32[],
+        stack = (),
     )::CompoundVariable
     # The ID of the node listening to this CompoundVariable
     node_id =
@@ -1197,7 +1197,7 @@ function CompoundVariable(
             # Only numbered compound variables can be referred to, so only those are in the stack
             compound_variable_id = first(variables_compound_variable).compound_variable_id
             stack_nested =
-                ismissing(compound_variable_id) ? stack : vcat(stack, compound_variable_id)
+                ismissing(compound_variable_id) ? stack : (stack..., compound_variable_id)
             if nested_id in stack_nested
                 @error "Compound variables refer to each other in a cycle." node_id variable
                 error("Invalid `variable`.")
