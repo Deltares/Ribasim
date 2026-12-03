@@ -38,6 +38,8 @@ using OrdinaryDiffEqCore:
     OrdinaryDiffEqImplicitAlgorithm,
     loopheader!,
     ODEIntegrator,
+    get_current_isfsal,
+    get_current_has_stiff_interpolation,
     OrdinaryDiffEqCache,
     jacobian_analysis!,
     get_EEst,

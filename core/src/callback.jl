@@ -674,11 +674,26 @@ function save_solver_stats!(saved::SavedResults, t::Float64, integrator)::Nothin
     return nothing
 end
 
+"""
+The array to evaluate `water_balance!` into in a callback, of which the result is not used.
+
+Where `get_du` returns the derivative that the solver itself keeps, as for first same as last
+methods, the solver continues with what is written into it. Otherwise, such as for the default
+solver, `get_du` interpolates the derivative into a new array, which the evaluation would
+overwrite right away, so a buffer is returned instead.
+"""
+function callback_du(integrator)::RibasimStateCVector{Float64}
+    (; alg, cache, p) = integrator
+    solver_keeps_du = get_current_isfsal(alg, cache) &&
+        !get_current_has_stiff_interpolation(alg, cache)
+    return solver_keeps_du ? integrator.fsallast : p.p_independent.du_callback
+end
+
 function check_negative_storage(u, t, integrator)::Nothing
     (; p) = integrator
     (; p_independent, current_basin_properties) = p
     (; basin) = p_independent
-    du = get_du(integrator)
+    du = callback_du(integrator)
 
     # The accepted time step ends at t, which is the start of the next one. Integrate the
     # forcings over the time step and set p_mutable.tprev to t. From here on, piecewise
@@ -733,8 +748,16 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
     (; discrete_control) = p.p_independent
     (; current_storage) = p.current_basin_properties
     (; node_id, truth_state, compound_variables) = discrete_control
-    du = get_du(integrator)
 
+    # This callback also runs without DiscreteControl nodes, where `get_du` would allocate
+    if isempty(node_id)
+        # The solver assumes a discontinuity unless a callback clears the flag. This only
+        # concerns this callback: the solver combines the flags of all callbacks.
+        derivative_discontinuity!(integrator, false)
+        return nothing
+    end
+
+    du = get_du(integrator)
     errors = false
 
     # Whether any node changed control state, and thus whether the right hand side changed

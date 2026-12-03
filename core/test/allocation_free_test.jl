@@ -42,10 +42,9 @@
         add(:negative_storage, noop, Ribasim.check_negative_storage, u, t, integrator)
         add(:cumulative_flows, noop, Ribasim.update_cumulative_flows!, u, t, integrator)
         add(:concentrations, noop, Ribasim.update_concentrations!, u, t, integrator)
-        if !isempty(p.p_independent.discrete_control.node_id)
-            # Without a control state change, since recording one allocates
-            add(:discrete_control, noop, Ribasim.apply_discrete_control!, integrator)
-        end
+        # This callback also runs without DiscreteControl nodes. A control state change isn't
+        # measured, since recording it allocates.
+        add(:discrete_control, noop, Ribasim.apply_discrete_control!, integrator)
         add(:basin_forcing, noop, Ribasim.update_basin!, integrator)
         add(:reset_condition, noop, Ribasim.cumulative_flow_reset_condition, u, t, integrator)
         add(:reset, noop, Ribasim.reset_cumulative_flows!, integrator)
@@ -54,13 +53,12 @@
 
     # Test model => the functions that still allocate
     models = [
-        "basic" => [:jacobian, :negative_storage, :concentrations],
-        "basic_transient" => [:jacobian, :negative_storage, :concentrations],
-        "pid_control" => [:jacobian, :negative_storage, :concentrations],
-        "pump_discrete_control" =>
-            [:jacobian, :negative_storage, :concentrations, :discrete_control],
-        "junction_chained_continuous_control" => [:jacobian, :limit_flow, :negative_storage],
-        "tracer_user_demand" => [:jacobian, :limit_flow, :negative_storage, :concentrations],
+        "basic" => [:jacobian, :concentrations],
+        "basic_transient" => [:jacobian, :concentrations],
+        "pid_control" => [:jacobian, :concentrations],
+        "pump_discrete_control" => [:jacobian, :concentrations, :discrete_control],
+        "junction_chained_continuous_control" => [:jacobian, :limit_flow],
+        "tracer_user_demand" => [:jacobian, :limit_flow, :concentrations],
         # Uses an explicit solver
         "user_demand" => [:limit_flow, :concentrations],
     ]
