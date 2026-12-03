@@ -732,6 +732,89 @@ function valid_allocation_flow_capacity(node::Union{Outlet, Pump})::Bool
     return !errors
 end
 
+"""
+Check that `min_flow_rate` of the Pump or Outlet nodes is never larger than `max_flow_rate`.
+
+This is checked for the initial parameters, and for those of each control state applied on
+top of them.
+"""
+function valid_flow_rate_bounds(node::Union{Outlet, Pump})::Bool
+    errors = false
+
+    function check_bounds(node_id, min_flow_rate, max_flow_rate, control_state)
+        # Both only jump at their data points
+        for t in union(min_flow_rate.t, max_flow_rate.t)
+            lower, upper = min_flow_rate(t), max_flow_rate(t)
+            if lower > upper
+                @error "The min_flow_rate of $node_id is larger than its max_flow_rate." min_flow_rate =
+                    lower max_flow_rate = upper control_state
+                errors = true
+                return
+            end
+        end
+        return
+    end
+
+    for (node_id, min_flow_rate, max_flow_rate) in
+        zip(node.node_id, node.min_flow_rate, node.max_flow_rate)
+        check_bounds(node_id, min_flow_rate, max_flow_rate, nothing)
+    end
+
+    for ((node_id, control_state), control_state_update) in node.control_mapping
+        min_flow_rate = node.min_flow_rate[node_id.idx]
+        max_flow_rate = node.max_flow_rate[node_id.idx]
+        updates_bounds = false
+        for parameter_update in control_state_update.itp_update_constant
+            if parameter_update.name == :min_flow_rate
+                min_flow_rate = parameter_update.value
+                updates_bounds = true
+            elseif parameter_update.name == :max_flow_rate
+                max_flow_rate = parameter_update.value
+                updates_bounds = true
+            end
+        end
+        updates_bounds &&
+            check_bounds(node_id, min_flow_rate, max_flow_rate, control_state)
+    end
+
+    return !errors
+end
+
+"""
+Check that the Basin forcings which add water are not negative. These are integrated exactly,
+regardless of the storage, so a negative value can remove more water than the Basin holds.
+"""
+function valid_basin_forcing(node_id::Vector{NodeID}, forcing::BasinForcing)::Bool
+    errors = false
+    for name in (:precipitation, :surface_runoff, :drainage)
+        for (id, itp) in zip(node_id, getfield(forcing, name))
+            if any(<(0), itp.u)
+                @error "Negative $name for $id found."
+                errors = true
+            end
+        end
+    end
+    return !errors
+end
+
+"""
+Check that the concentrations in the given columns of a table are not negative.
+Missing values pass.
+"""
+function valid_concentrations(table::StructVector{T}, columns::Symbol...)::Bool where {T <: Table}
+    errors = false
+    for column in columns
+        negative = findall(c -> !ismissing(c) && c < 0, getproperty(table, column))
+        # Log once per node and substance, not for every time
+        for (node_id, substance) in
+            unique(zip(table.node_id[negative], table.substance[negative]))
+            @error "Found negative concentration(s) in `$(sql_table_name(T))`." node_id substance column
+            errors = true
+        end
+    end
+    return !errors
+end
+
 function valid_tabulated_curve_level(
         graph::MetaGraph,
         tabulated_rating_curve::TabulatedRatingCurve,
@@ -939,10 +1022,105 @@ end
 
 
 """
+The pairs `(i, j)` of conditions of a DiscreteControl node where condition `j` can only be
+true if condition `i` is: both compare the same compound variable, and the thresholds of `i`
+are never higher than those of `j`.
+"""
+function implied_conditions(
+        compound_variables::Vector{CompoundVariable},
+    )::Vector{Tuple{Int, Int}}
+    implications = Tuple{Int, Int}[]
+    # The index in the truth state of the condition before the first one of a compound variable
+    offset = 0
+    for compound_variable in compound_variables
+        (; threshold_high, threshold_low) = compound_variable
+        for i in eachindex(threshold_high), j in eachindex(threshold_high)
+            i == j && continue
+            never_higher = all((threshold_high, threshold_low)) do threshold
+                all(
+                    t -> threshold[i](t) <= threshold[j](t),
+                    union(threshold[i].t, threshold[j].t),
+                )
+            end
+            never_higher && push!(implications, (offset + i, offset + j))
+        end
+        offset += length(threshold_high)
+    end
+    return implications
+end
+
+"""
+The first `limit` truth states without a control state that can occur given the
+`implications`, see `implied_conditions`.
+"""
+function undefined_truth_states(
+        logic_mapping::OrderedDict{Vector{Bool}, String},
+        n_conditions::Int,
+        implications::Vector{Tuple{Int, Int}},
+        limit::Int,
+    )::Vector{Vector{Bool}}
+    undefined = Vector{Bool}[]
+    truth_state = Bool[]
+
+    # Extend the truth state one condition at a time, skipping those that cannot occur,
+    # so that not all 2ⁿ truth states have to be visited
+    function search()
+        length(undefined) == limit && return
+        if length(truth_state) == n_conditions
+            haskey(logic_mapping, truth_state) || push!(undefined, copy(truth_state))
+            return
+        end
+        for value in (false, true)
+            push!(truth_state, value)
+            possible = all(implications) do (i, j)
+                max(i, j) > length(truth_state) || truth_state[i] || !truth_state[j]
+            end
+            possible && search()
+            pop!(truth_state)
+        end
+        return
+    end
+
+    search()
+    return undefined
+end
+
+"""
+Warn about truth states of a DiscreteControl node without a control state, since the
+simulation stops when one occurs. This is not an error, since the listened values may never
+lead to such a truth state.
+"""
+function warn_undefined_truth_states(
+        node_id::NodeID,
+        logic_mapping::OrderedDict{Vector{Bool}, String},
+        compound_variables::Vector{CompoundVariable};
+        max_listed::Int = 10,
+    )::Nothing
+    n_conditions = sum(
+        compound_variable -> length(compound_variable.threshold_high),
+        compound_variables,
+    )
+    undefined = undefined_truth_states(
+        logic_mapping,
+        n_conditions,
+        implied_conditions(compound_variables),
+        max_listed + 1,
+    )
+    isempty(undefined) && return nothing
+
+    listed = join(convert_truth_state.(first(undefined, max_listed)), ", ")
+    length(undefined) > max_listed && (listed *= ", ...")
+    @warn "$node_id has no control state for the truth state(s): $listed. The simulation stops with an error if one of these occurs."
+    return nothing
+end
+
+"""
 Check:
 - whether control states are defined for discrete controlled nodes;
 - Whether the supplied truth states have the proper length;
 - Whether look_ahead is only supplied for condition variables given by a time-series.
+
+Warns about truth states without a control state.
 """
 function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
     (; discrete_control, graph) = p
@@ -973,7 +1151,9 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
             end
         end
 
-        if !isempty(truth_states_wrong_length)
+        if isempty(truth_states_wrong_length)
+            warn_undefined_truth_states(id, logic_mapping[id.idx], compound_variables)
+        else
             errors = true
             @error "$id has $n_conditions condition(s), which is inconsistent with these truth state(s): $(convert_truth_state.(truth_states_wrong_length))."
         end

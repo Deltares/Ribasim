@@ -561,6 +561,136 @@ end
     end
 end
 
+@testitem "Minimum flow rate above maximum flow rate" setup = [ModelEdit] begin
+    using .ModelEdit: edited_model, error_messages
+    using Logging
+
+    # Only violated at the second time of the time series
+    toml_path = edited_model(
+        "outlet",
+        """INSERT INTO "Outlet / time" (node_id, time, flow_rate, min_flow_rate, max_flow_rate)
+        VALUES (4, '2020-06-01 00:00:00', 0.001, 2.0, 1.0)""",
+    )
+    messages = error_messages(toml_path, "Invalid flow rate bounds of Outlet.")
+    @test messages == ["The min_flow_rate of Outlet #4 is larger than its max_flow_rate."]
+
+    # Only violated in one of the control states
+    toml_path = edited_model(
+        "pump_discrete_control",
+        """UPDATE "Pump / static" SET min_flow_rate = 2.0, max_flow_rate = 1.0 WHERE control_state = 'off'""",
+    )
+    messages = error_messages(toml_path, "Invalid flow rate bounds of Pump.")
+    @test length(messages) == 1
+    @test occursin("is larger than its max_flow_rate", only(messages))
+
+    # Equal bounds are valid
+    toml_path = edited_model(
+        "pump_discrete_control",
+        """UPDATE "Pump / static" SET min_flow_rate = 1.0, max_flow_rate = 1.0""",
+    )
+    model = with_logger(() -> Ribasim.Model(toml_path), NullLogger())
+    @test model isa Ribasim.Model
+end
+
+@testitem "Negative Basin forcing" setup = [ModelEdit] begin
+    using .ModelEdit: edited_model, error_messages
+
+    for (model_name, table) in (("bucket", "Basin / static"), ("basic_transient", "Basin / time")),
+            name in ("precipitation", "surface_runoff", "drainage")
+
+        toml_path = edited_model(model_name, """UPDATE "$table" SET $name = -1e-6""")
+        messages = error_messages(toml_path, "Errors encountered when parsing Basin data.")
+        @test "Negative $name for Basin #1 found." in messages
+    end
+end
+
+@testitem "Negative concentrations" setup = [ModelEdit] begin
+    using .ModelEdit: edited_model, error_messages
+
+    # (table, column, thrown error)
+    for (table, column, error_message) in (
+            ("Basin / concentration_state", "concentration", "Basin concentration"),
+            ("Basin / concentration", "drainage", "Basin concentration"),
+            ("Basin / concentration", "precipitation", "Basin concentration"),
+            ("Basin / concentration", "surface_runoff", "Basin concentration"),
+            ("FlowBoundary / concentration", "concentration", "FlowBoundary"),
+            ("LevelBoundary / concentration", "concentration", "LevelBoundary"),
+        )
+        toml_path = edited_model("basic", """UPDATE "$table" SET $column = -1.0""")
+        messages = error_messages(toml_path, "Errors encountered when parsing $error_message data.")
+        @test !isempty(messages)
+        @test all(==("Found negative concentration(s) in `$table`."), messages)
+    end
+
+    # Logged once per node and substance, not for every time
+    toml_path = edited_model(
+        "basic",
+        """UPDATE "Basin / concentration" SET drainage = -1.0 WHERE node_id = 1 AND substance = 'Cl'""",
+    )
+    messages = error_messages(toml_path, "Errors encountered when parsing Basin concentration data.")
+    @test length(messages) == 1
+end
+
+@testitem "Truth states without a control state" setup = [ModelEdit] begin
+    using .ModelEdit: edited_model
+    using Logging
+    using Test: TestLogger
+
+    function truth_state_warnings(toml_path)
+        logger = TestLogger(; min_level = Logging.Warn)
+        with_logger(() -> Ribasim.Model(toml_path), logger)
+        return [
+            string(log.message) for
+                log in logger.logs if occursin("truth state", string(log.message))
+        ]
+    end
+
+    message(truth_states) =
+        "DiscreteControl #$truth_states. The simulation stops with an error if one of these occurs."
+
+    @test isempty(truth_state_warnings(edited_model("pump_discrete_control")))
+
+    # This truth state does not occur at the start of the simulation
+    toml_path = edited_model(
+        "pump_discrete_control",
+        """DELETE FROM "DiscreteControl / logic" WHERE node_id = 5 AND truth_state = 'TT'""",
+    )
+    @test truth_state_warnings(toml_path) ==
+        [message("5 has no control state for the truth state(s): TT")]
+
+    # Of two thresholds on the same level the higher one cannot be exceeded alone, so the
+    # missing FT is not reported, in contrast to TF
+    @test isempty(truth_state_warnings(edited_model("level_range")))
+    toml_path = edited_model(
+        "level_range",
+        """DELETE FROM "DiscreteControl / logic" WHERE node_id = 7 AND truth_state = 'TF'""",
+    )
+    @test truth_state_warnings(toml_path) ==
+        [message("7 has no control state for the truth state(s): TF")]
+
+    # The listed truth states are limited, also if not all truth states can be visited
+    compound_variable = Ribasim.CompoundVariable(;
+        node_id = Ribasim.NodeID(:DiscreteControl, 1, 1),
+        threshold_high = [Ribasim.trivial_constant_itp(; val = -Float64(i)) for i in 1:70],
+        threshold_low = [Ribasim.trivial_constant_itp(; val = -Float64(i)) for i in 1:70],
+    )
+    logic_mapping = Ribasim.OrderedDict{Vector{Bool}, String}()
+    # Descending thresholds leave the 71 truth states of the form F...FT...T
+    undefined = Ribasim.undefined_truth_states(
+        logic_mapping,
+        70,
+        Ribasim.implied_conditions([compound_variable]),
+        100,
+    )
+    @test length(undefined) == 71
+    @test all(issorted, undefined)
+    @test_logs (:warn, r"truth state\(s\): F{70}, .*, \.\.\.\.") Ribasim.warn_undefined_truth_states(
+        compound_variable.node_id,
+        logic_mapping,
+        [compound_variable],
+    )
+end
+
 @testitem "Invalid control tables" setup = [ModelEdit] begin
     using .ModelEdit: edited_model, error_messages
 
