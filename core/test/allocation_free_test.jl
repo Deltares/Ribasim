@@ -76,4 +76,17 @@
                 function_name in still_allocating
         end
     end
+
+    # A whole solver step, which also covers the solver itself and callbacks that are not
+    # listed above
+    @testset Teamcity.TeamcityTestSet "solver step" begin
+        toml_path = normpath(@__DIR__, "../../generated_testmodels/basic/ribasim.toml")
+        # Without specialization the solver calls the right hand side dynamically, which allocates
+        config = Ribasim.Config(toml_path; solver_specialize = true)
+        model = with_logger(() -> Ribasim.Model(config), NullLogger())
+        foreach(_ -> step!(model.integrator), 1:10)
+        # The minimum leaves out the steps that save results
+        bytes = minimum(_ -> allocated(Returns(nothing), step!, model.integrator), 1:10)
+        @test bytes == 0
+    end
 end
