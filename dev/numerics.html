@@ -490,7 +490,7 @@ Note
 </tr>
 <tr class="even">
 <td><code>p_mutable</code></td>
-<td>Flags controlling cache validity (<code>new_time_dependent_cache</code>), Jacobian refreshing (<code>refresh_jac</code>) and AD (<code>ad_active</code>)</td>
+<td>Flags controlling cache validity (<code>new_time_dependent_cache</code>), Jacobian refreshing (<code>refresh_jac</code>), AD (<code>ad_active</code>) and the low storage factor (<code>skip_low_storage_factor</code>)</td>
 </tr>
 </tbody>
 </table>
@@ -554,14 +554,18 @@ Note
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="fu">AutoForwardDiff</span>(; chunksize, tag <span class="op">=</span> <span class="op">:</span>Ribasim);</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    sparsity_detector <span class="op">=</span> <span class="fu">TracerSparsityDetector</span>(),</span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>∂flow_∂flow_input_prep <span class="op">=</span> <span class="pp">@ad_active</span> p <span class="fu">prepare_jacobian</span>(</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>∂flow_∂flow_input_prep <span class="op">=</span> <span class="pp">@with_flags</span> <span class="op">:</span>ad_active p <span class="fu">prepare_jacobian</span>(</span>
 <span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    formulate_flows_closure!,</span>
 <span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    du,</span>
 <span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    backend_jac,</span>
 <span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    flow_input,</span>
 <span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Constant</span>(t),</span>
 <span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>The closures capture the <code>Parameters</code> <code>p</code>. The <code>@ad_active</code> macro sets <code>p.p_mutable.ad_active = true</code> during AD calls, so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.</p>
+<p>The closures capture the <code>Parameters</code> <code>p</code>. The <code>@with_flags</code> macro sets flags of <code>p.p_mutable</code> while an expression runs:</p>
+<ul>
+<li><code>ad_active</code>: during AD calls, so that storage derived quantities are computed on demand instead of read from caches that would break the differentiable computational pipeline.</li>
+<li><code>skip_low_storage_factor</code>: to leave the low storage factor out of flow computations, which allocation needs.</li>
+</ul>
 <p>When <code>sparse = false</code> the AD backend is not wrapped in <code>AutoSparse</code>, and the Jacobians are dense matrices.</p>
 </section>
 <section id="cache-vs-constant-in-differentiationinterface" class="level2" data-number="5.4">

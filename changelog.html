@@ -317,6 +317,7 @@ ul.task-list li input[type="checkbox"] {
 <section id="added" class="level3" data-number="1.1.1">
 <h3 data-number="1.1.1" class="anchored" data-anchor-id="added"><span class="header-section-number">1.1.1</span> Added</h3>
 <ul>
+<li>DiscreteControl and ContinuousControl: compound variable terms now support a <code>function</code> (<code>identity</code>, <code>exponential</code>, <code>inverse</code>, <code>power(n)</code> or <code>sin</code>), <code>coefficient</code> and <code>offset</code> in the <code>Variable</code> table, and a variable can refer to another compound variable with <code>compound_variable.&lt;id&gt;</code> to nest expressions. <a href="https://github.com/Deltares/Ribasim/issues/2944">#2944</a></li>
 <li>QGIS: Plot the fractional flow of a selected node, such as a Pump or a Junction, and of the flow an Observation node observes, together with the observed flow. <a href="https://github.com/Deltares/Ribasim/pull/3446">#3446</a></li>
 <li>ContinuousControl can listen to flows set by other ContinuousControl or PidControl nodes, also via Junctions. Before, such a flow was read as 0 without an error. A circular dependency in the control of flows is now an error. <a href="https://github.com/Deltares/Ribasim/issues/3408">#3408</a></li>
 <li>The reduced linear solve is now exact for chained control, so the Newton iterations of models where ContinuousControl listens to a flow set by ContinuousControl or PidControl converge as fast as those without.</li>
@@ -360,6 +361,7 @@ ul.task-list li input[type="checkbox"] {
 <li>QGIS: FlowBoundary areas are orange, like the FlowBoundary node, instead of the old purple.</li>
 <li>Python: writing a model over one that is open in QGIS no longer corrupts its database. The WAL files that QGIS left next to the old database were applied to the new one. <code>Model.write</code> now removes them, and gives a clear error on Windows when it cannot.</li>
 <li>QGIS: loading a model written by Ribasim Python no longer writes to its database. The plugin saved a style for every table without one, also an empty one, which left WAL files next to the database while QGIS was open. Now it only saves the default styles to a database without any styles.</li>
+<li>UserDemand: the return flow is exactly <code>return_factor</code> times the abstracted flow in every timestep. It only matched within the solver tolerance, and could be slightly negative. <a href="https://github.com/Deltares/Ribasim/issues/3518">#3518</a></li>
 </ul>
 </section>
 </section>

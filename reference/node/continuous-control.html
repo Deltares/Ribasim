@@ -424,7 +424,16 @@ window.Quarto = {
   <li><a href="#variable" id="toc-variable" class="nav-link" data-scroll-target="#variable"><span class="header-section-number">1.1</span> Variable</a></li>
   <li><a href="#function" id="toc-function" class="nav-link" data-scroll-target="#function"><span class="header-section-number">1.2</span> Function</a></li>
   </ul></li>
-  <li><a href="#behavior-in-allocation" id="toc-behavior-in-allocation" class="nav-link" data-scroll-target="#behavior-in-allocation"><span class="header-section-number">2</span> Behavior in allocation</a></li>
+  <li><a href="#examples" id="toc-examples" class="nav-link" data-scroll-target="#examples"><span class="header-section-number">2</span> Examples</a>
+  <ul class="collapse">
+  <li><a href="#listen-to-one-variable" id="toc-listen-to-one-variable" class="nav-link" data-scroll-target="#listen-to-one-variable"><span class="header-section-number">2.1</span> 1. Listen to one variable</a></li>
+  <li><a href="#difference-or-average-of-variables" id="toc-difference-or-average-of-variables" class="nav-link" data-scroll-target="#difference-or-average-of-variables"><span class="header-section-number">2.2</span> 2. Difference or average of variables</a></li>
+  <li><a href="#shift-and-scale" id="toc-shift-and-scale" class="nav-link" data-scroll-target="#shift-and-scale"><span class="header-section-number">2.3</span> 3. Shift and scale</a></li>
+  <li><a href="#non-linear-relation" id="toc-non-linear-relation" class="nav-link" data-scroll-target="#non-linear-relation"><span class="header-section-number">2.4</span> 4. Non-linear relation</a></li>
+  <li><a href="#sum-of-non-linear-terms-with-a-constant" id="toc-sum-of-non-linear-terms-with-a-constant" class="nav-link" data-scroll-target="#sum-of-non-linear-terms-with-a-constant"><span class="header-section-number">2.5</span> 5. Sum of non-linear terms with a constant</a></li>
+  <li><a href="#nested-compound-variables" id="toc-nested-compound-variables" class="nav-link" data-scroll-target="#nested-compound-variables"><span class="header-section-number">2.6</span> 6. Nested compound variables</a></li>
+  </ul></li>
+  <li><a href="#behavior-in-allocation" id="toc-behavior-in-allocation" class="nav-link" data-scroll-target="#behavior-in-allocation"><span class="header-section-number">3</span> Behavior in allocation</a></li>
   </ul>
 </nav>
     </div>
@@ -472,10 +481,43 @@ Note
 <h1 data-number="1"><span class="header-section-number">1</span> Tables</h1>
 <section id="variable" class="level2" data-number="1.1">
 <h2 data-number="1.1" class="anchored" data-anchor-id="variable"><span class="header-section-number">1.1</span> Variable</h2>
-<p>The compound variable schema defines linear combinations of variables which can be used as an input for continuous functions described below. This means that this schema defines new variables that look like <span class="math display">\[
-    \text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots,
+<p>The compound variable schema defines combinations of variables which can be used as an input for continuous functions described below. This means that this schema defines new variables that look like <span class="math display">\[
+    \text{coefficient}_1 * f_1(\text{weight}_1 * \text{variable}_1 + \text{offset}_1) + \text{coefficient}_2 * f_2(\text{weight}_2 * \text{variable}_2 + \text{offset}_2) + \ldots,
 \]</span></p>
-<p>which can be for instance an average or a difference of variables. If a variable comes from a timeseries, a look ahead <span class="math inline">\(\Delta t\)</span> can be supplied. There is only one compound variable per <code>ContinuousControl</code> node.</p>
+<p>which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a timeseries, a look ahead <span class="math inline">\(\Delta t\)</span> can be supplied.</p>
+<p>The function <span class="math inline">\(f\)</span> is set per row with <code>function</code>, and can be one of</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th><code>function</code></th>
+<th><span class="math inline">\(f(x)\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>identity</code> (default)</td>
+<td><span class="math inline">\(x\)</span></td>
+</tr>
+<tr class="even">
+<td><code>exponential</code></td>
+<td><span class="math inline">\(e^x\)</span></td>
+</tr>
+<tr class="odd">
+<td><code>inverse</code></td>
+<td><span class="math inline">\(\frac{1}{x}\)</span></td>
+</tr>
+<tr class="even">
+<td><code>power(n)</code>, with <code>n</code> an integer</td>
+<td><span class="math inline">\(x^n\)</span></td>
+</tr>
+<tr class="odd">
+<td><code>sin</code></td>
+<td><span class="math inline">\(\sin(x)\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>Take care that the argument stays within the domain of the function, e.g.&nbsp;<code>inverse</code> is undefined at zero. A <code>variable</code> can also be <code>compound_variable.&lt;id&gt;</code>, which refers to the compound variable with that <code>compound_variable_id</code> of the same node, so expressions can be nested. In that case <code>listen_node_id</code> must be left empty. Referring to a compound variable cyclically is an error. To add a constant to the compound variable, use a row with <code>weight = 0</code> and the constant as <code>offset</code>.</p>
+<p>There is only one top level compound variable per <code>ContinuousControl</code> node, the rows that have no <code>compound_variable_id</code>. Rows with a <code>compound_variable_id</code> define compound variables that can only be used by referring to them from other rows.</p>
 <div id="2" class="cell" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
@@ -483,21 +525,23 @@ Note
 <span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(</span>
 <span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    Ribasim.Schema.ContinuousControl.Variable;</span>
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    restrictions <span class="op">=</span> <span class="fu">Dict</span>(</span>
-<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable </span><span class="sc">\"</span><span class="st">flow_rate</span><span class="sc">\"</span><span class="st">"</span>,</span>
-<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be </span><span class="sc">\"</span><span class="st">level</span><span class="sc">\"</span><span class="st"> or </span><span class="sc">\"</span><span class="st">flow_rate</span><span class="sc">\"</span><span class="st">"</span>,</span>
-<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>look_ahead <span class="op">=&gt;</span> <span class="st">"only on transient boundary conditions, non-negative"</span>,</span>
-<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    ),</span>
-<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>compound_variable_id <span class="op">=&gt;</span> <span class="st">"empty for the compound variable the node listens to, otherwise the ID of a compound variable that other rows refer to"</span>,</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable </span><span class="sc">\"</span><span class="st">flow_rate</span><span class="sc">\"</span><span class="st">, required unless `variable` is `compound_variable.&lt;id&gt;`, then it must be empty"</span>,</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be </span><span class="sc">\"</span><span class="st">level</span><span class="sc">\"</span><span class="st">, </span><span class="sc">\"</span><span class="st">flow_rate</span><span class="sc">\"</span><span class="st"> or `compound_variable.&lt;id&gt;` with the `compound_variable_id` of another compound variable of this node, not creating a cycle"</span>,</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>look_ahead <span class="op">=&gt;</span> <span class="st">"only on transient boundary conditions, non-negative"</span>,</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span><span class="kw">function</span> <span class="op">=&gt;</span> <span class="st">"must be </span><span class="sc">\"</span><span class="st">identity</span><span class="sc">\"</span><span class="st">, </span><span class="sc">\"</span><span class="st">exponential</span><span class="sc">\"</span><span class="st">, </span><span class="sc">\"</span><span class="st">inverse</span><span class="sc">\"</span><span class="st">, </span><span class="sc">\"</span><span class="st">power(n)</span><span class="sc">\"</span><span class="st"> with `n` an integer, or </span><span class="sc">\"</span><span class="st">sin</span><span class="sc">\"</span><span class="st">; the argument must be in the domain of the function"</span>,</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    ),</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
 <colgroup>
-<col style="width: 15%">
-<col style="width: 8%">
-<col style="width: 5%">
-<col style="width: 9%">
-<col style="width: 8%">
-<col style="width: 51%">
+<col style="width: 10%">
+<col style="width: 4%">
+<col style="width: 4%">
+<col style="width: 4%">
+<col style="width: 4%">
+<col style="width: 71%">
 </colgroup>
 <thead>
 <tr class="header">
@@ -519,22 +563,30 @@ Note
 <td>-</td>
 </tr>
 <tr class="even">
+<td>compound_variable_id</td>
+<td>Int32</td>
+<td>-</td>
+<td>✓</td>
+<td>-</td>
+<td>empty for the compound variable the node listens to, otherwise the ID of a compound variable that other rows refer to</td>
+</tr>
+<tr class="odd">
 <td>listen_node_id</td>
 <td>Int32</td>
 <td>-</td>
-<td>x</td>
+<td>✓</td>
 <td>-</td>
-<td>a Junction only with variable “flow_rate”</td>
+<td>a Junction only with variable “flow_rate”, required unless <code>variable</code> is <code>compound_variable.&lt;id&gt;</code>, then it must be empty</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>variable</td>
 <td>String</td>
 <td>-</td>
 <td>x</td>
 <td>-</td>
-<td>must be “level” or “flow_rate”</td>
+<td>must be “level”, “flow_rate” or <code>compound_variable.&lt;id&gt;</code> with the <code>compound_variable_id</code> of another compound variable of this node, not creating a cycle</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>weight</td>
 <td>Float64</td>
 <td>-</td>
@@ -542,13 +594,37 @@ Note
 <td>1.0</td>
 <td>-</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>look_ahead</td>
 <td>Float64</td>
 <td>s</td>
 <td>✓</td>
 <td>0.0</td>
 <td>only on transient boundary conditions, non-negative</td>
+</tr>
+<tr class="odd">
+<td>function</td>
+<td>String</td>
+<td>-</td>
+<td>✓</td>
+<td>identity</td>
+<td>must be “identity”, “exponential”, “inverse”, “power(n)” with <code>n</code> an integer, or “sin”; the argument must be in the domain of the function</td>
+</tr>
+<tr class="even">
+<td>coefficient</td>
+<td>Float64</td>
+<td>various</td>
+<td>✓</td>
+<td>1.0</td>
+<td>-</td>
+</tr>
+<tr class="odd">
+<td>offset</td>
+<td>Float64</td>
+<td>various</td>
+<td>✓</td>
+<td>0.0</td>
+<td>-</td>
 </tr>
 </tbody>
 </table>
@@ -616,8 +692,99 @@ Note
 </div>
 </section>
 </section>
-<section id="behavior-in-allocation" class="level1" data-number="2">
-<h1 data-number="2"><span class="header-section-number">2</span> Behavior in allocation</h1>
+<section id="examples" class="level1" data-number="2">
+<h1 data-number="2"><span class="header-section-number">2</span> Examples</h1>
+<p>The examples below use the Python API and go from simple to complex. Each one shows the <code>Variable</code> table that defines the compound variable and the <code>Function</code> table that maps its value to the controlled variable. In all examples <code>ContinuousControl</code> node 10 controls the flow rate of Pump 20, and outside the range of the <code>input</code> values of the <code>Function</code> table the function is extrapolated linearly.</p>
+<section id="listen-to-one-variable" class="level2" data-number="2.1">
+<h2 data-number="2.1" class="anchored" data-anchor-id="listen-to-one-variable"><span class="header-section-number">2.1</span> 1. Listen to one variable</h2>
+<p>The Pump flow rate is proportional to the level of Basin 1: <span class="math inline">\(2\)</span> m³/s per m of level, so <span class="math inline">\(4\)</span> m³/s at a level of <span class="math inline">\(2\)</span> m. This uses the defaults <code>function = "identity"</code>, <code>weight = 1</code>, <code>coefficient = 1</code> and <code>offset = 0</code>, so only <code>listen_node_id</code> and <code>variable</code> are needed.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(node_id<span class="op">=</span><span class="dv">10</span>, listen_node_id<span class="op">=</span>[<span class="dv">1</span>], variable<span class="op">=</span><span class="st">"level"</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">2.0</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">4.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="difference-or-average-of-variables" class="level2" data-number="2.2">
+<h2 data-number="2.2" class="anchored" data-anchor-id="difference-or-average-of-variables"><span class="header-section-number">2.2</span> 2. Difference or average of variables</h2>
+<p>The Pump flow rate is <span class="math inline">\(2\)</span> m³/s per m of level difference between Basin 1 and Basin 2, using weights <span class="math inline">\(1\)</span> and <span class="math inline">\(-1\)</span>: no flow when the levels are equal, <span class="math inline">\(1\)</span> m³/s at a difference of <span class="math inline">\(0.5\)</span> m. This assumes that Basin 1 stays higher than Basin 2. Use weights <span class="math inline">\(0.5\)</span> and <span class="math inline">\(0.5\)</span> for an average instead.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, listen_node_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">2</span>], variable<span class="op">=</span><span class="st">"level"</span>, weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="op">-</span><span class="fl">1.0</span>]</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">0.5</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">1.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="shift-and-scale" class="level2" data-number="2.3">
+<h2 data-number="2.3" class="anchored" data-anchor-id="shift-and-scale"><span class="header-section-number">2.3</span> 3. Shift and scale</h2>
+<p>Use the water depth above a reference level of <span class="math inline">\(-1.2\)</span> m, in cm, so the <code>Function</code> table can be given in cm. The offset is added inside <span class="math inline">\(f\)</span>, so the compound variable is <span class="math inline">\(100 * (\text{level} + (-1.2))\)</span> with <span class="math inline">\(f\)</span> the identity. The Pump flow rate is then <span class="math inline">\(0.05\)</span> m³/s per cm above the reference level, so <span class="math inline">\(5\)</span> m³/s at a level of <span class="math inline">\(-0.2\)</span> m.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, listen_node_id<span class="op">=</span>[<span class="dv">1</span>], variable<span class="op">=</span><span class="st">"level"</span>, offset<span class="op">=-</span><span class="fl">1.2</span>, coefficient<span class="op">=</span><span class="fl">100.0</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">100.0</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">5.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="non-linear-relation" class="level2" data-number="2.4">
+<h2 data-number="2.4" class="anchored" data-anchor-id="non-linear-relation"><span class="header-section-number">2.4</span> 4. Non-linear relation</h2>
+<p>The Pump flow rate grows quadratically with the head over a sill at level <span class="math inline">\(0.5\)</span> m: <span class="math inline">\(0.8 * (\text{level} - 0.5)^2\)</span> m³/s, so <span class="math inline">\(0.8\)</span> m³/s at a level of <span class="math inline">\(1.5\)</span> m and <span class="math inline">\(3.2\)</span> m³/s at <span class="math inline">\(2.5\)</span> m. Here the <code>Function</code> table is the identity, so its output is the value of the compound variable. Take care that the level stays above the sill, as the negative side of the parabola would give positive flows.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">1</span>],</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"level"</span>,</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span><span class="st">"power(2)"</span>,</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=-</span><span class="fl">0.5</span>,</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span><span class="fl">0.8</span>,</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">10.0</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">10.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="sum-of-non-linear-terms-with-a-constant" class="level2" data-number="2.5">
+<h2 data-number="2.5" class="anchored" data-anchor-id="sum-of-non-linear-terms-with-a-constant"><span class="header-section-number">2.5</span> 5. Sum of non-linear terms with a constant</h2>
+<p>Every row is a term of the compound variable. Take the salt concentration at an intake in mg/l, estimated from the discharge <span class="math inline">\(Q_a\)</span> of a river (FlowBoundary 3) and the discharge <span class="math inline">\(Q_b\)</span> of a tributary (FlowBoundary 4):</p>
+<p><span class="math display">\[
+    c = 20 + 450 e^{-0.012 (Q_a + 25)} + \frac{3000}{Q_b}.
+\]</span></p>
+<p>Since <span class="math inline">\(e^{-0.012 (Q_a + 25)} = e^{-0.012 Q_a - 0.3}\)</span>, the first term has <code>weight = -0.012</code> and <code>offset = -0.3</code>. The constant <span class="math inline">\(20\)</span> is made with a weight of zero, as then only the offset remains. The <code>Function</code> table maps the concentration to a flushing flow rate of the Pump, which is <span class="math inline">\(0\)</span> at <span class="math inline">\(50\)</span> mg/l and <span class="math inline">\(10\)</span> m³/s at <span class="math inline">\(500\)</span> mg/l. For <span class="math inline">\(Q_a = 100\)</span> and <span class="math inline">\(Q_b = 1500\)</span> m³/s the concentration is <span class="math inline">\(20 + 450 e^{-1.5} + 2 \approx 122.4\)</span> mg/l, so the Pump flow rate is about <span class="math inline">\(1.6\)</span> m³/s.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">3</span>],</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"flow_rate"</span>,</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">50.0</span>, <span class="fl">500.0</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">10.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="nested-compound-variables" class="level2" data-number="2.6">
+<h2 data-number="2.6" class="anchored" data-anchor-id="nested-compound-variables"><span class="header-section-number">2.6</span> 6. Nested compound variables</h2>
+<p>Rows with a <code>compound_variable_id</code> define a compound variable that other rows can use as their <code>variable</code>, written as <code>compound_variable.&lt;id&gt;</code>. The <code>listen_node_id</code> of such a row is left empty. This example uses the same relation as above, but <span class="math inline">\(Q_a\)</span> is not measured directly. It is the sum of the flow rates of Pump 5 and Pump 6, which is compound variable 1. Rows without a <code>compound_variable_id</code> form the compound variable that the node listens to. With flow rates of <span class="math inline">\(60\)</span> and <span class="math inline">\(40\)</span> m³/s for the Pumps and the same <span class="math inline">\(Q_b\)</span> as above, this gives the same Pump flow rate of about <span class="math inline">\(1.6\)</span> m³/s.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>continuous_control.Variable(</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">1</span>, <span class="va">None</span>, <span class="va">None</span>, <span class="va">None</span>],</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">5</span>, <span class="dv">6</span>, <span class="va">None</span>, <span class="dv">4</span>, <span class="dv">4</span>],</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span>[</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>        <span class="st">"compound_variable.1"</span>,</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">0.0</span>, <span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"identity"</span>, <span class="st">"identity"</span>, <span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>continuous_control.Function(</span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, <span class="bu">input</span><span class="op">=</span>[<span class="fl">50.0</span>, <span class="fl">500.0</span>], output<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">10.0</span>], controlled_variable<span class="op">=</span><span class="st">"flow_rate"</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Compound variables can be nested to any depth, but not refer to themselves, directly or indirectly.</p>
+</section>
+</section>
+<section id="behavior-in-allocation" class="level1" data-number="3">
+<h1 data-number="3"><span class="header-section-number">3</span> Behavior in allocation</h1>
 <p><a href="../../concept/allocation.html">Allocation</a> assumes that the flow rate that this node sets on a Pump or Outlet stays the same until the next intervention time, set by <code>intervention_interval</code> in the <a href="../../reference/usage.html#sec-allocation-settings">allocation settings</a>. Since a ContinuousControl node changes the flow rate continuously, the simulated flows can differ from what allocation planned.</p>
 
 

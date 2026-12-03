@@ -426,7 +426,17 @@ window.Quarto = {
   <li><a href="#condition" id="toc-condition" class="nav-link" data-scroll-target="#condition"><span class="header-section-number">2.2</span> Condition</a></li>
   <li><a href="#logic" id="toc-logic" class="nav-link" data-scroll-target="#logic"><span class="header-section-number">2.3</span> Logic</a></li>
   </ul></li>
-  <li><a href="#behavior-in-allocation" id="toc-behavior-in-allocation" class="nav-link" data-scroll-target="#behavior-in-allocation"><span class="header-section-number">3</span> Behavior in allocation</a></li>
+  <li><a href="#examples" id="toc-examples" class="nav-link" data-scroll-target="#examples"><span class="header-section-number">3</span> Examples</a>
+  <ul class="collapse">
+  <li><a href="#level-threshold" id="toc-level-threshold" class="nav-link" data-scroll-target="#level-threshold"><span class="header-section-number">3.1</span> 1. Level threshold</a></li>
+  <li><a href="#hysteresis" id="toc-hysteresis" class="nav-link" data-scroll-target="#hysteresis"><span class="header-section-number">3.2</span> 2. Hysteresis</a></li>
+  <li><a href="#multiple-conditions" id="toc-multiple-conditions" class="nav-link" data-scroll-target="#multiple-conditions"><span class="header-section-number">3.3</span> 3. Multiple conditions</a></li>
+  <li><a href="#compound-variable-level-difference" id="toc-compound-variable-level-difference" class="nav-link" data-scroll-target="#compound-variable-level-difference"><span class="header-section-number">3.4</span> 4. Compound variable: level difference</a></li>
+  <li><a href="#look-ahead-on-a-boundary-condition" id="toc-look-ahead-on-a-boundary-condition" class="nav-link" data-scroll-target="#look-ahead-on-a-boundary-condition"><span class="header-section-number">3.5</span> 5. Look ahead on a boundary condition</a></li>
+  <li><a href="#non-linear-relation" id="toc-non-linear-relation" class="nav-link" data-scroll-target="#non-linear-relation"><span class="header-section-number">3.6</span> 6. Non-linear relation</a></li>
+  <li><a href="#nested-compound-variables" id="toc-nested-compound-variables" class="nav-link" data-scroll-target="#nested-compound-variables"><span class="header-section-number">3.7</span> 7. Nested compound variables</a></li>
+  </ul></li>
+  <li><a href="#behavior-in-allocation" id="toc-behavior-in-allocation" class="nav-link" data-scroll-target="#behavior-in-allocation"><span class="header-section-number">4</span> Behavior in allocation</a></li>
   </ul>
 </nav>
     </div>
@@ -700,31 +710,66 @@ window.Quarto = {
 <h1 data-number="2"><span class="header-section-number">2</span> Tables</h1>
 <section id="variable" class="level2" data-number="2.1">
 <h2 data-number="2.1" class="anchored" data-anchor-id="variable"><span class="header-section-number">2.1</span> Variable</h2>
-<p>The compound variable schema defines linear combinations of variables which can be used in conditions. This means that this schema defines new variables with the given <code>compound_variable_id</code> that look like <span class="math display">\[
-\text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots,
+<p>The compound variable schema defines combinations of variables which can be used in conditions. This means that this schema defines new variables with the given <code>compound_variable_id</code> that look like <span class="math display">\[
+    \text{coefficient}_1 * f_1(\text{weight}_1 * \text{variable}_1 + \text{offset}_1) + \text{coefficient}_2 * f_2(\text{weight}_2 * \text{variable}_2 + \text{offset}_2) + \ldots,
 \]</span></p>
-<p>which can be for instance an average or a difference of variables. If a variable comes from a time-series, a look ahead <span class="math inline">\(\Delta t\)</span> can be supplied.</p>
+<p>which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a time-series, a look ahead <span class="math inline">\(\Delta t\)</span> can be supplied.</p>
+<p>The function <span class="math inline">\(f\)</span> is set per row with <code>function</code>, and can be one of</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th><code>function</code></th>
+<th><span class="math inline">\(f(x)\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>identity</code> (default)</td>
+<td><span class="math inline">\(x\)</span></td>
+</tr>
+<tr class="even">
+<td><code>exponential</code></td>
+<td><span class="math inline">\(e^x\)</span></td>
+</tr>
+<tr class="odd">
+<td><code>inverse</code></td>
+<td><span class="math inline">\(\frac{1}{x}\)</span></td>
+</tr>
+<tr class="even">
+<td><code>power(n)</code>, with <code>n</code> an integer</td>
+<td><span class="math inline">\(x^n\)</span></td>
+</tr>
+<tr class="odd">
+<td><code>sin</code></td>
+<td><span class="math inline">\(\sin(x)\)</span></td>
+</tr>
+</tbody>
+</table>
+<p>Take care that the argument stays within the domain of the function, e.g.&nbsp;<code>inverse</code> is undefined at zero. A <code>variable</code> can also be <code>compound_variable.&lt;id&gt;</code>, which refers to the compound variable with that <code>compound_variable_id</code> of the same node, so expressions can be nested. In that case <code>listen_node_id</code> must be left empty. Referring to a compound variable cyclically is an error. To add a constant to the compound variable, use a row with <code>weight = 0</code> and the constant as <code>offset</code>.</p>
+<p>Compound variables that are only referred to by others do not need conditions.</p>
 <div id="6" class="cell" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    Ribasim.Schema.DiscreteControl.Variable;</span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    restrictions <span class="op">=</span> <span class="fu">Dict</span>(</span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable `flow_rate`"</span>,</span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be `level`, `storage`, `flow_rate`, `concentration.&lt;substance&gt;` or `concentration_external.&lt;substance&gt;`"</span>,</span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>look_ahead <span class="op">=&gt;</span> <span class="st">"only on transient boundary conditions, non-negative"</span>,</span>
-<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    ),</span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>compound_variable_id <span class="op">=&gt;</span> <span class="st">"groups the rows of one compound variable, which the conditions refer to"</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable `flow_rate`, required unless `variable` is `compound_variable.&lt;id&gt;`, then it must be empty"</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be `level`, `storage`, `flow_rate`, `concentration.&lt;substance&gt;`, `concentration_external.&lt;substance&gt;` or `compound_variable.&lt;id&gt;` with the `compound_variable_id` of another compound variable of this node, not creating a cycle"</span>,</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>look_ahead <span class="op">=&gt;</span> <span class="st">"only on transient boundary conditions, non-negative"</span>,</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span><span class="kw">function</span> <span class="op">=&gt;</span> <span class="st">"must be `identity`, `exponential`, `inverse`, `power(n)` with `n` an integer, or `sin`; the argument must be in the domain of the function"</span>,</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    ),</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
 <colgroup>
-<col style="width: 13%">
-<col style="width: 5%">
+<col style="width: 7%">
 <col style="width: 3%">
-<col style="width: 6%">
-<col style="width: 5%">
-<col style="width: 66%">
+<col style="width: 3%">
+<col style="width: 3%">
+<col style="width: 3%">
+<col style="width: 79%">
 </colgroup>
 <thead>
 <tr class="header">
@@ -751,15 +796,15 @@ window.Quarto = {
 <td>-</td>
 <td>x</td>
 <td>-</td>
-<td>-</td>
+<td>groups the rows of one compound variable, which the conditions refer to</td>
 </tr>
 <tr class="odd">
 <td>listen_node_id</td>
 <td>Int32</td>
 <td>-</td>
-<td>x</td>
+<td>✓</td>
 <td>-</td>
-<td>a Junction only with variable <code>flow_rate</code></td>
+<td>a Junction only with variable <code>flow_rate</code>, required unless <code>variable</code> is <code>compound_variable.&lt;id&gt;</code>, then it must be empty</td>
 </tr>
 <tr class="even">
 <td>variable</td>
@@ -767,7 +812,7 @@ window.Quarto = {
 <td>-</td>
 <td>x</td>
 <td>-</td>
-<td>must be <code>level</code>, <code>storage</code>, <code>flow_rate</code>, <code>concentration.&lt;substance&gt;</code> or <code>concentration_external.&lt;substance&gt;</code></td>
+<td>must be <code>level</code>, <code>storage</code>, <code>flow_rate</code>, <code>concentration.&lt;substance&gt;</code>, <code>concentration_external.&lt;substance&gt;</code> or <code>compound_variable.&lt;id&gt;</code> with the <code>compound_variable_id</code> of another compound variable of this node, not creating a cycle</td>
 </tr>
 <tr class="odd">
 <td>weight</td>
@@ -784,6 +829,30 @@ window.Quarto = {
 <td>✓</td>
 <td>0.0</td>
 <td>only on transient boundary conditions, non-negative</td>
+</tr>
+<tr class="odd">
+<td>function</td>
+<td>String</td>
+<td>-</td>
+<td>✓</td>
+<td>identity</td>
+<td>must be <code>identity</code>, <code>exponential</code>, <code>inverse</code>, <code>power(n)</code> with <code>n</code> an integer, or <code>sin</code>; the argument must be in the domain of the function</td>
+</tr>
+<tr class="even">
+<td>coefficient</td>
+<td>Float64</td>
+<td>various</td>
+<td>✓</td>
+<td>1.0</td>
+<td>-</td>
+</tr>
+<tr class="odd">
+<td>offset</td>
+<td>Float64</td>
+<td>various</td>
+<td>✓</td>
+<td>0.0</td>
+<td>-</td>
 </tr>
 </tbody>
 </table>
@@ -1006,8 +1075,139 @@ window.Quarto = {
 </div>
 </section>
 </section>
-<section id="behavior-in-allocation" class="level1" data-number="3">
-<h1 data-number="3"><span class="header-section-number">3</span> Behavior in allocation</h1>
+<section id="examples" class="level1" data-number="3">
+<h1 data-number="3"><span class="header-section-number">3</span> Examples</h1>
+<p>The examples below use the Python API and go from simple to complex. Each one shows the <code>Variable</code> and <code>Condition</code> tables of DiscreteControl node 10, and the <code>Logic</code> table that maps the truth state of the conditions to a control state. The control states are defined in the <code>Static</code> table of the controlled node, which has a control link from node 10. The behavior that results is described per example.</p>
+<section id="level-threshold" class="level2" data-number="3.1">
+<h2 data-number="3.1" class="anchored" data-anchor-id="level-threshold"><span class="header-section-number">3.1</span> 1. Level threshold</h2>
+<p>Pump 20 is controlled with the control states <code>Off</code> (flow rate <span class="math inline">\(0\)</span> m³/s) and <code>On</code> (<span class="math inline">\(2\)</span> m³/s). It is switched on when the level of Basin 1 exceeds <span class="math inline">\(1.0\)</span> m, and off when the level is below that. Without a <code>threshold_low</code> the condition has no hysteresis.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>pump.Static(control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"On"</span>], flow_rate<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">2.0</span>])</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, compound_variable_id<span class="op">=</span><span class="dv">1</span>, listen_node_id<span class="op">=</span>[<span class="dv">1</span>], variable<span class="op">=</span><span class="st">"level"</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, compound_variable_id<span class="op">=</span><span class="dv">1</span>, condition_id<span class="op">=</span><span class="dv">1</span>, threshold_high<span class="op">=</span>[<span class="fl">1.0</span>]</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"On"</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="hysteresis" class="level2" data-number="3.2">
+<h2 data-number="3.2" class="anchored" data-anchor-id="hysteresis"><span class="header-section-number">3.2</span> 2. Hysteresis</h2>
+<p>The same Pump, but it is switched on when the level rises above <span class="math inline">\(1.0\)</span> m and only switched off again when it falls below <span class="math inline">\(0.8\)</span> m. Between <span class="math inline">\(0.8\)</span> and <span class="math inline">\(1.0\)</span> m it keeps its current state, which prevents frequent switching.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    condition_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    threshold_high<span class="op">=</span>[<span class="fl">1.0</span>],</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    threshold_low<span class="op">=</span>[<span class="fl">0.8</span>],</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"On"</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="multiple-conditions" class="level2" data-number="3.3">
+<h2 data-number="3.3" class="anchored" data-anchor-id="multiple-conditions"><span class="header-section-number">3.3</span> 3. Multiple conditions</h2>
+<p>Several conditions on the same compound variable give more than two control states. Here Pump 20 has the control states <code>Off</code> (<span class="math inline">\(0\)</span> m³/s), <code>Low</code> (<span class="math inline">\(1\)</span> m³/s) and <code>High</code> (<span class="math inline">\(3\)</span> m³/s). With thresholds <span class="math inline">\(0.5\)</span> and <span class="math inline">\(1.0\)</span> m on the level of Basin 1, the truth states are <code>FF</code> (below <span class="math inline">\(0.5\)</span> m: the Pump is off), <code>TF</code> (between <span class="math inline">\(0.5\)</span> and <span class="math inline">\(1.0\)</span> m: low) and <code>TT</code> (above <span class="math inline">\(1.0\)</span> m: high).</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>pump.Static(control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"Low"</span>, <span class="st">"High"</span>], flow_rate<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="fl">3.0</span>])</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, compound_variable_id<span class="op">=</span><span class="dv">1</span>, condition_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">2</span>], threshold_high<span class="op">=</span>[<span class="fl">0.5</span>, <span class="fl">1.0</span>]</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    truth_state<span class="op">=</span>[<span class="st">"FF"</span>, <span class="st">"TF"</span>, <span class="st">"TT"</span>],</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"Low"</span>, <span class="st">"High"</span>],</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="compound-variable-level-difference" class="level2" data-number="3.4">
+<h2 data-number="3.4" class="anchored" data-anchor-id="compound-variable-level-difference"><span class="header-section-number">3.4</span> 4. Compound variable: level difference</h2>
+<p>Pump 20 (<code>Off</code> <span class="math inline">\(0\)</span> m³/s, <code>On</code> <span class="math inline">\(2\)</span> m³/s) is switched on when Basin 1 is more than <span class="math inline">\(0.1\)</span> m higher than Basin 2, using weights <span class="math inline">\(1\)</span> and <span class="math inline">\(-1\)</span>, and off when the difference is smaller.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">2</span>],</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"level"</span>,</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="op">-</span><span class="fl">1.0</span>],</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, compound_variable_id<span class="op">=</span><span class="dv">1</span>, condition_id<span class="op">=</span><span class="dv">1</span>, threshold_high<span class="op">=</span>[<span class="fl">0.1</span>]</span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"On"</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="look-ahead-on-a-boundary-condition" class="level2" data-number="3.5">
+<h2 data-number="3.5" class="anchored" data-anchor-id="look-ahead-on-a-boundary-condition"><span class="header-section-number">3.5</span> 5. Look ahead on a boundary condition</h2>
+<p>Pump 20 is switched on when the discharge of FlowBoundary 3 in 6 hours (<code>look_ahead</code> is in seconds) is forecasted to exceed <span class="math inline">\(200\)</span> m³/s, so that Basin 1 is lowered in advance of a peak. It is switched off again when the forecast drops below that.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">3</span>],</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"flow_rate"</span>,</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    look_ahead<span class="op">=</span><span class="dv">6</span> <span class="op">*</span> <span class="fl">3600.0</span>,</span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, compound_variable_id<span class="op">=</span><span class="dv">1</span>, condition_id<span class="op">=</span><span class="dv">1</span>, threshold_high<span class="op">=</span>[<span class="fl">200.0</span>]</span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Off"</span>, <span class="st">"On"</span>])</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="non-linear-relation" class="level2" data-number="3.6">
+<h2 data-number="3.6" class="anchored" data-anchor-id="non-linear-relation"><span class="header-section-number">3.6</span> 6. Non-linear relation</h2>
+<p>Outlet 20 lets in fresh water, with the control states <code>Closed</code> (<span class="math inline">\(0\)</span> m³/s) and <code>Open</code> (<span class="math inline">\(5\)</span> m³/s). It opens when the salt concentration at an intake gets too high, which is estimated in mg/l from the discharge <span class="math inline">\(Q_a\)</span> of a river (FlowBoundary 3) and the discharge <span class="math inline">\(Q_b\)</span> of a tributary (FlowBoundary 4):</p>
+<p><span class="math display">\[
+    c = 20 + 450 e^{-0.012 (Q_a + 25)} + \frac{3000}{Q_b}.
+\]</span></p>
+<p>Since <span class="math inline">\(e^{-0.012 (Q_a + 25)} = e^{-0.012 Q_a - 0.3}\)</span>, the first term has <code>weight = -0.012</code> and <code>offset = -0.3</code>. The constant <span class="math inline">\(20\)</span> is made with a weight of zero, as then only the offset remains. The outlet opens above <span class="math inline">\(150\)</span> mg/l and closes again below <span class="math inline">\(100\)</span> mg/l. For <span class="math inline">\(Q_a = 100\)</span> and <span class="math inline">\(Q_b = 1500\)</span> m³/s the concentration is about <span class="math inline">\(122\)</span> mg/l, so the outlet stays in its current state. When <span class="math inline">\(Q_a\)</span> drops to <span class="math inline">\(50\)</span> m³/s the concentration rises to about <span class="math inline">\(20 + 450 e^{-0.9} + 2 \approx 205\)</span> mg/l and the outlet opens.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>outlet.Static(control_state<span class="op">=</span>[<span class="st">"Closed"</span>, <span class="st">"Open"</span>], flow_rate<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">5.0</span>])</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">3</span>],</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"flow_rate"</span>,</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>    condition_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    threshold_high<span class="op">=</span>[<span class="fl">150.0</span>],</span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    threshold_low<span class="op">=</span>[<span class="fl">100.0</span>],</span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(</span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Closed"</span>, <span class="st">"Open"</span>]</span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="nested-compound-variables" class="level2" data-number="3.7">
+<h2 data-number="3.7" class="anchored" data-anchor-id="nested-compound-variables"><span class="header-section-number">3.7</span> 7. Nested compound variables</h2>
+<p>A variable can refer to another compound variable of the same node as <code>compound_variable.&lt;id&gt;</code>, with an empty <code>listen_node_id</code>. Here <span class="math inline">\(Q_a\)</span> of the previous example is not measured directly, but is the sum of the flow rates of Pump 5 and Pump 6, which is compound variable 1. Compound variable 2 is the salt concentration, and is the only one with conditions. The resulting behavior of Outlet 20 is the same as in the previous example, with <span class="math inline">\(Q_a\)</span> the sum of the Pump flow rates.</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">2</span>, <span class="dv">2</span>],</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">5</span>, <span class="dv">6</span>, <span class="va">None</span>, <span class="dv">4</span>, <span class="dv">4</span>],</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span>[</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>        <span class="st">"compound_variable.1"</span>,</span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    ],</span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">0.0</span>, <span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"identity"</span>, <span class="st">"identity"</span>, <span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">2</span>,</span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>    condition_id<span class="op">=</span><span class="dv">1</span>,</span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>    threshold_high<span class="op">=</span>[<span class="fl">150.0</span>],</span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>    threshold_low<span class="op">=</span>[<span class="fl">100.0</span>],</span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>discrete_control.Logic(</span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>, truth_state<span class="op">=</span>[<span class="st">"F"</span>, <span class="st">"T"</span>], control_state<span class="op">=</span>[<span class="st">"Closed"</span>, <span class="st">"Open"</span>]</span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Compound variables can be nested to any depth, but not refer to themselves, directly or indirectly.</p>
+</section>
+</section>
+<section id="behavior-in-allocation" class="level1" data-number="4">
+<h1 data-number="4"><span class="header-section-number">4</span> Behavior in allocation</h1>
 <p><a href="../../concept/allocation.html">Allocation</a> uses the parameters that DiscreteControl has set at the moment allocation runs, at each intervention time. It cannot foresee that DiscreteControl changes them before the next intervention time, set by <code>intervention_interval</code> in the <a href="../../reference/usage.html#sec-allocation-settings">allocation settings</a>, so after such a change the simulated flows can differ from what allocation planned. Since <code>allocation_controlled</code> of a Pump, Outlet or TabulatedRatingCurve can differ per control state, DiscreteControl can switch allocation control of these nodes on and off.</p>
 
 
