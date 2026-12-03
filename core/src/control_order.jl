@@ -61,7 +61,7 @@ function compound_variable_flow_dependencies(p::Parameters)::AbstractMatrix{Bool
     compound_variables = zeros(length(continuous_control.node_id))
     f!(compound_variables, flow) =
         compute_continuous_control_compound_variables!(compound_variables, storage, flow, p, 0.0)
-    return @ad_active p ADTypes.jacobian_sparsity(
+    return @with_flags :ad_active p ADTypes.jacobian_sparsity(
         f!, compound_variables, flow, TracerSparsityDetector()
     )
 end

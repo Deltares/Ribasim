@@ -188,3 +188,18 @@ end
         end
     end
 end
+
+@testitem "pump_or_outlet_flow is type stable for dual numbers" begin
+    using Ribasim: Ribasim, @with_flags
+
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/basic/ribasim.toml")
+    model = Ribasim.Model(toml_path)
+    (; p, t) = model.integrator
+    (; pump) = p.p_independent
+    node_id = only(pump.node_id)
+    storage = Ribasim.ForwardDiff.Dual(1.0, 1.0)
+
+    @with_flags :ad_active p @inferred Ribasim.pump_or_outlet_flow(
+        pump, node_id, storage, storage, p, t, 1.0, p.time_dependent_cache.pump
+    )
+end

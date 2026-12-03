@@ -399,6 +399,37 @@ struct AllocationControlRecordDatum
     flow_rate::Float64
 end
 
+"""Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""
+struct LinearizationTag end
+
+"""A number with a partial derivative to the uplink and one to the downlink storage"""
+const LinearizationDual = ForwardDiff.Dual{LinearizationTag, Float64, 2}
+
+"""
+Memory for `linearize_flows!`, allocated at model initialization for the `state_ranges`.
+
+- `storage_uplink`, `storage_downlink`: the storages per flow at which the flows are linearized
+- `storage_uplink_dual`, `storage_downlink_dual`: the same storages as dual numbers
+- `du_dual`: the flows as dual numbers
+- `pid_flow_rates`: the flow rate per PidControl node
+- `q0`: the flows without the low storage factor
+- `∂q_∂s_up`, `∂q_∂s_down`: the derivatives of the flows with respect to the up- and downstream
+  storage
+"""
+@kwdef struct FlowLinearization
+    state_ranges::RibasimStateTuple
+    storage_uplink::FlowCVector{Float64} = zero(cvector_from_axes(state_ranges.flow))
+    storage_downlink::FlowCVector{Float64} = zero(storage_uplink)
+    storage_uplink_dual::FlowCVector{LinearizationDual} =
+        similar(storage_uplink, LinearizationDual)
+    storage_downlink_dual::FlowCVector{LinearizationDual} = similar(storage_uplink_dual)
+    pid_flow_rates::Vector{Float64} = zeros(length(state_ranges.pid_integral))
+    q0::RibasimStateCVector{Float64} = zero(cvector_from_axes(state_ranges))
+    du_dual::RibasimStateCVector{LinearizationDual} = similar(q0, LinearizationDual)
+    ∂q_∂s_up::RibasimStateCVector{Float64} = zero(q0)
+    ∂q_∂s_down::RibasimStateCVector{Float64} = zero(q0)
+end
+
 """
 Data for the allocation timestepping
 """
@@ -438,6 +469,7 @@ record_demand: A record of demands and allocated flows for nodes that have these
 record_flow: A record of all flows computed by allocation optimization, eventually saved to
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
+flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -452,6 +484,8 @@ record_control: A record of all flow rates assigned to pumps and outlets by allo
     record_demand::Vector{DemandRecordDatum} = []
     record_flow::Vector{FlowRecordDatum} = []
     record_control::Vector{AllocationControlRecordDatum} = []
+    # Set when allocation is initialized, since its size follows from the model
+    flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
 end
 
 """
@@ -1507,6 +1541,8 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
 - `jac_version`: Incremented on every Jacobian evaluation, so the linear solve knows when to refactorize
 - `ad_active`: Whether (parts of) the rhs are called with automatic differentiation. If `true`, storage derived
    quantities are not cached but computed on-demand, to maintain a differentiable computational pipeline
+- `skip_low_storage_factor`: Whether the low storage factor will be excluded when computing flows. Exclusion is needed
+   for allocation, as the low storage factor is a decision variable there
 - `tprev`: The start of the current time step, set as soon as a time step is accepted, see
    [`update_cumulative_forcing!`](@ref) and [`interpolation_time`](@ref)
 - `defer_interrupt`: Whether Ctrl-C is only handled in between time steps, see [`solve!`](@ref)
@@ -1518,33 +1554,9 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
     jac_naccept::Int = 0
     jac_version::Int = 0
     ad_active::Bool = false
+    skip_low_storage_factor::Bool = false
     tprev::Float64 = 0.0
     defer_interrupt::Bool = false
-end
-
-"""
-    @ad_active p expr
-
-Evaluate `expr` with `p.p_mutable.ad_active` set to `true`, restoring the previous value
-afterwards (also when `expr` throws). Returns the value of `expr`.
-
-```julia
-@ad_active p begin
-    jacobian!(f!, du, J, prep, backend, x, Constant(t))
-end
-```
-"""
-macro ad_active(p, expr)
-    return quote
-        p_mutable = $(esc(p)).p_mutable
-        ad_active_prev = p_mutable.ad_active
-        p_mutable.ad_active = true
-        try
-            $(esc(expr))
-        finally
-            p_mutable.ad_active = ad_active_prev
-        end
-    end
 end
 
 """
@@ -1700,3 +1712,38 @@ end
 
 Base.show(io::IO, ::Parameters) = print(io, "Ribasim Parameters")
 Base.show(io::IO, ::MIME"text/plain", ::Parameters) = print(io, "Ribasim Parameters")
+
+"""
+    @with_flags :flag... p expr
+
+Evaluate `expr` with the given flags of `p.p_mutable` set to `true`, restoring their previous
+values afterwards (also when `expr` throws). Returns the value of `expr`. The flags must be
+literal Symbols, see [`ParametersMutable`](@ref).
+
+```julia
+@with_flags :ad_active :skip_low_storage_factor p begin
+    formulate_flows!(du, storage, p, t)
+end
+```
+"""
+macro with_flags(args...)
+    length(args) ≥ 3 || error("Usage: @with_flags :flag... p expr")
+    flags = args[1:(end - 2)]
+    p, expr = args[end - 1], args[end]
+    all(flag -> flag isa QuoteNode, flags) || error("The flags must be literal Symbols.")
+    previous = [gensym(:flag_previous) for _ in flags]
+    # All previous values are read before any flag is set, so repeated flags are restored too
+    save = [:($value = getfield(p_mutable, $flag)) for (flag, value) in zip(flags, previous)]
+    set = [:(setfield!(p_mutable, $flag, true)) for flag in flags]
+    restore = [:(setfield!(p_mutable, $flag, $value)) for (flag, value) in zip(flags, previous)]
+    return quote
+        p_mutable = $(esc(p)).p_mutable
+        $(save...)
+        $(set...)
+        try
+            $(esc(expr))
+        finally
+            $(restore...)
+        end
+    end
+end

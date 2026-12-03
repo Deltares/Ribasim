@@ -458,8 +458,7 @@ function linear_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     (; resistance, max_flow_rate) = linear_resistance
     inflow_link = linear_resistance.inflow_link[node_id.idx]
@@ -472,7 +471,6 @@ function linear_resistance_flow(
     Δh = h_a - h_b
     q_unlimited = Δh / resistance[node_id.idx]
     q = clamp(q_unlimited, -max_flow_rate[node_id.idx], max_flow_rate[node_id.idx])
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q_unlimited, inflow_id, downstream_id)
 end
 
@@ -482,8 +480,7 @@ function tabulated_rating_curve_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     (; level_difference_threshold) = p.p_independent
     inflow_link = tabulated_rating_curve.inflow_link[node_id.idx]
@@ -493,7 +490,7 @@ function tabulated_rating_curve_flow(
     h_a = get_level(s_a, p, inflow_id, t)
     h_b = get_level(s_b, p, downstream_id, t)
 
-    factor = apply_low_storage_factor ? get_low_storage_factor(s_a, p, inflow_id) : 1.0
+    factor = get_low_storage_factor(s_a, p, inflow_id)
     q = factor * rating_curve_flow(tabulated_rating_curve, node_id.idx, h_a)
     q *= level_reduction_factor(
         tabulated_rating_curve,
@@ -669,8 +666,7 @@ function manning_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     inflow_id = manning_resistance.inflow_link[node_id.idx].link[1]
     downstream_id = manning_resistance.downstream_level_id[node_id.idx]
@@ -679,7 +675,6 @@ function manning_resistance_flow(
     h_b = get_level(s_b, p, downstream_id, t)
     q = manning_flow(manning_resistance, node_id, h_a, h_b)
 
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q, inflow_id, downstream_id)
 end
 
@@ -826,20 +821,18 @@ function uncontrolled_flow_rate(
 end
 
 """
-Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages
-so it can also serve as a `flow_function` for allocation's linearization (see `linearize_connector_node!`).
+Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages.
 """
 function pump_or_outlet_flow(
         node::Union{Pump, Outlet},
         node_id::NodeID,
-        s_a::Number,
-        s_b::Number,
+        s_a::A,
+        s_b::B,
         p::Parameters,
-        t::Number,
-        flow_rate::Number,
-        component_cache::NamedTuple;
-        apply_low_storage_factor::Bool = true,
-    )::Number
+        t::Time,
+        flow_rate::R,
+        component_cache::NamedTuple
+    )::Number where {A <: Number, B <: Number, Time <: Number, R <: Number}
     (; allocation, flow_demand, level_difference_threshold) = p.p_independent
     (;
         current_min_flow_rate,
@@ -852,11 +845,13 @@ function pump_or_outlet_flow(
     inflow_id = node.inflow_link[node_idx].link[1]
     downstream_id = node.downstream_level_id[node_idx]
 
-    src_level = get_level(s_a, p, inflow_id, t)
-    dst_level = get_level(s_b, p, downstream_id, t)
+    # Levels and factors are constants for some nodes. Declaring one type for them keeps the
+    # types concrete, so that this does not allocate when differentiating.
+    T = promote_type(A, B, Time, R)
+    src_level::T = get_level(s_a, p, inflow_id, t)
+    dst_level::T = get_level(s_b, p, downstream_id, t)
 
-    q = flow_rate
-    apply_low_storage_factor && (q *= get_low_storage_factor(s_a, p, inflow_id))
+    q::T = flow_rate * get_low_storage_factor(s_a, p, inflow_id)
 
     # The time series are evaluated in `update_time_dependent_cache!`
     lower_bound = current_min_flow_rate[node_idx]
