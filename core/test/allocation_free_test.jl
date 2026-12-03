@@ -53,12 +53,12 @@
 
     # Test model => the functions that still allocate
     models = [
-        "basic" => [:jacobian],
-        "basic_transient" => [:jacobian],
-        "pid_control" => [:jacobian],
-        "pump_discrete_control" => [:jacobian, :discrete_control],
-        "junction_chained_continuous_control" => [:jacobian],
-        "tracer_user_demand" => [:jacobian],
+        "basic" => Symbol[],
+        "basic_transient" => Symbol[],
+        "pid_control" => Symbol[],
+        "pump_discrete_control" => [:discrete_control],
+        "junction_chained_continuous_control" => Symbol[],
+        "tracer_user_demand" => Symbol[],
         # Uses an explicit solver
         "user_demand" => Symbol[],
     ]

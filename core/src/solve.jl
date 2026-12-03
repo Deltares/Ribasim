@@ -30,18 +30,29 @@ Data related to the Jacobian of a some function `f` which is part of `water_bala
  - input: The input vector of the function `f`
  - ranges: The ranges of the input
  - jac: The data of the Jacobian itself, either sparse or dense
- - jac_func!: The function which updates `jac`
+ - jac_func!: The function which updates `jac` at the time `t[]`
+ - t: The time at which `jac_func!` evaluates `f`
 """
 @kwdef struct SubJacobian{I, R, M <: AbstractMatrix{Float64}}
     input::I
     ranges::R = CVector(collect(eachindex(input)), getaxes(input))
     jac::M
+    # Called dynamically, so that all models share the same types. Without arguments and
+    # return value such a call doesn't allocate.
     jac_func!::Function
+    t::Base.RefValue{Float64} = Ref(0.0)
+end
+
+"Update `sub.jac` at time `t`."
+function evaluate!(sub::SubJacobian, t::Float64)::Nothing
+    sub.t[] = t
+    sub.jac_func!()
+    return nothing
 end
 
 """
 Prepare the Jacobian of `f!(output, input, t)` with respect to `input`, either sparse or dense.
-If `with_value`, `jac_func!(t)` also computes `output`.
+If `with_value`, evaluating it also computes `output`.
 """
 function SubJacobian(
         f!::F,
@@ -52,15 +63,21 @@ function SubJacobian(
         sparse::Bool;
         with_value::Bool = false,
     ) where {F}
-    t = 0.0
-    prep = @with_flags :ad_active p prepare_jacobian(f!, output, backend_jac, input, Constant(t))
+    t = Ref(0.0)
+    prep = @with_flags :ad_active p prepare_jacobian(f!, output, backend_jac, input, Constant(t[]))
     jac = sparse ? prep.sparsity * 1.0 : zeros(length(output), length(input))
     jac_func! = if with_value
-        t -> @with_flags :ad_active p value_and_jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
+        function ()
+            @with_flags :ad_active p value_and_jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t[]))
+            return nothing
+        end
     else
-        t -> @with_flags :ad_active p jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t))
+        function ()
+            @with_flags :ad_active p jacobian!(f!, output, jac, prep, backend_jac, input, Constant(t[]))
+            return nothing
+        end
     end
-    return SubJacobian(; input, jac, jac_func!)
+    return SubJacobian(; input, jac, jac_func!, t)
 end
 
 """
@@ -452,8 +469,8 @@ A mutable struct with only const fields, like [`ParametersIndependent`](@ref).
     # Cache for evaluating the Jacobian
     const cache::C
     const p_independent::PI
-    const n_basin = length(p_independent.basin.node_id)
-    const n_pid = length(p_independent.pid_control.node_id)
+    const n_basin::Int = length(p_independent.basin.node_id)
+    const n_pid::Int = length(p_independent.pid_control.node_id)
     # J_inner_local represents the most expensive part of the inner linear solve,
     # namely the local dependence of flows on storages
     const J_inner_local::SparseMatrixCSC{Float64, Int} = spzeros(n_basin, n_basin)
@@ -510,7 +527,7 @@ function SciMLOperators.update_coefficients!(
         p_independent.continuous_control.continuous_control_compound_variables
 
     # Compute derivatives
-    jac_flow.jac_func!(t)
+    evaluate!(jac_flow, t)
 
     # Area of PID controlled Basins
     for pid_idx in 1:n_pid
@@ -523,13 +540,13 @@ function SciMLOperators.update_coefficients!(
     # Compute Jacobian of the ContinuousControl output w.r.t. the input
     jac_continuous_control.input.storage .= current_basin_properties.current_storage
     jac_continuous_control.input.flow .= du_cache.flow
-    jac_continuous_control.jac_func!(t)
+    evaluate!(jac_continuous_control, t)
     update_compound_derivatives!(J.compound_derivatives, cache, p_independent)
 
-    # Compute the Junction Jacobian at the flows cached by jac_flow.jac_func!
+    # Compute the Junction Jacobian at the flows cached by evaluating jac_flow
     if has_routed_junctions(J)
         jac_junction.input .= du_cache.flow
-        jac_junction.jac_func!(t)
+        evaluate!(jac_junction, t)
     end
 
     # Compute local part of the reduced linear solve Jacobian
