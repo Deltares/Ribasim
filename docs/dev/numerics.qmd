@@ -64,7 +64,7 @@ With multiple threads, the loops of the right-hand side over the nodes run in pa
 
 Starting tasks costs time and allocates, so loops that only depend on the storages share one set of tasks: `formulate_uncontrolled_flows!` gives each chunk its part of the Basin forcings and of the flows of every node type (`formulate_uncontrolled_flows_chunk!`, `chunk_range`). The `@threaded` macro is for a single loop. The loop bodies may only write the data of their own index.
 
-The right-hand side does not allocate apart from these tasks, which matters since it is called thousands of times; `@allocated water_balance!(du, u, p, t)` is a quick check.
+The right-hand side does not allocate apart from these tasks, which matters since it is called thousands of times. `core/test/allocation_free_test.jl` checks this on small test models, which run without tasks, for the right-hand side and the other functions that run during a simulation.
 
 ## Parameter structure
 
