@@ -1,5 +1,6 @@
 @testitem "Heap allocations in the hot paths" setup = [Teamcity] begin
     using Logging: NullLogger, with_logger
+    using Ribasim.CVectors: CVector, getaxes, getdata
     using SciMLBase: SciMLBase, step!
 
     "Bytes allocated by `f(args...)`, measured on the second call to exclude compilation."
@@ -9,6 +10,9 @@
         setup()
         return @allocated f(args...)
     end
+
+    # Use the CVector, so that its construction is not optimized away
+    wrap_state(u) = sum(CVector(getdata(u), getaxes(u)))
 
     "The bytes allocated per function that runs during a simulation, apart from saving results."
     function hot_path_allocations(model)
@@ -26,6 +30,7 @@
         results = Pair{Symbol, Int}[]
         add(name, setup, f, args...) = push!(results, name => allocated(setup, f, args...))
 
+        add(:state_vector, noop, wrap_state, u)
         add(:water_balance, new_state, Ribasim.water_balance!, du, u, p, t)
         jacobian = integrator.f.jac_prototype
         if jacobian isa Ribasim.RibasimJacobian
