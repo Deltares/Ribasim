@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - QGIS: FlowBoundary areas are orange, like the FlowBoundary node, instead of the old purple.
 - Python: writing a model over one that is open in QGIS no longer corrupts its database. The WAL files that QGIS left next to the old database were applied to the new one. `Model.write` now removes them, and gives a clear error on Windows when it cannot.
 - QGIS: loading a model written by Ribasim Python no longer writes to its database. The plugin saved a style for every table without one, also an empty one, which left WAL files next to the database while QGIS was open. Now it only saves the default styles to a database without any styles.
+- UserDemand: the return flow is exactly `return_factor` times the abstracted flow in every timestep. It only matched within the solver tolerance, and could be slightly negative. [#3518](https://github.com/Deltares/Ribasim/issues/3518)
 
 ## [v2026.2.0-rc1] - 2026-11-11
 

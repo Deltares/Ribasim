@@ -397,7 +397,7 @@ end
     @test u.flow.horizontal.pump[1] == uprev.flow.horizontal.pump[1]
 end
 
-@testitem "Step limiter keeps the UserDemand return flow non-negative" begin
+@testitem "Step limiter sets the UserDemand return flow from the inflow" begin
     using SciMLBase: step!
 
     model = Ribasim.Model(
@@ -407,13 +407,19 @@ end
     (; p, uprev) = integrator
     step!(integrator)
 
-    # The return flow is a state of its own, which the solver can bring slightly below zero.
-    # The `UserDemand / concentration` table would then remove mass from the receiving Basin.
+    # The return flow is a state of its own, which the solver can bring away from the return
+    # factor times the inflow, also below zero. The `UserDemand / concentration` table would
+    # then remove mass from the receiving Basin.
     u = copy(integrator.u)
-    (; user_demand_outflow) = u.flow.horizontal
+    (; user_demand_inflow, user_demand_outflow) = u.flow.horizontal
     user_demand_outflow[1] = uprev.flow.horizontal.user_demand_outflow[1] - 1.0e-9
     Ribasim.limit_flow!(u, integrator, p, integrator.t)
-    @test user_demand_outflow[1] == uprev.flow.horizontal.user_demand_outflow[1]
+    inflow_volume = user_demand_inflow[1] - uprev.flow.horizontal.user_demand_inflow[1]
+    return_volume = user_demand_outflow[1] - uprev.flow.horizontal.user_demand_outflow[1]
+    return_factor = p.p_independent.user_demand.return_factor[1](0.0)
+    @test inflow_volume > 0
+    @test 0 < return_factor < 1
+    @test return_volume ≈ return_factor * inflow_volume
 end
 
 @testitem "Residual scaling" begin
