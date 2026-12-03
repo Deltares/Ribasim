@@ -695,6 +695,9 @@ end
     loads::ForcingConcentration = ForcingConcentration()
     # Matrix with mass for each substance and Basin
     mass::Matrix{Float64} = zeros(Float64, 0, 0)
+    # Whether a Basin has a negative mass, set from parallel tasks in `update_concentrations!`.
+    # Kept here, since creating it every time step allocates.
+    negative_mass::Threads.Atomic{Bool} = Threads.Atomic{Bool}(false)
     # substances in use by the model (ordered like their axis in the concentration matrices)
     substances::OrderedSet{Symbol} = OrderedSet{Symbol}()
     # Data source for external concentrations (used in control)

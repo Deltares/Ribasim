@@ -215,6 +215,7 @@ function update_concentrations!(u, t, integrator)::Nothing
         concentration_surface_runoff,
         loads,
         mass,
+        negative_mass,
     ) = concentration_data
 
     if !do_concentration
@@ -255,7 +256,7 @@ function update_concentrations!(u, t, integrator)::Nothing
 
     transport_tracers!(p_independent, current_storage, tprev, dt)
 
-    negative_mass = Threads.Atomic{Bool}(false)
+    negative_mass[] = false
 
     @threaded TRACER_MIN_CHUNK_SIZE for basin_idx in eachindex(basin.node_id)
         node_idx = basin.node_id[basin_idx].idx

@@ -53,14 +53,14 @@
 
     # Test model => the functions that still allocate
     models = [
-        "basic" => [:jacobian, :concentrations],
-        "basic_transient" => [:jacobian, :concentrations],
-        "pid_control" => [:jacobian, :concentrations],
-        "pump_discrete_control" => [:jacobian, :concentrations, :discrete_control],
+        "basic" => [:jacobian],
+        "basic_transient" => [:jacobian],
+        "pid_control" => [:jacobian],
+        "pump_discrete_control" => [:jacobian, :discrete_control],
         "junction_chained_continuous_control" => [:jacobian, :limit_flow],
-        "tracer_user_demand" => [:jacobian, :limit_flow, :concentrations],
+        "tracer_user_demand" => [:jacobian, :limit_flow],
         # Uses an explicit solver
-        "user_demand" => [:limit_flow, :concentrations],
+        "user_demand" => [:limit_flow],
     ]
 
     @testset Teamcity.TeamcityTestSet "$name" for (name, still_allocating) in models
