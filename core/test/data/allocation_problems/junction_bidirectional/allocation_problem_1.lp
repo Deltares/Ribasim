@@ -1,9 +1,6 @@
 minimize
 obj: 50 flow_(Pump_#5,_Terminal_#6)_ + 50 flow_(Pump_#8,_Terminal_#6)_ + 20 flow_(LinearResistance_#10,_Basin_#1)_
 subject to
-c1: -1 low_storage_factor_Basin_#1_ - 1 low_storage_factor_Basin_#11_ <= -2
-c2: 1 user_demand_error_UserDemand_#9,1,first_ <= 0
-c3: 1 user_demand_error_UserDemand_#9,1,second_ <= 0
 flow_conservation_pump_Pump_#5_: -1 flow_(Pump_#5,_Terminal_#6)_ + 1 flow_(Basin_#1,_Pump_#5)_ = 0
 flow_conservation_pump_Pump_#8_: -1 flow_(Pump_#8,_Terminal_#6)_ + 1 flow_(Basin_#1,_Pump_#8)_ = 0
 flow_conservation_linear_resistance_LinearResistance_#10_: 1 flow_(Basin_#11,_LinearResistance_#10)_ - 1 flow_(LinearResistance_#10,_Basin_#1)_ = 0

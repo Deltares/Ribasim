@@ -1,12 +1,6 @@
 minimize
 obj: 1 flow_change_Pump_#4_ + 1.0014285714285713 flow_change_Pump_#6_ + 1.002857142857143 flow_change_Pump_#9_ + 1.0042857142857142 flow_change_Pump_#11_ + 1.0057142857142858 flow_change_Pump_#16_ + 1.0071428571428571 flow_change_Outlet_#3_ + 1.0085714285714287 flow_change_Outlet_#8_ + 1.01 flow_change_Outlet_#21_
 subject to
-c1: -1 low_storage_factor_Basin_#2_ - 1 low_storage_factor_Basin_#5_ - 1 low_storage_factor_Basin_#7_ - 1 low_storage_factor_Basin_#10_ <= -4
-c2: 1 level_demand_error_Basin_#2,1,lower,first_ + 1 level_demand_error_Basin_#2,1,upper,first_ + 1 level_demand_error_Basin_#5,1,lower,first_ + 1 level_demand_error_Basin_#5,1,upper,first_ + 1 level_demand_error_Basin_#7,1,lower,first_ + 1 level_demand_error_Basin_#7,1,upper,first_ + 1 level_demand_error_Basin_#10,1,lower,first_ + 1 level_demand_error_Basin_#10,1,upper,first_ <= 0
-c3: 1 level_demand_error_Basin_#2,1,lower,second_ + 1 level_demand_error_Basin_#2,1,upper,second_ + 1 level_demand_error_Basin_#5,1,lower,second_ + 1 level_demand_error_Basin_#5,1,upper,second_ + 1 level_demand_error_Basin_#7,1,lower,second_ + 1 level_demand_error_Basin_#7,1,upper,second_ + 1 level_demand_error_Basin_#10,1,lower,second_ + 1 level_demand_error_Basin_#10,1,upper,second_ <= 0
-c4: 0.3333333333333333 user_demand_error_UserDemand_#12,3,first_ + 0.3333333333333333 secondary_network_error_(Pump_#6,_Basin_#13),3,first_ + 0.3333333333333333 secondary_network_error_(Pump_#11,_Basin_#15),3,first_ <= 0
-c5: 1 user_demand_error_UserDemand_#12,3,second_ + 1 secondary_network_error_(Pump_#6,_Basin_#13),3,second_ + 1 secondary_network_error_(Pump_#11,_Basin_#15),3,second_ <= 0
-c6: 1 flow_(Outlet_#3,_Basin_#13)_ + 1 flow_(Outlet_#8,_Basin_#15)_ <= 0
 flow_conservation_pump_Pump_#4_: 1 flow_(Basin_#2,_Pump_#4)_ - 1 flow_(Pump_#4,_Basin_#5)_ = 0
 flow_conservation_pump_Pump_#6_: 1 flow_(Basin_#5,_Pump_#6)_ - 1 flow_(Pump_#6,_Basin_#13)_ = 0
 flow_conservation_pump_Pump_#9_: 1 flow_(Basin_#7,_Pump_#9)_ - 1 flow_(Pump_#9,_Basin_#10)_ = 0

@@ -1,10 +1,6 @@
 minimize
 obj: 1 flow_change_Pump_#7_ + 1.01 flow_change_Pump_#8_
 subject to
-c1: -1 low_storage_factor_Basin_#1_ - 1 low_storage_factor_Basin_#5_ - 1 low_storage_factor_Basin_#6_ <= -3
-c2: 1 user_demand_error_UserDemand_#2,1,first_ <= 0
-c3: 1 user_demand_error_UserDemand_#2,1,second_ <= 0
-c4: 50 flow_(Pump_#7,_Basin_#1)_ + 50 flow_(Pump_#8,_Basin_#1)_ <= 1.361192023302711
 flow_conservation_pump_Pump_#7_: 1 flow_(Basin_#5,_Pump_#7)_ - 1 flow_(Pump_#7,_Basin_#1)_ = 0
 flow_conservation_pump_Pump_#8_: 1 flow_(Basin_#6,_Pump_#8)_ - 1 flow_(Pump_#8,_Basin_#1)_ = 0
 volume_conservation_Basin_#1_: 1 basin_storage_change_Basin_#1_ + 1 flow_(Basin_#1,_UserDemand_#2)_ - 1 flow_(UserDemand_#2,_Basin_#1)_ - 1 flow_(Pump_#7,_Basin_#1)_ - 1 flow_(Pump_#8,_Basin_#1)_ = 0

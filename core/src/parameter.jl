@@ -341,7 +341,9 @@ scaling: The flow and storage scaling factors to make the optimization problem m
 level_demand_area_sum: The sum of current Basin areas per active LevelDemand priority
 level_demand_count: The number of Basins per active LevelDemand priority
 level_demand_area_scale: The mean current Basin area per active LevelDemand priority
-temporary_constraints: Goal programming constraints; one is added after each optimization to retain their results
+variables_to_fix: The variables and the bound to fix them at before the next objective is optimized, so that it
+    doesn't make the last one worse, see `select_variables_to_fix!`
+bounds_before_fixing: The bounds that the fixed variables had before they were fixed
 allocation_controlled_flows: The flow variable through each allocation controlled node, set in `add_flow_change!`
 allocation_controlled: The allocation_controlled flags of the Pumps, Outlets and TabulatedRatingCurves in the
     subnetwork that the control constraints were built for, see update_control_states!
@@ -363,7 +365,10 @@ allocation_controlled: The allocation_controlled flags of the Pumps, Outlets and
     level_demand_area_sum::OrderedDict{Int32, Float64} = OrderedDict()
     level_demand_count::OrderedDict{Int32, Int} = OrderedDict()
     level_demand_area_scale::OrderedDict{Int32, Float64} = OrderedDict()
-    temporary_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
+    variables_to_fix::Vector{Tuple{JuMP.VariableRef, Float64}} =
+        Tuple{JuMP.VariableRef, Float64}[]
+    bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
+        OrderedDict()
     allocation_controlled_flows::OrderedDict{NodeID, JuMP.VariableRef} = OrderedDict()
     allocation_controlled::Vector{Bool} = Bool[]
 end

@@ -1,9 +1,6 @@
 minimize
 obj: 20 flow_(LinearResistance_#2,_Basin_#3)_
 subject to
-c1: -1 low_storage_factor_Basin_#1_ - 1 low_storage_factor_Basin_#3_ <= -1
-c2: 1 flow_demand_error_LinearResistance_#2,1,first_ <= 1
-c3: 1 flow_demand_error_LinearResistance_#2,1,second_ <= 0
 flow_conservation_linear_resistance_LinearResistance_#2_: 1 flow_(Basin_#1,_LinearResistance_#2)_ - 1 flow_(LinearResistance_#2,_Basin_#3)_ = 0
 volume_conservation_Basin_#1_: 1 basin_storage_change_Basin_#1_ + 1 flow_(Basin_#1,_LinearResistance_#2)_ = 0
 volume_conservation_Basin_#3_: 1 basin_storage_change_Basin_#3_ - 1 flow_(LinearResistance_#2,_Basin_#3)_ = 0

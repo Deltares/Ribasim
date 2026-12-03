@@ -952,12 +952,66 @@ function set_demands!(
     return nothing
 end
 
-"Relative slack to relax the constraints on previous objectives with when a problem fails to solve"
-const LEXICOGRAPHIC_SLACK = 1.0e-6
-
 "Feasibility tolerance to solve with when a problem fails to solve"
 const RETRY_FEASIBILITY_TOLERANCE = 1.0e-6
 
+"""
+Select the variables to fix at a bound, so that the next objectives can't make the objective
+that was just optimized worse. With the reduced costs d of the optimal solution x*, the
+objective of any feasible x is larger than the optimal value by d'(x - x*). None of the terms
+is negative, so x is optimal if and only if every variable with a nonzero reduced cost is at
+the same bound as in x*. Inequalities are equalities with a slack variable, so this includes
+keeping the inequalities with a nonzero dual active.
+
+A reduced cost within the dual feasibility tolerance counts as zero. The selected variables
+are fixed by `fix_variables!`.
+"""
+function select_variables_to_fix!(model::AllocationModel)::Nothing
+    (; problem, variables_to_fix) = model
+    empty!(variables_to_fix)
+
+    # The tolerance of the solve that found the reduced costs, which a retry loosens
+    tolerance = JuMP.get_attribute(problem, "dual_feasibility_tolerance")::Float64
+
+    for variable in JuMP.all_variables(problem)
+        JuMP.is_fixed(variable) && continue
+        reduced_cost = JuMP.reduced_cost(variable)
+        abs(reduced_cost) > tolerance || continue
+        lower, upper = variable_bounds(variable)
+        # Equal bounds fix the variable already
+        lower < upper || continue
+        bound = reduced_cost > 0 ? lower : upper
+        value = JuMP.value(variable)
+        # Only fix a variable where it is, so that x* stays feasible for the next objective
+        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
+            push!(variables_to_fix, (variable, bound))
+        else
+            @debug "Not fixing a variable away from the bound of its reduced cost" variable reduced_cost value bound
+        end
+    end
+    return nothing
+end
+
+"""
+Fix the variables selected by `select_variables_to_fix!`. This is only done when there is a
+next objective to optimize, since JuMP doesn't give the results of a problem that was changed
+after it was solved.
+"""
+function fix_variables!(model::AllocationModel)::Nothing
+    (; variables_to_fix, bounds_before_fixing) = model
+    for (variable, bound) in variables_to_fix
+        bounds_before_fixing[variable] = variable_bounds(variable)
+        JuMP.set_lower_bound(variable, bound)
+        JuMP.set_upper_bound(variable, bound)
+    end
+    empty!(variables_to_fix)
+    return nothing
+end
+
+"""
+Optimize the objectives in order, each within the optimal solutions of the previous ones. The
+variables that are fixed for this stay fixed until `release_fixed_variables!`.
+"""
 function optimize_multi_objective!(
         model::AllocationModel,
         config::Config,
@@ -965,16 +1019,8 @@ function optimize_multi_objective!(
         primary_network_connections = [];
         can_retry::Bool = false,
     )::Nothing
-    (; problem, objectives, temporary_constraints, subnetwork_id) =
-        model
+    (; problem, objectives) = model
 
-    # Lexicographic goal programming: optimize objectives in sequence
-    # After optimizing objective i, add constraint: obj_i ≤ optimal_i
-    # This ensures later objectives don't degrade earlier ones
-
-    latest_optimized_expression = JuMP.AffExpr()
-    latest_bound = 0.0
-    latest_expression_is_constrained = false
     optimized = false
 
     for objective in objectives
@@ -982,24 +1028,10 @@ function optimize_multi_objective!(
 
         for (expression_idx, expression) in enumerate(expressions)
             iszero(expression) && continue
-            if !iszero(latest_optimized_expression) && !latest_expression_is_constrained
-                # Only add a constraint from the latest expression if there is a new expression
-                # to optimize for, otherwise we get an error when trying to retrieve results
-                push!(temporary_constraints, JuMP.@constraint(problem, latest_optimized_expression ≤ latest_bound))
-                latest_expression_is_constrained = true
-            end
+            fix_variables!(model)
             JuMP.@objective(problem, Min, expression)
             optimize_cold!(problem)
             optimized = true
-            if JuMP.termination_status(problem) != JuMP.OPTIMAL && !isempty(temporary_constraints)
-                # The constraints on the previous objectives hold at their optimum only up to
-                # the solver tolerance, which can make this problem infeasible, so relax them
-                for constraint in temporary_constraints
-                    bound = JuMP.normalized_rhs(constraint)
-                    JuMP.set_normalized_rhs(constraint, bound + LEXICOGRAPHIC_SLACK * max(1.0, abs(bound)))
-                end
-                optimize_cold!(problem)
-            end
             if JuMP.termination_status(problem) == JuMP.INFEASIBLE
                 # Presolve can report a feasible problem as infeasible, when a row has a
                 # coefficient that is small compared to the feasibility tolerance, like the
@@ -1009,19 +1041,12 @@ function optimize_multi_objective!(
             if JuMP.termination_status(problem) != JuMP.OPTIMAL
                 # A solution can just violate the tolerance after unscaling, which ends in status
                 # Unknown or a solver error, also for the first objective. This is the last resort,
-                # since the next objectives can't reach a bound found with a looser tolerance.
+                # since it gives a less accurate solution.
                 optimize_cold!(problem; feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE)
             end
             @debug objective expression JuMP.solution_summary(problem)
-            latest_constraint = isempty(temporary_constraints) ? nothing : last(temporary_constraints)
-            parse_termination_status(model, objective, expression, latest_constraint, config, t; can_retry)
-            if objective.retain_expressions[expression_idx]
-                # Not the objective value, which belongs to the feasibility objective
-                # if the problem was only found feasible by the infeasibility analysis
-                latest_bound = JuMP.value(expression)
-                latest_optimized_expression = expression
-                latest_expression_is_constrained = false
-            end
+            parse_termination_status(model, objective, expression, config, t; can_retry)
+            objective.retain_expressions[expression_idx] && select_variables_to_fix!(model)
         end
 
         # collect secondary network demands if primary network connections are given
@@ -1044,7 +1069,7 @@ function optimize_multi_objective!(
         JuMP.@objective(problem, Min, 0)
         optimize_cold!(problem)
         parse_termination_status(
-            model, last(objectives), JuMP.AffExpr(), nothing, config, t; can_retry
+            model, last(objectives), JuMP.AffExpr(), config, t; can_retry
         )
     end
 
@@ -1068,7 +1093,6 @@ function parse_termination_status(
         model::AllocationModel,
         objective::AllocationObjective,
         expression::JuMP.AffExpr,
-        latest_constraint,
         config::Config,
         t::Number;
         can_retry::Bool = false,
@@ -1076,6 +1100,7 @@ function parse_termination_status(
     (; problem, subnetwork_id) = model
 
     termination_status = JuMP.termination_status(problem)
+    n_fixed = length(model.bounds_before_fixing)
 
     if termination_status == JuMP.OPTIMAL
         return nothing
@@ -1096,7 +1121,7 @@ function parse_termination_status(
             """
             Allocation optimization for subnetwork $subnetwork_id at t = $t s is infeasible, with:
             objective:         $objective
-            latest constraint: $latest_constraint
+            fixed variables:   $n_fixed
             expression:        $expression
             $feasibility_note""",
         )
@@ -1112,7 +1137,7 @@ function parse_termination_status(
 
             With:
             objective:         $objective
-            latest constraint: $latest_constraint
+            fixed variables:   $n_fixed
             expression:        $expression
             """
         )
@@ -1341,7 +1366,7 @@ function save_flows!(
 
         flow_variable = flow[internal_flow_link]
         flow_value = JuMP.value(flow_variable) * scaling.flow
-        hit_lower_bound, hit_upper_bound = get_bounds_hit(flow_variable)
+        hit_lower_bound, hit_upper_bound = get_bounds_hit(allocation_model, flow_variable)
 
         for nz_idx in nzrange(flow_link_map, internal_flow_link_idx)
             external_flow_link = external_flow_links[rowvals(flow_link_map)[nz_idx]]
@@ -1377,7 +1402,8 @@ function save_flows!(
     # Vertical flows
     for node_id in basin_ids_subnetwork
         low_storage_factor_variable = low_storage_factor[node_id]
-        hit_lower_bound, hit_upper_bound = get_bounds_hit(low_storage_factor_variable)
+        hit_lower_bound, hit_upper_bound =
+            get_bounds_hit(allocation_model, low_storage_factor_variable)
         push!(
             record_flow,
             FlowRecordDatum(
@@ -1761,6 +1787,10 @@ function update_allocation!(
     # Don't run the allocation algorithm if allocation is not active
     !is_active(allocation) && return nothing
 
+    # The results of the previous optimizations have been read, or the optimization failed,
+    # so unfix the variables before any bounds are updated
+    foreach(release_fixed_variables!, allocation_models)
+
     update_scaling!(p, t, Δt, t_known)
 
     # The flows do not depend on the subnetwork, so they are linearized once for all of them.
@@ -1794,7 +1824,6 @@ function update_allocation!(
         reset_demand_coefficients(primary_network)
         for secondary_network in
             sort(get_secondary_networks(allocation_models); by = x -> x.subnetwork_id)
-            delete_temporary_constraints!(secondary_network)
             preprocess_demand_collection!(secondary_network, p_independent)
             optimize_multi_objective!(
                 secondary_network,
@@ -1808,6 +1837,8 @@ function update_allocation!(
                 secondary_network,
                 demand_priorities_all,
             )
+            # The allocation to this network solves its problem again, with new flow bounds
+            release_fixed_variables!(secondary_network)
         end
 
         set_demands!(primary_network, p, t, Δt)
@@ -1819,7 +1850,6 @@ function update_allocation!(
 
     # Allocate in all networks, starting with the primary network if it exists
     for allocation_model in allocation_models
-        delete_temporary_constraints!(allocation_model)
         optimize_multi_objective!(allocation_model, config, t; can_retry)
         # allocate flows optimized from the primary network to the secondary networks
         if is_primary_network(allocation_model.subnetwork_id)

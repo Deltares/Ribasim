@@ -1,10 +1,6 @@
 minimize
 obj: 1 user_demand_error_UserDemand_#3,2,second_
 subject to
-c1: -1 low_storage_factor_Basin_#2_ - 1 low_storage_factor_Basin_#5_ <= -2
-c2: 1 level_demand_error_Basin_#2,1,lower,first_ + 1 level_demand_error_Basin_#2,1,upper,first_ + 1 level_demand_error_Basin_#5,1,lower,first_ + 1 level_demand_error_Basin_#5,1,upper,first_ <= 0.29787540511343175
-c3: 1 level_demand_error_Basin_#2,1,lower,second_ + 1 level_demand_error_Basin_#2,1,upper,second_ + 1 level_demand_error_Basin_#5,1,lower,second_ + 1 level_demand_error_Basin_#5,1,upper,second_ <= 0.03111271155923659
-c4: 1 user_demand_error_UserDemand_#3,2,first_ <= 1
 volume_conservation_Basin_#2_: 1 basin_storage_change_Basin_#2_ - 1 flow_(FlowBoundary_#1,_Basin_#2)_ + 1 flow_(Basin_#2,_UserDemand_#3)_ = 0.011667266834713719
 volume_conservation_Basin_#5_: 1 basin_storage_change_Basin_#5_ - 1 flow_(UserDemand_#3,_Basin_#5)_ = 0
 user_demand_allocated_sum_constraint_UserDemand_#3_: 1 flow_(Basin_#2,_UserDemand_#3)_ - 1 user_demand_allocated_UserDemand_#3,2_ = 0

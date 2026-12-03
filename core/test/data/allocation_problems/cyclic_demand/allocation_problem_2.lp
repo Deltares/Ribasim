@@ -1,14 +1,6 @@
 minimize
 obj: 1 flow_change_Pump_#3_
 subject to
-c1: -1 low_storage_factor_Basin_#2_ - 1 low_storage_factor_Basin_#4_ <= -2
-c2: 1 user_demand_error_UserDemand_#7,1,first_ <= 0
-c3: 1 user_demand_error_UserDemand_#7,1,second_ <= 0
-c4: 0.5 user_demand_error_UserDemand_#7,2,first_ + 0.5 flow_demand_error_Pump_#3,2,first_ <= 0
-c5: 1 user_demand_error_UserDemand_#7,2,second_ + 1 flow_demand_error_Pump_#3,2,second_ <= 0
-c6: 1 level_demand_error_Basin_#2,3,lower,first_ + 1 level_demand_error_Basin_#2,3,upper,first_ <= 0
-c7: 1 level_demand_error_Basin_#2,3,lower,second_ + 1 level_demand_error_Basin_#2,3,upper,second_ <= 0
-c8: 50 flow_(Pump_#3,_Basin_#4)_ <= 0.06350755769338197
 flow_conservation_pump_Pump_#3_: 1 flow_(Basin_#2,_Pump_#3)_ - 1 flow_(Pump_#3,_Basin_#4)_ = 0
 volume_conservation_Basin_#2_: 1 basin_storage_change_Basin_#2_ - 1 flow_(FlowBoundary_#1,_Basin_#2)_ + 1 flow_(Basin_#2,_Pump_#3)_ = 0
 volume_conservation_Basin_#4_: 1 basin_storage_change_Basin_#4_ - 1 flow_(Pump_#3,_Basin_#4)_ + 1 flow_(Basin_#4,_UserDemand_#7)_ - 1 flow_(UserDemand_#7,_Basin_#4)_ = 0

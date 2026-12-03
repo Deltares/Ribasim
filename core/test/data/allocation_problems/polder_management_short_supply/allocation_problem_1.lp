@@ -1,12 +1,6 @@
 minimize
 obj: 1 flow_change_Pump_#7_ + 1.0025 flow_change_Outlet_#5_ + 1.005 flow_change_Outlet_#10_ + 1.0075 flow_change_Outlet_#12_ + 1.01 flow_change_Outlet_#13_
 subject to
-c1: -1 low_storage_factor_Basin_#3_ - 1 low_storage_factor_Basin_#4_ - 1 low_storage_factor_Basin_#6_ - 1 low_storage_factor_Basin_#9_ <= -4
-c2: 1 level_demand_error_Basin_#4,1,lower,first_ + 1 level_demand_error_Basin_#4,1,upper,first_ + 1 level_demand_error_Basin_#6,1,lower,first_ + 1 level_demand_error_Basin_#6,1,upper,first_ <= 0
-c3: 1 level_demand_error_Basin_#4,1,lower,second_ + 1 level_demand_error_Basin_#4,1,upper,second_ + 1 level_demand_error_Basin_#6,1,lower,second_ + 1 level_demand_error_Basin_#6,1,upper,second_ <= 0
-c4: 1 level_demand_error_Basin_#3,3,lower,first_ + 1 level_demand_error_Basin_#3,3,upper,first_ <= 0
-c5: 1 level_demand_error_Basin_#3,3,lower,second_ + 1 level_demand_error_Basin_#3,3,upper,second_ <= 0
-c6: 40 flow_(Outlet_#5,_Basin_#4)_ + 40 flow_(Outlet_#13,_Basin_#6)_ + 50 flow_(Pump_#7,_Basin_#9)_ + 1000 flow_(LevelBoundary_#11,_Outlet_#12)_ + 40 flow_(Outlet_#12,_Basin_#3)_ + 40 flow_(Outlet_#10,_LevelBoundary_#17)_ <= 1.5134977800546232
 flow_conservation_pump_Pump_#7_: 1 flow_(Basin_#6,_Pump_#7)_ - 1 flow_(Pump_#7,_Basin_#9)_ = 0
 flow_conservation_outlet_Outlet_#5_: 1 flow_(Basin_#3,_Outlet_#5)_ - 1 flow_(Outlet_#5,_Basin_#4)_ = 0
 flow_conservation_outlet_Outlet_#10_: 1 flow_(Basin_#9,_Outlet_#10)_ - 1 flow_(Outlet_#10,_LevelBoundary_#17)_ = 0

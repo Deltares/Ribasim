@@ -400,6 +400,8 @@ end
     (; p_independent) = model.integrator.p
     (; allocation, user_demand, outlet) = p_independent
     allocation_model = only(allocation.allocation_models)
+    # Look at the bounds from the allocation data, not those fixed by the objectives
+    Ribasim.release_fixed_variables!(allocation_model)
     (; problem, scaling) = allocation_model
     flow = problem[:flow]
 
@@ -440,6 +442,7 @@ end
     (; p_independent) = model.integrator.p
     (; allocation, manning_resistance) = p_independent
     allocation_model = only(allocation.allocation_models)
+    Ribasim.release_fixed_variables!(allocation_model)
     (; problem, scaling) = allocation_model
     flow = problem[:flow]
 
@@ -612,8 +615,12 @@ end
                 )
 
                 for model in models
-                    (; problem, subnetwork_id) =
+                    allocation_model =
                         model.integrator.p.p_independent.allocation.allocation_models[i]
+                    # Which variables the objectives fixed depends on the duals, which are not
+                    # unique, so compare the problems without the fixing
+                    Ribasim.release_fixed_variables!(allocation_model)
+                    (; problem, subnetwork_id) = allocation_model
 
                     JuMP.write_to_file(problem, current_problem_path)
                     current_problem = read(current_problem_path, String)
@@ -753,6 +760,64 @@ end
     change = sum(abs, diff(flow_rate; dims = 2))
     change_of_sum = sum(abs, diff(sum(flow_rate; dims = 1); dims = 2))
     @test change < 3 * change_of_sum
+end
+
+@testitem "Objectives are handed over by fixing variables" begin
+    import JuMP
+    using Ribasim:
+        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
+        NodeIDsInSubnetwork, get_bounds_hit, optimize_multi_objective!,
+        release_fixed_variables!, variable_bounds
+
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
+    config = Ribasim.Config(toml_path)
+
+    # A source of 10 supplies a senior user which wants 6 and a junior user which wants 8
+    problem = JuMP.Model(Ribasim.get_optimizer())
+    JuMP.@variable(problem, 0 <= senior <= 6)
+    JuMP.@variable(problem, 0 <= junior <= 8)
+    JuMP.@variable(problem, unused >= 0)
+    JuMP.@constraint(problem, senior + junior + unused == 10)
+
+    objective(expression; retain = true) = AllocationObjective(;
+        type = AllocationObjectiveType.none,
+        expressions = [JuMP.@expression(problem, expression)],
+        retain_expressions = [retain],
+    )
+    model = AllocationModel(;
+        subnetwork_id = 1,
+        node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
+        problem,
+        has_demand_priority = Bool[],
+        objectives = [
+            # Not retained, so the next objective can take the water back from the junior user
+            objective(-junior; retain = false),
+            objective(-senior),
+            objective(-junior),
+        ],
+    )
+
+    optimize_multi_objective!(model, config, 0.0)
+    @test JuMP.value(senior) ≈ 6
+    @test JuMP.value(junior) ≈ 4
+
+    # The senior user is fixed at its demand. The junior user is not, since it costs the senior
+    # user nothing. The last objective has no next one, so nothing is fixed for it.
+    @test collect(keys(model.bounds_before_fixing)) == [senior]
+    @test variable_bounds(senior) == (6, 6)
+    @test variable_bounds(junior) == (0, 8)
+
+    # Only the upper bound is hit, also though the lower bound is moved there
+    @test get_bounds_hit(model, senior) == (false, true)
+    @test get_bounds_hit(model, junior) == (false, false)
+    @test get_bounds_hit(model, unused) == (true, false)
+
+    release_fixed_variables!(model)
+    @test isempty(model.bounds_before_fixing)
+    @test isempty(model.variables_to_fix)
+    @test variable_bounds(senior) == (0, 6)
+    @test variable_bounds(unused) == (0, Inf)
 end
 
 @testitem "Allocation solves from scratch" begin
@@ -1033,7 +1098,7 @@ end
         "AllocationObjective of type none"
 
     parse_status(; kwargs...) = parse_termination_status(
-        allocation_model, objective, JuMP.AffExpr(), nothing, model.config, 0.0; kwargs...
+        allocation_model, objective, JuMP.AffExpr(), model.config, 0.0; kwargs...
     )
     error_logs(logger) = [log for log in logger.logs if log.level == Logging.Error]
 

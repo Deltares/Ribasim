@@ -412,7 +412,7 @@ problem[Symbol(constraint_name)] = JuMP.@constraint(
 
 ## Objectives
 
-The allocation optimization solves multiple objectives in sequence using **lexicographic goal programming**. Each objective is optimized; before the next non-empty objective is solved, the preceding result is constrained with an inequality in the direction of improvement.
+The allocation optimization solves multiple objectives in sequence using **lexicographic goal programming**. Each objective is optimized; before the next non-empty objective is solved, the problem is restricted to the optimal solutions of the preceding one, see [lexicographic optimization](#lexicographic-optimization).
 
 ### Primary Objective: Minimize Demand-Weighted Error
 
@@ -458,7 +458,7 @@ push!(
 
 **Key points:**
 - Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant $1 / \sum_{v \in V_p} d_v^p$.
-- The normalization is applied after all demand coefficients for a priority have been updated, including demands collected from secondary networks. It keeps each first objective and its retained lexicographic constraint numerically well scaled when the flow scale is much larger than the active demands.
+- The normalization is applied after all demand coefficients for a priority have been updated, including demands collected from secondary networks. It keeps each first objective and its reduced costs numerically well scaled when the flow scale is much larger than the active demands.
 - Separate objectives for each priority
 - Objectives are stored and optimized in order by `optimize_multi_objective!`
 
@@ -865,7 +865,19 @@ Afterwards, for every subnetwork in turn the problem is optimized (`optimize_mul
 
 ## Lexicographic optimization
 
-The main optimization loop in `optimize_multi_objective!` solves objectives in sequence:
+Each objective must be optimized without making the preceding ones worse. Take the problem of one objective as
+
+$$\min c^T x \quad \text{subject to} \quad Ax = b, \quad l \le x \le u,$$
+
+with optimal solution $x^*$, optimal duals $y^*$ and reduced costs $d = c - A^T y^*$. Since $Ax = Ax^* = b$, every feasible $x$ satisfies
+
+$$c^T x - c^T x^* = d^T (x - x^*).$$
+
+A variable with $d_j > 0$ is at its lower bound in $x^*$ and one with $d_j < 0$ at its upper bound, so no term of the sum on the right is negative. Therefore $x$ is optimal if and only if each variable with $d_j \ne 0$ is at the same bound as in $x^*$. Fixing these variables restricts the problem to exactly the optimal solutions, without a constraint on $c^T x$ whose right hand side is only known up to the solver tolerance. Inequalities are [equalities with a slack variable](#constraints), so fixing a slack variable keeps an inequality with a nonzero dual active.
+
+For example, a source of 10 m³/s supplies a senior user which wants 6 m³/s and a junior user which wants 8 m³/s. After optimizing for the senior user, its abstraction is fixed at 6 m³/s, since less would increase its shortage. The abstraction of the junior user is not fixed, since changing it costs the senior user nothing, so the next objective can give it the remaining 4 m³/s.
+
+In code, with $d_j$ counted as zero if $|d_j|$ is within the dual feasibility tolerance:
 
 ```julia
 function optimize_multi_objective!(
@@ -874,47 +886,30 @@ function optimize_multi_objective!(
     t::Number,
     # ...
 )::Nothing
-    (; problem, objectives, temporary_constraints) = model
+    (; problem, objectives) = model
 
-    latest_expression = JuMP.AffExpr()
-    latest_bound = 0.0
     for objective in objectives
         for (expression_idx, expression) in enumerate(objective.expressions)
             iszero(expression) && continue
-            if !iszero(latest_expression) && !latest_expression_is_constrained
-                push!(
-                    temporary_constraints,
-                    JuMP.@constraint(problem, latest_expression <= latest_bound),
-                )
-            end
+            fix_variables!(model)
             JuMP.@objective(problem, Min, expression)
             optimize_cold!(problem)
-            latest_constraint =
-                isempty(temporary_constraints) ? nothing : last(temporary_constraints)
-            parse_termination_status(
-                model, objective, expression, latest_constraint, config, t,
-            )
-            if objective.retain_expressions[expression_idx]
-                latest_bound = JuMP.objective_value(problem)
-                latest_expression = expression
-                latest_expression_is_constrained = false
-            end
+            parse_termination_status(model, objective, expression, config, t)
+            objective.retain_expressions[expression_idx] && select_variables_to_fix!(model)
         end
     end
-
-    # Clean up temporary constraints after optimization
-    delete_temporary_constraints!(allocation_model)
 
     return nothing
 end
 ```
 
 **Key concepts:**
-- **Lexicographic optimization**: Each objective is optimized in order
-- Before optimizing objective $i + 1$, add constraint: $\text{obj}_i \le \text{optimal}_i$
-- This ensures later objectives don't degrade earlier ones
-- An expression can be non-retained. It is optimized as a deterministic tie-break, but is not constrained for the next expression.
-- Temporary constraints are removed after all objectives are solved
+
+- `select_variables_to_fix!` reads the reduced costs of a solve, and `fix_variables!` fixes these variables only when there is a next objective, since JuMP doesn't give the results of a problem that was changed after it was solved
+- A variable is only fixed if it is at the bound that its reduced cost points to, so the solution of the preceding objective stays feasible
+- The fixed variables have no remaining freedom, so presolve removes them and later objectives solve smaller problems
+- An expression can be non-retained. It is optimized as a deterministic tie-break, but no variables are fixed for it.
+- `release_fixed_variables!` restores the bounds before the next optimization of the problem, and before its bounds are updated. The bounds before fixing also determine the `lower_bound_hit` and `upper_bound_hit` of the results.
 - The termination status is checked after every objective optimization; an infeasible or other non-optimal solve stops allocation immediately
 - If all objective expressions are zero, for instance when all demands are zero in a subnetwork without Basins, the problem is solved once without an objective, so that there are results to read
 
@@ -1069,8 +1064,11 @@ The main data structure:
     level_demand_area_sum::Dict{Int32, Float64} = Dict()
     level_demand_count::Dict{Int32, Int} = Dict()
     level_demand_area_scale::Dict{Int32, Float64} = Dict()
-    # Temporary constraints for lexicographic optimization
-    temporary_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
+    # The variables to fix before the next objective, and the bounds of the fixed variables
+    variables_to_fix::Vector{Tuple{JuMP.VariableRef, Float64}} =
+        Tuple{JuMP.VariableRef, Float64}[]
+    bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
+        OrderedDict()
 end
 ```
 
@@ -1362,20 +1360,11 @@ println(JuMP.normalized_coefficient(constraint, variable))
 ### Variables at Bounds
 
 ```julia
-function get_bounds_hit(variable::JuMP.VariableRef)::Tuple{Bool, Bool}
-    hit_lower_bound = if JuMP.has_lower_bound(variable)
-        JuMP.value(variable) ≤ JuMP.lower_bound(variable)
-    else
-        false
-    end
-
-    hit_upper_bound = if JuMP.has_upper_bound(variable)
-        JuMP.value(variable) ≥ JuMP.upper_bound(variable)
-    else
-        false
-    end
-
-    return hit_lower_bound, hit_upper_bound
+function get_bounds_hit(model::AllocationModel, variable::JuMP.VariableRef)::Tuple{Bool, Bool}
+    # The bounds from the allocation data, not those of a fixed variable
+    lower, upper = get(() -> variable_bounds(variable), model.bounds_before_fixing, variable)
+    value = JuMP.value(variable)
+    return isfinite(lower) && value ≤ lower, isfinite(upper) && value ≥ upper
 end
 ```
 

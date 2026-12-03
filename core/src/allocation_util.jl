@@ -17,6 +17,15 @@ function set_variable_bounds!(
 end
 
 """
+The lower and upper bound of a variable, which are infinite if it has no bound.
+"""
+function variable_bounds(variable::JuMP.VariableRef)::Tuple{Float64, Float64}
+    lower = JuMP.has_lower_bound(variable) ? JuMP.lower_bound(variable) : -Inf
+    upper = JuMP.has_upper_bound(variable) ? JuMP.upper_bound(variable) : Inf
+    return lower, upper
+end
+
+"""
 Add a nonnegative slack variable, to write an inequality as an equality. Whether the
 inequality is active then follows from a variable bound alone.
 """
@@ -516,23 +525,19 @@ function get_external_demand_id(p_independent, node_id::NodeID)::Union{NodeID, N
     return iszero(external_demand_id.idx) ? nothing : external_demand_id
 end
 
-function get_bounds_hit(variable::JuMP.VariableRef)::Tuple{Bool, Bool}
+"""
+Whether the value of a variable is at its lower and upper bound. These are the bounds from the
+allocation data, not those of a variable which is fixed for the next objectives.
+"""
+function get_bounds_hit(model::AllocationModel, variable::JuMP.VariableRef)::Tuple{Bool, Bool}
     # The solver can return a value a few ulps short of an active bound
     tol(bound) = 1.0e-9 * max(1.0, abs(bound))
 
-    hit_lower_bound = if JuMP.has_lower_bound(variable)
-        bound = JuMP.lower_bound(variable)
-        JuMP.value(variable) ≤ bound + tol(bound)
-    else
-        false
-    end
+    lower, upper = get(() -> variable_bounds(variable), model.bounds_before_fixing, variable)
+    value = JuMP.value(variable)
 
-    hit_upper_bound = if JuMP.has_upper_bound(variable)
-        bound = JuMP.upper_bound(variable)
-        JuMP.value(variable) ≥ bound - tol(bound)
-    else
-        false
-    end
+    hit_lower_bound = isfinite(lower) && value ≤ lower + tol(lower)
+    hit_upper_bound = isfinite(upper) && value ≥ upper - tol(upper)
 
     return hit_lower_bound, hit_upper_bound
 end
@@ -580,12 +585,17 @@ function set_feasibility_objective!(problem::JuMP.Model)::Nothing
     return nothing
 end
 
-function delete_temporary_constraints!(model::AllocationModel)::Nothing
-    (; temporary_constraints, problem) = model
-    for constraint in temporary_constraints
-        JuMP.delete(problem, constraint)
+"""
+Unfix the variables which `optimize_multi_objective!` fixed. This changes the problem, so
+the results of the last solve can't be read afterwards.
+"""
+function release_fixed_variables!(model::AllocationModel)::Nothing
+    (; variables_to_fix, bounds_before_fixing) = model
+    for (variable, (lower, upper)) in bounds_before_fixing
+        set_variable_bounds!(variable, lower, upper)
     end
-    empty!(temporary_constraints)
+    empty!(bounds_before_fixing)
+    empty!(variables_to_fix)
     return nothing
 end
 
