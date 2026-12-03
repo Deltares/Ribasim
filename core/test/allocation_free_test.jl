@@ -57,10 +57,10 @@
         "basic_transient" => [:jacobian],
         "pid_control" => [:jacobian],
         "pump_discrete_control" => [:jacobian, :discrete_control],
-        "junction_chained_continuous_control" => [:jacobian, :limit_flow],
-        "tracer_user_demand" => [:jacobian, :limit_flow],
+        "junction_chained_continuous_control" => [:jacobian],
+        "tracer_user_demand" => [:jacobian],
         # Uses an explicit solver
-        "user_demand" => [:limit_flow],
+        "user_demand" => Symbol[],
     ]
 
     @testset Teamcity.TeamcityTestSet "$name" for (name, still_allocating) in models
