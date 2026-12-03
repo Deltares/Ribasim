@@ -1667,7 +1667,7 @@ an immutable struct.
     const convergence::RibasimStateCVector{Float64} = zero(u_prev_saveat)
     const convergence_ncalls::Vector{Int} = [0]
     const step_stats::StepStats = StepStats()
-    # Output buffer of `water_balance!` in callbacks, see `callback_du`
+    # Buffer for derivatives in callbacks, see `callback_du` and `get_du_buffered`
     const du_callback::RibasimStateCVector{Float64} = zero(u_prev_saveat)
 end
 

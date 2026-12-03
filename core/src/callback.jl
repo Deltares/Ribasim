@@ -684,10 +684,29 @@ solver, `get_du` interpolates the derivative into a new array, which the evaluat
 overwrite right away, so a buffer is returned instead.
 """
 function callback_du(integrator)::RibasimStateCVector{Float64}
-    (; alg, cache, p) = integrator
-    solver_keeps_du = get_current_isfsal(alg, cache) &&
-        !get_current_has_stiff_interpolation(alg, cache)
-    return solver_keeps_du ? integrator.fsallast : p.p_independent.du_callback
+    return solver_keeps_du(integrator) ? integrator.fsallast :
+        integrator.p.p_independent.du_callback
+end
+
+"Whether `get_du` returns the derivative that the solver itself keeps, rather than interpolating it."
+function solver_keeps_du(integrator)::Bool
+    (; alg, cache) = integrator
+    return get_current_isfsal(alg, cache) && !get_current_has_stiff_interpolation(alg, cache)
+end
+
+"""
+The same derivative as `get_du`, but interpolated into a buffer, since `get_du` allocates a new
+array for it and `get_du!` allocates as well. The buffer is shared with `callback_du`, so the
+result is only valid until the next callback.
+"""
+function get_du_buffered(integrator)::RibasimStateCVector{Float64}
+    (; t, k, p) = integrator
+    # Without interpolation `get_du` returns the derivative of the solver, and before the solver
+    # has set up its interpolation it evaluates the right hand side
+    (solver_keeps_du(integrator) || isempty(k)) && return get_du(integrator)
+    du = p.p_independent.du_callback
+    current_interpolant!(du, t, integrator, nothing, Val{1})
+    return du
 end
 
 function check_negative_storage(u, t, integrator)::Nothing
@@ -750,7 +769,7 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
     (; current_storage) = p.current_basin_properties
     (; node_id, truth_state, compound_variables) = discrete_control
 
-    # This callback also runs without DiscreteControl nodes, where `get_du` would allocate
+    # This callback also runs without DiscreteControl nodes, where the derivative isn't needed
     if isempty(node_id)
         # The solver assumes a discontinuity unless a callback clears the flag. This only
         # concerns this callback: the solver combines the flags of all callbacks.
@@ -758,7 +777,7 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
         return nothing
     end
 
-    du = get_du(integrator)
+    du = get_du_buffered(integrator)
     errors = false
 
     # Whether any node changed control state, and thus whether the right hand side changed

@@ -56,7 +56,10 @@
         "basic" => Symbol[],
         "basic_transient" => Symbol[],
         "pid_control" => Symbol[],
-        "pump_discrete_control" => [:discrete_control],
+        "pump_discrete_control" => Symbol[],
+        # DiscreteControl listening to a flow, which needs the derivative
+        "connector_node_flow_condition" => Symbol[],
+        "junction_control" => Symbol[],
         "junction_chained_continuous_control" => Symbol[],
         "tracer_user_demand" => Symbol[],
         # Uses an explicit solver
