@@ -1145,20 +1145,42 @@ const TimeDependentCache{T} = @NamedTuple{
     t_prev_call::Vector{T},
 } where {T}
 
-@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration
+@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable
 
+"""
+A term of a compound variable: `coefficient * f(weight * variable + offset)`.
+listen_node_id: The node the variable is obtained from, or the listening node itself for a nested compound variable
+variable: The name of the variable
+weight: Factor multiplying the variable inside f
+look_ahead: Look ahead in time for time series variables
+func: The function f, one of :identity, :exponential, :inverse, :power, :sin
+power: The exponent for f = :power
+coefficient: Factor multiplying the outcome of f
+offset: Constant added to the weighted variable inside f
+nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
+type: The type of `variable`, to not compare strings when evaluating the subvariable
+"""
 @kwdef struct SubVariable
     listen_node_id::NodeID
     variable::String
     weight::Float64
     look_ahead::Float64
-    # The type of `variable`, to not compare strings when evaluating the subvariable
+    func::Symbol = :identity
+    power::Int = 1
+    coefficient::Float64 = 1.0
+    offset::Float64 = 0.0
+    nested::Int = 0
     type::ListenVariableType.T = listen_variable_type(variable)
 end
 
+"Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
+const NESTED_VARIABLE_PREFIX = "compound_variable."
+
 "The type of a listen variable, or `nothing` if it is not supported"
 function listen_variable_type(variable::String)::Union{Nothing, ListenVariableType.T}
-    return if variable == "level"
+    return if startswith(variable, NESTED_VARIABLE_PREFIX)
+        ListenVariableType.CompoundVariable
+    elseif variable == "level"
         ListenVariableType.Level
     elseif variable == "storage"
         ListenVariableType.Storage
@@ -1177,6 +1199,7 @@ end
 The data for a single compound variable for DiscreteControl.
 node_id:: The ID of the DiscreteControl that listens to this variable
 subvariables: data for one single subvariable
+nested: the compound variables that subvariables refer to, see `SubVariable.nested`
 threshold_high: the thresholds this compound variable will be
     compared against when the condition in the previous timestep is false
 threshold_low: the thresholds this compound variable will be
@@ -1185,6 +1208,7 @@ threshold_low: the thresholds this compound variable will be
 @kwdef struct CompoundVariable
     node_id::NodeID
     subvariables::Vector{SubVariable} = SubVariable[]
+    nested::Vector{CompoundVariable} = CompoundVariable[]
     threshold_high::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     threshold_low::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     # The thresholds that are constant in time, NaN for those that vary in time

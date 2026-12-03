@@ -57,6 +57,7 @@ from ribasim_testmodels.basic import (
 from ribasim_testmodels.bucket import bucket_model, leaky_bucket_model
 from ribasim_testmodels.continuous_control import (
     chained_continuous_control_model,
+    continuous_control_functions_model,
     junction_chained_continuous_control_model,
     outlet_continuous_control_model,
     pid_continuous_control_model,
@@ -167,6 +168,7 @@ __all__ = [
     "concentration_condition_model",
     "connector_node_flow_condition_model",
     "continuous_concentration_condition_model",
+    "continuous_control_functions_model",
     "cyclic_demand_model",
     "cyclic_time_model",
     "demand_priority_default_model",
