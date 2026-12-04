@@ -1158,46 +1158,26 @@ variable: The name of the variable
 weight: Factor multiplying the variable inside f
 look_ahead: Look ahead in time for time series variables
 type: The type of `variable`, to not compare strings when evaluating the subvariable
-plain: Whether the term is `weight * variable`, as it is without `function`, `coefficient` and `offset`
 func: The function f
-nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
-power: The exponent for f = Power
 coefficient: Factor multiplying the outcome of f
 offset: Constant added to the weighted variable inside f
-
-Models can have many thousands of plain terms. Evaluating those only reads the fields up to
-`plain`, which fit in one cache line, so they are as fast as before the terms got a function.
+plain: Whether the term is `weight * variable`, as it is without `function`, `coefficient` and `offset`
+nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
+power: The exponent for f = Power
 """
-struct SubVariable
+@kwdef struct SubVariable
     listen_node_id::NodeID
     variable::String
     weight::Float64
     look_ahead::Float64
-    type::ListenVariableType.T
-    plain::Bool
-    func::VariableFunction.T
-    nested::Int32
-    power::Float64
-    coefficient::Float64
-    offset::Float64
-end
-
-function SubVariable(;
-        listen_node_id,
-        variable,
-        weight,
-        look_ahead,
-        type = listen_variable_type(variable),
-        func = VariableFunction.Identity,
-        nested = 0,
-        power = 1.0,
-        coefficient = 1.0,
-        offset = 0.0,
-    )
-    plain = func == VariableFunction.Identity && isone(coefficient) && iszero(offset)
-    return SubVariable(
-        listen_node_id, variable, weight, look_ahead, type, plain, func, nested, power, coefficient, offset,
-    )
+    type::ListenVariableType.T = listen_variable_type(variable)
+    func::VariableFunction.T = VariableFunction.Identity
+    coefficient::Float64 = 1.0
+    offset::Float64 = 0.0
+    # Models can have many thousands of plain terms, which this lets skip applying f
+    plain::Bool = func == VariableFunction.Identity && isone(coefficient) && iszero(offset)
+    nested::Int32 = 0
+    power::Float64 = 1.0
 end
 
 "Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
