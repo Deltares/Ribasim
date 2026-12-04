@@ -228,7 +228,7 @@ end
     @test success(model)
     @test length(model.integrator.sol.t) == 2 # start and end
     @test current_basin_properties.current_storage ≈
-        Float32[775.23576, 775.23365, 572.60102, 1130.005] skip = Sys.isapple() atol = 1.5
+        Float32[775.23576, 775.23365, 572.60102, 1130.005] atol = 1.5
 
     @test logger.logs[1].level == Debug
     @test logger.logs[1].message == "Read database into memory."
@@ -283,7 +283,12 @@ end
         "Bar",
         "Foo",
     ]
-    @test all(table.concentration[table.substance .== "ResidenceTime"] .> 0)
+    # Like the storages, the concentrations start with the initial state
+    data = Ribasim.concentration_data(model; table = false)
+    @test data.time == Ribasim.basin_data(model; table = false).time
+    residence_time = data.concentration[:, findfirst(==("ResidenceTime"), data.substance), :]
+    @test all(iszero, residence_time[:, 1])
+    @test all(residence_time[:, 2:end] .> 0)
 
     integrator.u *= 1.0e6
     # TabulatedRatingCurve #4 drains Basin #3 into Terminal #14
@@ -311,7 +316,7 @@ end
     precipitation = p_independent.basin.vertical_flux.precipitation
     @test length(precipitation) == 4
     @test current_basin_properties.current_storage ≈
-        Float32[692.5008, 692.4986, 461.2787, 1137.1613] atol = 2.0 skip = Sys.isapple()
+        Float32[692.5008, 692.4986, 461.2787, 1137.1613] atol = 2.0
 end
 
 @testitem "Allocation example model" begin
@@ -347,10 +352,9 @@ end
 
     (; basin) = model.integrator.p.p_independent
     substance_idx = Ribasim.find_index(:FlowBoundary, basin.concentration_data.substances)
-    # The concentration is saved at the end of each period, which starts at the saved time
-    t = model.saved.concentration.time[2:end]
+    t = model.saved.concentration.time
     concentration = Ribasim.concentration_data(model; table = false).concentration[end, substance_idx, :]
-    @test maximum(abs.(concentration[1:(end - 1)] .- tanks_in_series.(t))) < 1.0e-3
+    @test maximum(abs.(concentration .- tanks_in_series.(t))) < 1.0e-3
     # The tracer passes through all Basins
     @test last(concentration) ≈ 1 atol = 1.0e-3
 end
@@ -383,10 +387,9 @@ end
 
     (; basin) = model.integrator.p.p_independent
     substance_idx = Ribasim.find_index(:FlowBoundary, basin.concentration_data.substances)
-    # The concentration is saved at the end of each period, which starts at the saved time
-    t = model.saved.concentration.time[2:end]
+    t = model.saved.concentration.time
     concentration = Ribasim.concentration_data(model; table = false).concentration[1, substance_idx, :]
-    @test maximum(abs.(concentration[1:(end - 1)] .- exact.(t))) < 1.0e-5
+    @test maximum(abs.(concentration .- exact.(t))) < 1.0e-5
     @test last(concentration) > 1
 end
 
@@ -403,8 +406,12 @@ end
     @test all(isapprox.(concentration("FlowBoundary") .+ concentration("Initial"), 1.0))
     # The `UserDemand / concentration` table of UserDemand #3 adds 10 g/m³ of Cl to its
     # return flow of 0.25 m³/s into Basin #2. That 2.5 g/s leaves with the net outflow of 1 m³/s.
-    is_cl_2 = (table.substance .== "Cl") .& (table.node_id .== 2)
-    @test last(table.concentration[is_cl_2]) ≈ 2.5 rtol = 1.0e-2
+    # The last record holds the start of the last day, so check the state at the end.
+    (; basin) = model.integrator.p.p_independent
+    (; concentration_data) = basin
+    cl_idx = Ribasim.find_index(:Cl, concentration_data.substances)
+    basin_idx = findfirst(==(2), getfield.(basin.node_id, :value))
+    @test concentration_data.concentration_state[cl_idx, basin_idx] ≈ 2.5 rtol = 1.0e-2
 end
 
 @testitem "Tracers with masses that round to below zero" begin
@@ -455,8 +462,7 @@ end
     @test model isa Ribasim.Model
     @test success(model)
     (; p_independent, current_basin_properties) = model.integrator.p
-    @test current_basin_properties.current_storage ≈ Float32[368.31558, 365.68442] skip =
-        Sys.isapple()
+    @test current_basin_properties.current_storage ≈ Float32[368.31558, 365.68442]
     (; tabulated_rating_curve) = p_independent
     # The first node is static, the first interpolation object always applies
     index_itp1 = tabulated_rating_curve.current_interpolation_index[1]
@@ -630,7 +636,7 @@ end
         (NodeID(:FlowBoundary, 1, p_independent), NodeID(:Basin, 2, p_independent)),
         p_independent;
         t,
-    ) ≈ 5.0 atol = 0.001 skip = Sys.isapple()
+    ) ≈ 5.0 atol = 0.001
     @test Ribasim.get_flow(
         du.flow,
         (
@@ -639,7 +645,7 @@ end
         ),
         p_independent;
         t,
-    ) ≈ 5.0 atol = 0.001 skip = Sys.isapple()
+    ) ≈ 5.0 atol = 0.001
 end
 
 @testitem "ManningResistance next to a deep Basin" begin

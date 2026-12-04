@@ -14,7 +14,7 @@ For more granular access, see:
 """
 module Ribasim
 
-const RIBASIM_VERSION = "2026.2.0-rc1"
+const RIBASIM_VERSION = "2026.2.0"
 
 using PrecompileTools: @setup_workload, @compile_workload
 
@@ -31,6 +31,9 @@ using DifferentiationInterface:
 
 using ForwardDiff: derivative as forward_diff
 
+# Math functions that return NaN outside their domain instead of throwing.
+import NaNMath
+
 # Algorithms for solving ODEs.
 using OrdinaryDiffEqCore:
     OrdinaryDiffEqCore,
@@ -38,6 +41,8 @@ using OrdinaryDiffEqCore:
     OrdinaryDiffEqImplicitAlgorithm,
     loopheader!,
     ODEIntegrator,
+    get_current_isfsal,
+    get_current_has_stiff_interpolation,
     OrdinaryDiffEqCache,
     jacobian_analysis!,
     get_EEst,
@@ -64,6 +69,7 @@ using SciMLBase:
     ODEFunction,
     ODEProblem,
     get_du,
+    get_du!,
     get_proposed_dt,
     add_tstop!,
     has_tstop,

@@ -11,12 +11,15 @@ using StrideArraysCore: StrideArraysCore, PtrArray
 # Recursively compute the flat range covered by axes
 flat_range(loc::Integer) = loc:loc
 flat_range(loc::AbstractUnitRange{<:Integer}) = loc
-flat_range(loc::NamedTuple) =
-    minimum(first ∘ flat_range, values(loc)):maximum(last ∘ flat_range, values(loc))
+# These use `map` over the values, since reducing over values of different types allocates
+function flat_range(loc::NamedTuple)
+    ranges = map(flat_range, values(loc))
+    return minimum(map(first, ranges)):maximum(map(last, ranges))
+end
 
 component_length(loc::Integer) = 1
 component_length(loc::AbstractUnitRange{<:Integer}) = length(loc)
-component_length(loc::NamedTuple) = sum(component_length, values(loc))
+component_length(loc::NamedTuple) = sum(map(component_length, values(loc)))
 
 struct CVector{T, A <: DenseVector{T}, NT} <: DenseVector{T}
     data::A

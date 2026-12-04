@@ -17,11 +17,15 @@ from ribasim_testmodels.basic import (
     basic_model,
     tabulated_rating_curve_model,
 )
-from ribasim_testmodels.continuous_control import outlet_continuous_control_model
+from ribasim_testmodels.continuous_control import (
+    continuous_control_functions_model,
+    outlet_continuous_control_model,
+)
 from ribasim_testmodels.discrete_control import (
     concentration_condition_model,
     connector_node_flow_condition_model,
     level_range_model,
+    nested_compound_variable_condition_model,
     storage_condition_model,
     transient_condition_model,
 )
@@ -55,6 +59,9 @@ PHYSICAL_COMPONENTS: list[Callable[[], Model]] = [
     connector_node_flow_condition_model,
     transient_condition_model,
     outlet_continuous_control_model,
+    # The functions and references of compound variables
+    continuous_control_functions_model,
+    nested_compound_variable_condition_model,
     transient_pump_outlet_model,
 ]
 

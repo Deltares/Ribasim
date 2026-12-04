@@ -1,4 +1,4 @@
-__version__ = "2026.2.0-rc1"
+__version__ = "2026.2.0"
 
 from collections.abc import Callable
 
@@ -74,6 +74,7 @@ from ribasim_testmodels.discrete_control import (
     level_boundary_condition_model,
     level_range_model,
     manning_resistance_control_model,
+    nested_compound_variable_condition_model,
     pump_discrete_control_model,
     storage_condition_model,
     tabulated_rating_curve_control_model,
@@ -234,6 +235,7 @@ __all__ = [
     "multi_level_demand_model",
     "multi_priority_flow_demand_model",
     "multiple_route_priorities_model",
+    "nested_compound_variable_condition_model",
     "observation_model",
     "outlet_allocation_discrete_control_model",
     "outlet_continuous_control_model",

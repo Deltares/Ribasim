@@ -215,6 +215,7 @@ function update_concentrations!(u, t, integrator)::Nothing
         concentration_surface_runoff,
         loads,
         mass,
+        negative_mass,
     ) = concentration_data
 
     if !do_concentration
@@ -255,7 +256,7 @@ function update_concentrations!(u, t, integrator)::Nothing
 
     transport_tracers!(p_independent, current_storage, tprev, dt)
 
-    negative_mass = Threads.Atomic{Bool}(false)
+    negative_mass[] = false
 
     @threaded TRACER_MIN_CHUNK_SIZE for basin_idx in eachindex(basin.node_id)
         node_idx = basin.node_id[basin_idx].idx
@@ -346,12 +347,16 @@ function save_results!(saved::SavedResults, u, t::Float64, integrator)::Bool
     save_allocation_records!(saved, p_independent)
     if !is_start
         errors = save_mean_flows!(saved, u, t, integrator)
-        save_concentrations!(saved, integrator)
+        save_concentrations!(saved, p_independent)
         save_solver_stats!(saved, t, integrator)
     end
     save_subgrid_level!(saved, t, integrator)
 
     saved.level_prev .= current_basin_properties.current_level
+    if p_independent.do_concentration
+        # From substance, Basin to Basin, substance
+        permutedims!(saved.concentration_prev, p_independent.basin.concentration_data.concentration_state, (2, 1))
+    end
     saved.solver_stats_prev = get_solver_stats(t, integrator)
     saved.t_prev = t
     # The next intervention interval starts at t if the current one ends there
@@ -595,15 +600,15 @@ function save_external_flows!(file::SavedFile, mean_flows::MeanFlows, p::Paramet
     return nothing
 end
 
-"Add the concentrations per Basin and substance at the end of the saveat interval."
-function save_concentrations!(saved::SavedResults, integrator)::Nothing
-    (; p_independent) = integrator.p
+"""
+Add the concentrations per Basin and substance at the start of the saveat interval, like the
+storages and levels.
+"""
+function save_concentrations!(saved::SavedResults, p_independent::ParametersIndependent)::Nothing
     p_independent.do_concentration || return nothing
-    (; concentration_state) = p_independent.basin.concentration_data
     file = saved.concentration
     push!(file.time, saved.t_prev)
-    # From substance, Basin to Basin, substance
-    append!(file.variables.concentration, permutedims(concentration_state))
+    append!(file.variables.concentration, saved.concentration_prev)
     return nothing
 end
 
@@ -674,11 +679,41 @@ function save_solver_stats!(saved::SavedResults, t::Float64, integrator)::Nothin
     return nothing
 end
 
+"""
+The array to evaluate `water_balance!` into in a callback, of which the result is not used.
+
+Where `get_du` returns the derivative that the solver itself keeps, as for first same as last
+methods, the solver continues with what is written into it. Otherwise, such as for the default
+solver, `get_du` interpolates the derivative into a new array, which the evaluation would
+overwrite right away, so a buffer is returned instead.
+"""
+function callback_du(integrator)::RibasimStateCVector{Float64}
+    return solver_keeps_du(integrator) ? integrator.fsallast :
+        integrator.p.p_independent.du_callback
+end
+
+"Whether `get_du` returns the derivative that the solver itself keeps, rather than interpolating it."
+function solver_keeps_du(integrator)::Bool
+    (; alg, cache) = integrator
+    return get_current_isfsal(alg, cache) && !get_current_has_stiff_interpolation(alg, cache)
+end
+
+"""
+The same derivative as `get_du`, but written into a buffer, since `get_du` allocates a new
+array for it. The buffer is shared with `callback_du`, so the result is only valid until the
+next callback.
+"""
+function get_du_buffered(integrator)::RibasimStateCVector{Float64}
+    du = integrator.p.p_independent.du_callback
+    get_du!(du, integrator)
+    return du
+end
+
 function check_negative_storage(u, t, integrator)::Nothing
     (; p) = integrator
     (; p_independent, current_basin_properties) = p
     (; basin) = p_independent
-    du = get_du(integrator)
+    du = callback_du(integrator)
 
     # The accepted time step ends at t, which is the start of the next one. Integrate the
     # forcings over the time step and set p_mutable.tprev to t. From here on, piecewise
@@ -733,8 +768,16 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
     (; discrete_control) = p.p_independent
     (; current_storage) = p.current_basin_properties
     (; node_id, truth_state, compound_variables) = discrete_control
-    du = get_du(integrator)
 
+    # This callback also runs without DiscreteControl nodes, where the derivative isn't needed
+    if isempty(node_id)
+        # The solver assumes a discontinuity unless a callback clears the flag. This only
+        # concerns this callback: the solver combines the flags of all callbacks.
+        derivative_discontinuity!(integrator, false)
+        return nothing
+    end
+
+    du = get_du_buffered(integrator)
     errors = false
 
     # Whether any node changed control state, and thus whether the right hand side changed
@@ -755,6 +798,12 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
         # Loop over the compound variables listened to by this discrete control node
         for compound_variable in compound_variables_node
             value = compound_variable_value(compound_variable, current_storage, du.flow, p, t)
+            # NaN compares false to every threshold, which would hide that a `function`
+            # was evaluated outside of its domain
+            if isnan(value)
+                errors = true
+                @error lazy"A compound variable of $node_id is not a number at t = $t s. The argument of each `function` in its Variable table must stay within the domain of that function."
+            end
 
             # Loop over the thresholds associated with the current compound variable
             for threshold_idx in eachindex(compound_variable.threshold_high)
@@ -962,34 +1011,39 @@ function compound_variable_value(
             end
         elseif type == ListenVariableType.ConcentrationExternal
             basin.concentration_data.concentration_external[listen_node_id.idx][variable](t)
-        else # type == ListenVariableType.Concentration
+        elseif type == ListenVariableType.Concentration
             substance = Symbol(last(split(variable, ".")))
             var_idx = find_index(substance, basin.concentration_data.substances)
             basin.concentration_data.concentration_state[var_idx, listen_node_id.idx]
+        elseif type == ListenVariableType.One
+            1.0
+        else
+            error("Unsupported listen variable type.")
         end
 
-        value += subvariable.coefficient *
-            apply_function(subvariable, weight * sub_value + subvariable.offset)
+        term = weight * sub_value
+        value += subvariable.plain ? term : apply_function(subvariable, term)
     end
     return value
 end
 
-"Apply the function of a subvariable to the weighted variable plus offset."
+"The term `coefficient * f(x + offset)` of a subvariable, where `x` is the weighted variable."
 function apply_function(subvariable::SubVariable, x)
-    (; func, power) = subvariable
-    return if func === :identity
+    (; func, power, coefficient, offset) = subvariable
+    x += offset
+    y = if func == VariableFunction.Identity
         x
-    elseif func === :exponential
+    elseif func == VariableFunction.Exponential
         exp(x)
-    elseif func === :inverse
+    elseif func == VariableFunction.Inverse
         inv(x)
-    elseif func === :power
-        x^power
-    elseif func === :sin
-        sin(x)
+    elseif func == VariableFunction.Power
+        # NaN rather than a DomainError for a negative x with a power that is not whole
+        NaNMath.pow(x, power)
     else
-        error("Unsupported function $func.")
+        error("Unsupported variable function.")
     end
+    return coefficient * y
 end
 
 function set_control_params!(p::Parameters, node_id::NodeID, control_state::String)::Nothing

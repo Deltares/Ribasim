@@ -707,6 +707,9 @@ end
     loads::ForcingConcentration = ForcingConcentration()
     # Matrix with mass for each substance and Basin
     mass::Matrix{Float64} = zeros(Float64, 0, 0)
+    # Whether a Basin has a negative mass, set from parallel tasks in `update_concentrations!`.
+    # Kept here, since creating it every time step allocates.
+    negative_mass::Threads.Atomic{Bool} = Threads.Atomic{Bool}(false)
     # substances in use by the model (ordered like their axis in the concentration matrices)
     substances::OrderedSet{Symbol} = OrderedSet{Symbol}()
     # Data source for external concentrations (used in control)
@@ -1157,32 +1160,39 @@ const TimeDependentCache{T} = @NamedTuple{
     t_prev_call::Vector{T},
 } where {T}
 
-@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable
+@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable One
+
+"The function f of a term of a compound variable"
+@enumx VariableFunction Identity Exponential Inverse Power
 
 """
 A term of a compound variable: `coefficient * f(weight * variable + offset)`.
 listen_node_id: The node the variable is obtained from, or the listening node itself for a nested compound variable
+    and for the constant `one`
 variable: The name of the variable
 weight: Factor multiplying the variable inside f
 look_ahead: Look ahead in time for time series variables
-func: The function f, one of :identity, :exponential, :inverse, :power, :sin
-power: The exponent for f = :power
+type: The type of `variable`, to not compare strings when evaluating the subvariable
+func: The function f
 coefficient: Factor multiplying the outcome of f
 offset: Constant added to the weighted variable inside f
+plain: Whether the term is `weight * variable`, as it is without `function`, `coefficient` and `offset`
 nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
-type: The type of `variable`, to not compare strings when evaluating the subvariable
+power: The exponent for f = Power
 """
 @kwdef struct SubVariable
     listen_node_id::NodeID
     variable::String
     weight::Float64
     look_ahead::Float64
-    func::Symbol = :identity
-    power::Int = 1
+    type::ListenVariableType.T = listen_variable_type(variable)
+    func::VariableFunction.T = VariableFunction.Identity
     coefficient::Float64 = 1.0
     offset::Float64 = 0.0
-    nested::Int = 0
-    type::ListenVariableType.T = listen_variable_type(variable)
+    # Models can have many thousands of plain terms, which this lets skip applying f
+    plain::Bool = func == VariableFunction.Identity && isone(coefficient) && iszero(offset)
+    nested::Int32 = 0
+    power::Float64 = 1.0
 end
 
 "Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
@@ -1202,6 +1212,8 @@ function listen_variable_type(variable::String)::Union{Nothing, ListenVariableTy
         ListenVariableType.ConcentrationExternal
     elseif startswith(variable, "concentration.")
         ListenVariableType.Concentration
+    elseif variable == "one"
+        ListenVariableType.One
     else
         nothing
     end
@@ -1211,7 +1223,6 @@ end
 The data for a single compound variable for DiscreteControl.
 node_id:: The ID of the DiscreteControl that listens to this variable
 subvariables: data for one single subvariable
-nested: the compound variables that subvariables refer to, see `SubVariable.nested`
 threshold_high: the thresholds this compound variable will be
     compared against when the condition in the previous timestep is false
 threshold_low: the thresholds this compound variable will be
@@ -1220,13 +1231,18 @@ threshold_low: the thresholds this compound variable will be
 @kwdef struct CompoundVariable
     node_id::NodeID
     subvariables::Vector{SubVariable} = SubVariable[]
-    nested::Vector{CompoundVariable} = CompoundVariable[]
     threshold_high::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     threshold_low::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     # The thresholds that are constant in time, NaN for those that vary in time
     threshold_high_value::Vector{Float64} = Float64[]
     threshold_low_value::Vector{Float64} = Float64[]
+    # The compound variables that subvariables refer to, see `SubVariable.nested`. This comes
+    # last to keep the fields above, which every evaluation reads, in one cache line.
+    nested::Vector{CompoundVariable} = CompoundVariable[]
 end
+
+"The `nested` of the compound variables that do not refer to others, which is never changed"
+const NO_NESTED_COMPOUND_VARIABLES = CompoundVariable[]
 
 """
 node_id: node ID of the DiscreteControl node
@@ -1676,6 +1692,8 @@ an immutable struct.
     const convergence::RibasimStateCVector{Float64} = zero(u_prev_saveat)
     const convergence_ncalls::Vector{Int} = [0]
     const step_stats::StepStats = StepStats()
+    # Buffer for derivatives in callbacks, see `callback_du` and `get_du_buffered`
+    const du_callback::RibasimStateCVector{Float64} = zero(u_prev_saveat)
 end
 
 """

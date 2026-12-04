@@ -476,7 +476,8 @@ table_from_schema(
     units_override=dict.fromkeys(
         ["drainage", "precipitation", "surface_runoff"], jl.CONCENTRATION_UNIT
     ),
-    restrictions=delwaq_restrictions,
+    restrictions=delwaq_restrictions
+    | dict.fromkeys(["drainage", "precipitation", "surface_runoff"], "non-negative"),
 )
 ```
 
@@ -485,7 +486,10 @@ This table defines the concentration of substances in the Basin at the start of 
 
 ```{python}
 # | code-fold: true
-table_from_schema("Basin.ConcentrationState", restrictions=delwaq_restrictions)
+table_from_schema(
+    "Basin.ConcentrationState",
+    restrictions=delwaq_restrictions | {"concentration": "non-negative"},
+)
 ```
 
 ## Concentration external
@@ -493,7 +497,10 @@ This table is used for (external) concentrations, that can be used for Control l
 
 ```{python}
 # | code-fold: true
-table_from_schema("Basin.ConcentrationExternal", restrictions=delwaq_restrictions)
+table_from_schema(
+    "Basin.ConcentrationExternal",
+    restrictions=delwaq_restrictions | {"concentration": "non-negative"},
+)
 ```
 
 ## Mass load

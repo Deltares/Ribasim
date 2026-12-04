@@ -34,7 +34,8 @@ plot_node_connectivity("Outlet")
 ```{julia}
 # | code-fold: true
 include("../../../utils/gen_docs_table.jl")
-const OUTLET_RESTRICTIONS = Dict(:flow_rate => "non-negative")
+const OUTLET_RESTRICTIONS =
+    Dict(:flow_rate => "non-negative", :min_flow_rate => "at most `max_flow_rate`")
 table_from_schema(Ribasim.Schema.Outlet.Static; restrictions = OUTLET_RESTRICTIONS)
 ```
 

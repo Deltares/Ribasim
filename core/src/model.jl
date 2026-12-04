@@ -23,6 +23,7 @@ functions like `basin_data` and `flow_data` only return all results if they fit 
 - `mean_flows`: Buffers for the mean flows of the saveat interval that is being saved
 - `t_prev`: The time of the previous save, the start of the next saveat interval
 - `level_prev`: The Basin levels at `t_prev`
+- `concentration_prev`: The Basin concentrations at `t_prev` (Basin, substance)
 - `t_allocation_unfinished`: The start of the intervention interval that is not finished at
   `t_prev`, from where the allocation results are not complete yet
 - `solver_stats_prev`: The cumulative solver stats at `t_prev`
@@ -44,6 +45,7 @@ the like at each saveat, because those are averaged over an intervention interva
     const allocation_control::AC
     const mean_flows::MeanFlows
     const level_prev::Vector{Float64}
+    const concentration_prev::Matrix{Float64}
     t_prev::Float64 = NaN
     t_allocation_unfinished::Float64 = 0.0
     solver_stats_prev::SolverStats = zero_solver_stats()
@@ -154,6 +156,14 @@ function Model(
 
         if !valid_allocation_flow_capacity(pump) || !valid_allocation_flow_capacity(outlet)
             error("Invalid allocation-controlled Pump or Outlet capacity.")
+        end
+
+        if !valid_flow_rate_bounds(pump)
+            error("Invalid flow rate bounds of Pump.")
+        end
+
+        if !valid_flow_rate_bounds(outlet)
+            error("Invalid flow rate bounds of Outlet.")
         end
 
         if !valid_tabulated_curve_level(graph, tabulated_rating_curve, basin)

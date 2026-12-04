@@ -103,6 +103,8 @@ end
             "chained_continuous_control",
             "junction_chained_continuous_control",
             "pid_listened_by_continuous_control",
+            # Non-linear and nested compound variable that listens to a level dependent flow
+            "continuous_control_functions",
         ]
         toml_path = normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
 
