@@ -695,17 +695,13 @@ function solver_keeps_du(integrator)::Bool
 end
 
 """
-The same derivative as `get_du`, but interpolated into a buffer, since `get_du` allocates a new
-array for it and `get_du!` allocates as well. The buffer is shared with `callback_du`, so the
-result is only valid until the next callback.
+The same derivative as `get_du`, but written into a buffer, since `get_du` allocates a new
+array for it. The buffer is shared with `callback_du`, so the result is only valid until the
+next callback.
 """
 function get_du_buffered(integrator)::RibasimStateCVector{Float64}
-    (; t, k, p) = integrator
-    # Without interpolation `get_du` returns the derivative of the solver, and before the solver
-    # has set up its interpolation it evaluates the right hand side
-    (solver_keeps_du(integrator) || isempty(k)) && return get_du(integrator)
-    du = p.p_independent.du_callback
-    current_interpolant!(du, t, integrator, nothing, Val{1})
+    du = integrator.p.p_independent.du_callback
+    get_du!(du, integrator)
     return du
 end
 

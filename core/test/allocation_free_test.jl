@@ -51,22 +51,21 @@
         return results
     end
 
-    # Test model => the functions that still allocate
     models = [
-        "basic" => Symbol[],
-        "basic_transient" => Symbol[],
-        "pid_control" => Symbol[],
-        "pump_discrete_control" => Symbol[],
+        "basic",
+        "basic_transient",
+        "pid_control",
+        "pump_discrete_control",
         # DiscreteControl listening to a flow, which needs the derivative
-        "connector_node_flow_condition" => Symbol[],
-        "junction_control" => Symbol[],
-        "junction_chained_continuous_control" => Symbol[],
-        "tracer_user_demand" => Symbol[],
+        "connector_node_flow_condition",
+        "junction_control",
+        "junction_chained_continuous_control",
+        "tracer_user_demand",
         # Uses an explicit solver
-        "user_demand" => Symbol[],
+        "user_demand",
     ]
 
-    @testset Teamcity.TeamcityTestSet "$name" for (name, still_allocating) in models
+    @testset Teamcity.TeamcityTestSet "$name" for name in models
         toml_path = normpath(@__DIR__, "../../generated_testmodels/$name/ribasim.toml")
         @test ispath(toml_path)
         model = with_logger(() -> Ribasim.Model(toml_path), NullLogger())
@@ -75,8 +74,7 @@
 
         for (function_name, bytes) in hot_path_allocations(model)
             # The function name is part of the comparison to show it on failure
-            @test (function_name, bytes) == (function_name, 0) broken =
-                function_name in still_allocating
+            @test (function_name, bytes) == (function_name, 0)
         end
     end
 
