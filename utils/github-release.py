@@ -10,6 +10,21 @@ def git_describe() -> subprocess.CompletedProcess[str]:
     )
 
 
+def version_key(tag_name: str) -> tuple[int, int, int]:
+    year, minor, micro = tag_name.removeprefix("v").split("-")[0].split(".")
+    return int(year), int(minor), int(micro)
+
+
+def latest_release() -> str:
+    # Without a tag, gh release view shows the release marked "Latest"
+    return subprocess.run(
+        ["gh", "release", "view", "--json", "tagName", "--jq", ".tagName"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
 def main(proc: subprocess.CompletedProcess[str]):
     # Get the name of the currently checked out tag
     tag_name = proc.stdout.strip()
@@ -37,6 +52,10 @@ def main(proc: subprocess.CompletedProcess[str]):
 
     if is_prerelease:
         cmd.append("--prerelease")
+    elif version_key(tag_name) < version_key(latest_release()):
+        # GitHub marks each new release as "Latest" by default, but a hotfix of an
+        # older release branch should not replace a newer release there.
+        cmd.append("--latest=false")
 
     cmd.extend(
         [
