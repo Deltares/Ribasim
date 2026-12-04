@@ -1,4 +1,4 @@
-__version__ = "2026.2.0-rc1"
+__version__ = "2026.2.0"
 
 from ribasim_api.ribasim_api import RibasimApi
 
