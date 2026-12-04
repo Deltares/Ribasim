@@ -781,12 +781,15 @@ function valid_flow_rate_bounds(node::Union{Outlet, Pump})::Bool
 end
 
 """
-Check that the Basin forcings which add water are not negative. These are integrated exactly,
-regardless of the storage, so a negative value can remove more water than the Basin holds.
+Check that the Basin forcings are not negative. Precipitation, surface runoff and drainage are
+integrated exactly, regardless of the storage, so a negative value can remove more water than
+the Basin holds. A negative potential evaporation or infiltration would add water instead,
+which the other forcings are for.
 """
 function valid_basin_forcing(node_id::Vector{NodeID}, forcing::BasinForcing)::Bool
     errors = false
-    for name in (:precipitation, :surface_runoff, :drainage)
+    for name in
+        (:precipitation, :surface_runoff, :potential_evaporation, :drainage, :infiltration)
         for (id, itp) in zip(node_id, getfield(forcing, name))
             if any(<(0), itp.u)
                 @error "Negative $name for $id found."

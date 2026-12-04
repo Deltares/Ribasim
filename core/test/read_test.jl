@@ -596,7 +596,13 @@ end
     using .ModelEdit: edited_model, error_messages
 
     for (model_name, table) in (("bucket", "Basin / static"), ("basic_transient", "Basin / time")),
-            name in ("precipitation", "surface_runoff", "drainage")
+            name in (
+                "precipitation",
+                "surface_runoff",
+                "potential_evaporation",
+                "drainage",
+                "infiltration",
+            )
 
         toml_path = edited_model(model_name, """UPDATE "$table" SET $name = -1e-6""")
         messages = error_messages(toml_path, "Errors encountered when parsing Basin data.")
