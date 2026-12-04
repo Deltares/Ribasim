@@ -736,16 +736,12 @@ window.Quarto = {
 <td><span class="math inline">\(\frac{1}{x}\)</span></td>
 </tr>
 <tr class="even">
-<td><code>power(n)</code>, with <code>n</code> an integer</td>
+<td><code>power(n)</code>, with <code>n</code> a number</td>
 <td><span class="math inline">\(x^n\)</span></td>
-</tr>
-<tr class="odd">
-<td><code>sin</code></td>
-<td><span class="math inline">\(\sin(x)\)</span></td>
 </tr>
 </tbody>
 </table>
-<p>Take care that the argument stays within the domain of the function, e.g.&nbsp;<code>inverse</code> is undefined at zero. A <code>variable</code> can also be <code>compound_variable.&lt;id&gt;</code>, which refers to the compound variable with that <code>compound_variable_id</code> of the same node, so expressions can be nested. In that case <code>listen_node_id</code> must be left empty. Referring to a compound variable cyclically is an error. To add a constant to the compound variable, use a row with <code>weight = 0</code> and the constant as <code>offset</code>.</p>
+<p>Take care that the argument stays within the domain of the function: <code>inverse</code> is undefined at zero, and so is <code>power(n)</code> with a negative <code>n</code>. With an <code>n</code> that is not a whole number, such as <code>power(0.5)</code> for a square root, <code>power(n)</code> is also undefined for negative arguments. A <code>variable</code> can also be <code>compound_variable.&lt;id&gt;</code>, which refers to the compound variable with that <code>compound_variable_id</code> of the same node, so expressions can be nested. In that case <code>listen_node_id</code> must be left empty. Referring to a compound variable cyclically is an error. To add a constant to the compound variable, use a row with the variable <code>one</code>, which is always 1, and the constant as <code>coefficient</code>. Like a reference to a compound variable, it has no <code>listen_node_id</code>. A polynomial is a sum of rows with <code>power(n)</code> on the same variable, for instance <code>power(2)</code> with <code>coefficient = 3</code> and <code>power(3)</code> with <code>coefficient = 4</code> for <span class="math inline">\(3x^2 + 4x^3\)</span>.</p>
 <p>Compound variables that are only referred to by others do not need conditions.</p>
 <div id="6" class="cell" data-execution_count="1">
 <details class="code-fold">
@@ -754,10 +750,10 @@ window.Quarto = {
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    Ribasim.Schema.DiscreteControl.Variable;</span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    restrictions <span class="op">=</span> <span class="fu">Dict</span>(</span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>compound_variable_id <span class="op">=&gt;</span> <span class="st">"groups the rows of one compound variable, which the conditions refer to"</span>,</span>
-<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable `flow_rate`, required unless `variable` is `compound_variable.&lt;id&gt;`, then it must be empty"</span>,</span>
-<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be `level`, `storage`, `flow_rate`, `concentration.&lt;substance&gt;`, `concentration_external.&lt;substance&gt;` or `compound_variable.&lt;id&gt;` with the `compound_variable_id` of another compound variable of this node, not creating a cycle"</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>listen_node_id <span class="op">=&gt;</span> <span class="st">"a Junction only with variable `flow_rate`, required unless `variable` is `one` or `compound_variable.&lt;id&gt;`, then it must be empty"</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>variable <span class="op">=&gt;</span> <span class="st">"must be `level`, `storage`, `flow_rate`, `concentration.&lt;substance&gt;`, `concentration_external.&lt;substance&gt;`, `one` or `compound_variable.&lt;id&gt;` with the `compound_variable_id` of another compound variable of this node, not creating a cycle"</span>,</span>
 <span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span>look_ahead <span class="op">=&gt;</span> <span class="st">"only on transient boundary conditions, non-negative"</span>,</span>
-<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span><span class="kw">function</span> <span class="op">=&gt;</span> <span class="st">"must be `identity`, `exponential`, `inverse`, `power(n)` with `n` an integer, or `sin`; the argument must be in the domain of the function"</span>,</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        <span class="op">:</span><span class="kw">function</span> <span class="op">=&gt;</span> <span class="st">"must be `identity`, `exponential`, `inverse` or `power(n)` with `n` a number; the argument must be in the domain of the function"</span>,</span>
 <span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    ),</span>
 <span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
@@ -804,7 +800,7 @@ window.Quarto = {
 <td>-</td>
 <td>✓</td>
 <td>-</td>
-<td>a Junction only with variable <code>flow_rate</code>, required unless <code>variable</code> is <code>compound_variable.&lt;id&gt;</code>, then it must be empty</td>
+<td>a Junction only with variable <code>flow_rate</code>, required unless <code>variable</code> is <code>one</code> or <code>compound_variable.&lt;id&gt;</code>, then it must be empty</td>
 </tr>
 <tr class="even">
 <td>variable</td>
@@ -812,7 +808,7 @@ window.Quarto = {
 <td>-</td>
 <td>x</td>
 <td>-</td>
-<td>must be <code>level</code>, <code>storage</code>, <code>flow_rate</code>, <code>concentration.&lt;substance&gt;</code>, <code>concentration_external.&lt;substance&gt;</code> or <code>compound_variable.&lt;id&gt;</code> with the <code>compound_variable_id</code> of another compound variable of this node, not creating a cycle</td>
+<td>must be <code>level</code>, <code>storage</code>, <code>flow_rate</code>, <code>concentration.&lt;substance&gt;</code>, <code>concentration_external.&lt;substance&gt;</code>, <code>one</code> or <code>compound_variable.&lt;id&gt;</code> with the <code>compound_variable_id</code> of another compound variable of this node, not creating a cycle</td>
 </tr>
 <tr class="odd">
 <td>weight</td>
@@ -836,7 +832,7 @@ window.Quarto = {
 <td>-</td>
 <td>✓</td>
 <td>identity</td>
-<td>must be <code>identity</code>, <code>exponential</code>, <code>inverse</code>, <code>power(n)</code> with <code>n</code> an integer, or <code>sin</code>; the argument must be in the domain of the function</td>
+<td>must be <code>identity</code>, <code>exponential</code>, <code>inverse</code> or <code>power(n)</code> with <code>n</code> a number; the argument must be in the domain of the function</td>
 </tr>
 <tr class="even">
 <td>coefficient</td>
@@ -876,8 +872,8 @@ window.Quarto = {
 <p>The condition schema defines conditions of the form the <code>discrete_control</code> node with this <code>node_id</code> listens to whether the variable given by the <code>node_id</code> and <code>compound_variable_id</code> is greater than <code>threshold_high</code> (at time <span class="math inline">\(t\)</span>) when the condition was false previously, or <code>threshold_low</code> when true previously, adding hysteresis. Using <code>threshold_low</code> is optional and defaults to <code>threshold_high</code>. We recommend setting <code>threshold_low</code> below <code>threshold_high</code> to create a range that avoids frequent control state changes from small fluctuations and improves model performance. In equation form:</p>
 <p><span class="math display">\[
 \text{condition}=\begin{cases}
-    \text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots &gt; \text{greater\_than}(t), !\text{condition\_prev} \\
-    \text{weight}_1 * \text{variable}_1 + \text{weight}_2 * \text{variable}_2 + \ldots \geq \text{less\_than}(t), \text{condition\_prev}
+    \text{compound\_variable} &gt; \text{threshold\_high}(t), !\text{condition\_prev} \\
+    \text{compound\_variable} \geq \text{threshold\_low}(t), \text{condition\_prev}
 \end{cases}
 \]</span></p>
 <p>Multiple conditions with different <code>threshold_high</code> and/or <code>threshold_low</code> values can be defined on the same compound_variable, each with their own unique <code>condition_id</code>.</p>
@@ -1151,17 +1147,17 @@ window.Quarto = {
 <p><span class="math display">\[
     c = 20 + 450 e^{-0.012 (Q_a + 25)} + \frac{3000}{Q_b}.
 \]</span></p>
-<p>Since <span class="math inline">\(e^{-0.012 (Q_a + 25)} = e^{-0.012 Q_a - 0.3}\)</span>, the first term has <code>weight = -0.012</code> and <code>offset = -0.3</code>. The constant <span class="math inline">\(20\)</span> is made with a weight of zero, as then only the offset remains. The outlet opens above <span class="math inline">\(150\)</span> mg/l and closes again below <span class="math inline">\(100\)</span> mg/l. For <span class="math inline">\(Q_a = 100\)</span> and <span class="math inline">\(Q_b = 1500\)</span> m³/s the concentration is about <span class="math inline">\(122\)</span> mg/l, so the outlet stays in its current state. When <span class="math inline">\(Q_a\)</span> drops to <span class="math inline">\(50\)</span> m³/s the concentration rises to about <span class="math inline">\(20 + 450 e^{-0.9} + 2 \approx 205\)</span> mg/l and the outlet opens.</p>
+<p>Since <span class="math inline">\(e^{-0.012 (Q_a + 25)} = e^{-0.012 Q_a - 0.3}\)</span>, the first term has <code>weight = -0.012</code> and <code>offset = -0.3</code>. The constant <span class="math inline">\(20\)</span> is a row with the variable <code>one</code> and <code>coefficient = 20</code>. The outlet opens above <span class="math inline">\(150\)</span> mg/l and closes again below <span class="math inline">\(100\)</span> mg/l. For <span class="math inline">\(Q_a = 100\)</span> and <span class="math inline">\(Q_b = 1500\)</span> m³/s the concentration is about <span class="math inline">\(122\)</span> mg/l, so the outlet stays in its current state. When <span class="math inline">\(Q_a\)</span> drops to <span class="math inline">\(50\)</span> m³/s the concentration rises to about <span class="math inline">\(20 + 450 e^{-0.9} + 2 \approx 205\)</span> mg/l and the outlet opens.</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>outlet.Static(control_state<span class="op">=</span>[<span class="st">"Closed"</span>, <span class="st">"Open"</span>], flow_rate<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">5.0</span>])</span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
 <span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
 <span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span><span class="dv">1</span>,</span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">3</span>],</span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span><span class="st">"flow_rate"</span>,</span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">3</span>, <span class="dv">4</span>, <span class="va">None</span>],</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span>[<span class="st">"flow_rate"</span>, <span class="st">"flow_rate"</span>, <span class="st">"one"</span>],</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">0.0</span>],</span>
 <span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">20.0</span>],</span>
 <span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>)</span>
 <span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
 <span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
@@ -1180,18 +1176,18 @@ window.Quarto = {
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>discrete_control.Variable(</span>
 <span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
 <span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    compound_variable_id<span class="op">=</span>[<span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">2</span>, <span class="dv">2</span>],</span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">5</span>, <span class="dv">6</span>, <span class="va">None</span>, <span class="dv">4</span>, <span class="dv">4</span>],</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    listen_node_id<span class="op">=</span>[<span class="dv">5</span>, <span class="dv">6</span>, <span class="va">None</span>, <span class="dv">4</span>, <span class="va">None</span>],</span>
 <span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>    variable<span class="op">=</span>[</span>
 <span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
 <span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
 <span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>        <span class="st">"compound_variable.1"</span>,</span>
 <span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        <span class="st">"flow_rate"</span>,</span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        <span class="st">"one"</span>,</span>
 <span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    ],</span>
-<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>],</span>
-<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">0.0</span>, <span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">20.0</span>],</span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    weight<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="op">-</span><span class="fl">0.012</span>, <span class="fl">1.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    offset<span class="op">=</span>[<span class="fl">0.0</span>, <span class="fl">0.0</span>, <span class="op">-</span><span class="fl">0.3</span>, <span class="fl">0.0</span>, <span class="fl">0.0</span>],</span>
 <span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    function<span class="op">=</span>[<span class="st">"identity"</span>, <span class="st">"identity"</span>, <span class="st">"exponential"</span>, <span class="st">"inverse"</span>, <span class="st">"identity"</span>],</span>
-<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">1.0</span>],</span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>    coefficient<span class="op">=</span>[<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="fl">450.0</span>, <span class="fl">3000.0</span>, <span class="fl">20.0</span>],</span>
 <span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>)</span>
 <span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a>discrete_control.Condition(</span>
 <span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    node_id<span class="op">=</span><span class="dv">10</span>,</span>
