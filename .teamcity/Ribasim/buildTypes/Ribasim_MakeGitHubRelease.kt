@@ -75,6 +75,7 @@ object Ribasim_MakeGitHubRelease : BuildType({
         }
         snapshot(Linux_TestRibasimBinaries) {
             reuseBuilds = ReuseBuilds.ANY
+            onDependencyFailure = FailureAction.FAIL_TO_START
         }
         dependency(Ribasim_MakeQgisPlugin) {
             snapshot {
@@ -110,6 +111,7 @@ object Ribasim_MakeGitHubRelease : BuildType({
         }
         snapshot(Windows_TestRibasimBinaries) {
             reuseBuilds = ReuseBuilds.ANY
+            onDependencyFailure = FailureAction.FAIL_TO_START
         }
     }
 
