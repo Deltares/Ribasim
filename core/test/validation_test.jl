@@ -224,13 +224,16 @@ end
         "PID listened Basin #5 is not on either side of controlled Pump #2."
 end
 
-@testitem "DiscreteControl logic validation" begin
+@testitem "DiscreteControl logic validation" setup = [ModelEdit] begin
     import SQLite
     using Logging
+    using .ModelEdit: edited_model
 
-    toml_path = normpath(
-        @__DIR__,
-        "../../generated_testmodels/invalid_discrete_control/ribasim.toml",
+    # A negative look ahead is already rejected when reading the table, so it is not
+    # part of this validation
+    toml_path = edited_model(
+        "invalid_discrete_control",
+        """UPDATE "DiscreteControl / variable" SET look_ahead = 0.0 WHERE look_ahead < 0""",
     )
     @test ispath(toml_path)
 
@@ -245,7 +248,7 @@ end
         @test !Ribasim.valid_discrete_control(p_independent, cfg)
     end
 
-    @test length(logger.logs) == 5
+    @test length(logger.logs) == 4
     @test logger.logs[1].level == Error
     @test logger.logs[1].message ==
         "DiscreteControl #5 has 3 condition(s), which is inconsistent with these truth state(s): [\"FFFF\"]."
@@ -258,51 +261,6 @@ end
     @test logger.logs[4].level == Error
     @test logger.logs[4].message ==
         "Look ahead for listen variable 'flow_rate' from listen node FlowBoundary #4 goes past timeseries end during simulation."
-    @test logger.logs[5].level == Error
-    @test logger.logs[5].message ==
-        "Negative look ahead supplied for listen variable 'flow_rate' from listen node FlowBoundary #4."
-end
-
-@testitem "Pump/outlet flow rate sign validation" begin
-    using Logging
-    using Ribasim:
-        NodeID, NodeType, ControlStateUpdate, ParameterUpdate, valid_flow_rates, OrderedDict
-    using DataInterpolations: ConstantInterpolation
-
-    logger = TestLogger()
-    flow_rate = [ConstantInterpolation([-1.0, 2.0], [0.0, 1.0])]
-
-    with_logger(logger) do
-        node_id = [NodeID(:Outlet, 1, 1)]
-        control_mapping = OrderedDict{Tuple{NodeID, String}, ControlStateUpdate}()
-        @test !valid_flow_rates(node_id, flow_rate, control_mapping)
-    end
-
-    @test length(logger.logs) == 1
-    @test logger.logs[1].level == Error
-    @test logger.logs[1].message == "Negative flow rate(s) for Outlet #1 found."
-
-    logger = TestLogger()
-
-    with_logger(logger) do
-        node_id = [NodeID(:Pump, 1, 1)]
-        control_mapping = OrderedDict(
-            (NodeID(:Pump, 1, 1), "foo") => ControlStateUpdate(;
-                itp_update_constant = [
-                    ParameterUpdate(
-                        :flow_rate,
-                        ConstantInterpolation([-1.0, -1.0], [0.0, 1.0]),
-                    ),
-                ],
-            ),
-        )
-        @test !valid_flow_rates(node_id, flow_rate, control_mapping)
-    end
-
-    # Only the invalid control state flow_rate yields an error
-    @test length(logger.logs) == 1
-    @test logger.logs[1].level == Error
-    @test logger.logs[1].message == "Negative flow rate(s) found."
 end
 
 @testitem "Link type validation" begin
@@ -349,28 +307,6 @@ end
     @test logger.logs[1].kwargs[:subgrid_id] == 1
 
     @test @test_logs valid_subgrid(Int32(1), Int32(9), node_to_basin)
-end
-
-@testitem "negative demand" begin
-    using Logging
-    using DataInterpolations: ConstantInterpolation
-    using DataInterpolations.ExtrapolationType: Constant
-    using Ribasim: NodeID, valid_demand
-
-    logger = TestLogger()
-
-    with_logger(logger) do
-        node_id = [NodeID(:UserDemand, 1, 1)]
-        demand_interpolation =
-            [[ConstantInterpolation([-5.0, -5.0], [-1.8, 1.8]; extrapolation = Constant)]]
-        demand_priorities = Int32[1]
-        @test !valid_demand(node_id, demand_interpolation, demand_priorities)
-    end
-
-    @test length(logger.logs) == 1
-    @test logger.logs[1].level == Error
-    @test logger.logs[1].message ==
-        "Demand of UserDemand #1 with demand_priority 1 should be non-negative"
 end
 
 @testitem "negative storage" begin
@@ -591,42 +527,74 @@ end
     )
 end
 
-@testitem "ManningResistance profile validation" begin
-    using Logging
-    using Ribasim:
-        NodeID, ControlStateUpdate, ParameterUpdate, valid_manning_profile, OrderedDict
+@testitem "Row checks match the Python schemas" begin
+    using Dates: DateTime, @dateformat_str
+    using InteractiveUtils: subtypes
+    using Logging: NullLogger, with_logger
+    using DataStructures: OrderedDict
+    using StructArrays: StructVector
+    using Ribasim: Table, sql_table_name, typed_columntable, valid_rows
+    import TOML
 
-    node_id = [NodeID(:ManningResistance, 1, 1), NodeID(:ManningResistance, 2, 2)]
-    no_control = OrderedDict{Tuple{NodeID, String}, ControlStateUpdate}()
+    # The same cases are tested in python/ribasim/tests/test_validation.py
+    cases = TOML.parsefile(normpath(@__DIR__, "data/table_checks.toml"))["case"]
+    @test !isempty(cases)
 
-    # A rectangle and a triangle are fine
-    @test valid_manning_profile(node_id, [10.0, 0.0], [0.0, 1.0], no_control)
-
-    logger = TestLogger()
-    with_logger(logger) do
-        @test !valid_manning_profile(node_id, [10.0, 0.0], [0.0, 0.0], no_control)
+    for case in cases
+        T = only(filter(T -> sql_table_name(T) == case["table"], subtypes(Table)))
+        columns = OrderedDict{Symbol, AbstractVector}()
+        for name in unique(reduce(vcat, collect.(keys.(case["rows"]))))
+            columns[Symbol(name)] = map(case["rows"]) do row
+                value = get(row, name, missing)
+                name == "time" ? DateTime(value, dateformat"yyyy-mm-dd HH:MM:SS") : value
+            end
+        end
+        table = StructVector{T}(typed_columntable(columns, T))
+        valid = with_logger(NullLogger()) do
+            valid_rows(table)
+        end
+        @test valid == get(case, "valid", false)
     end
-    @test length(logger.logs) == 1
-    @test logger.logs[1].level == Error
-    @test logger.logs[1].message ==
-        "profile_width and profile_slope cannot both be zero for ManningResistance #2."
+end
 
-    # A control state that sets both to zero is also caught
-    control_mapping = OrderedDict(
-        (node_id[1], "flat") => ControlStateUpdate(;
-            scalar_update = [
-                ParameterUpdate(:profile_width, 0.0),
-                ParameterUpdate(:profile_slope, 0.0),
-            ],
+@testitem "Row checks" begin
+    using Logging
+    using StructArrays: StructVector
+    using Ribasim: Schema, valid_rows
+
+    function check(table)
+        logger = TestLogger()
+        valid = with_logger(() -> valid_rows(table), logger)
+        return valid, [string(log.message) for log in logger.logs]
+    end
+
+    # bounds: missing values pass
+    @test first(check(StructVector([Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, Int32(1))])))
+    valid, messages = check(
+        StructVector(
+            [
+                Schema.UserDemand.Static(1, 1.0, 1.2, 0.0, Int32(1)),
+                Schema.UserDemand.Static(2, -1.0, 0.5, 0.0, Int32(1)),
+            ]
         ),
     )
-    logger = TestLogger()
-    with_logger(logger) do
-        @test !valid_manning_profile(node_id, [10.0, 0.0], [0.0, 1.0], control_mapping)
-    end
-    @test length(logger.logs) == 1
-    @test logger.logs[1].message == "profile_width and profile_slope cannot both be zero."
-    @test logger.logs[1].kwargs[:control_state] == "flat"
+    @test !valid
+    @test messages == [
+        "Invalid row in `UserDemand / static`: `return_factor` must be in [0.0, 1.0].",
+        "Invalid row in `UserDemand / static`: `demand` must be in [0.0, Inf].",
+    ]
+
+    # not_all_zero
+    table = StructVector(
+        [
+            Schema.ManningResistance.Static(1, 1.0, 0.03, 10.0, 0.0, missing),
+            Schema.ManningResistance.Static(2, 1.0, 0.03, 0.0, 0.0, "flat"),
+        ],
+    )
+    valid, messages = check(table)
+    @test !valid
+    @test length(messages) == 1
+    @test occursin("`profile_width`, `profile_slope` cannot all be zero", only(messages))
 end
 
 @testitem "Table row uniqueness" begin
@@ -831,25 +799,6 @@ end
     end
     @test only(logger.logs).message ==
         "The return_factor and min_level of UserDemand #1 must be the same for all demand priorities."
-
-    # A UserDemand cannot return more than it abstracts
-    static = StructVector(
-        [
-            Schema.UserDemand.Static(1, 1.0, 0.0, 0.0, Int32(1)),
-            Schema.UserDemand.Static(2, 1.0, 1.0, 0.0, Int32(1)),
-            Schema.UserDemand.Static(3, 1.0, 1.2, 0.0, Int32(1)),
-            Schema.UserDemand.Static(4, 1.0, -0.1, 0.0, Int32(1)),
-        ]
-    )
-    logger = TestLogger()
-    with_logger(logger) do
-        @test !valid_user_demand_parameters(static)
-    end
-    @test length(logger.logs) == 2
-    @test logger.logs[1].message ==
-        "The return_factor of UserDemand #3 must be between 0 and 1, got 1.2."
-    @test logger.logs[2].message ==
-        "The return_factor of UserDemand #4 must be between 0 and 1, got -0.1."
 end
 
 @testitem "UserDemand without min_level" begin
@@ -1010,22 +959,10 @@ end
                 "Minimum upstream level of Pump #3 is lower than bottom of upstream Basin #2",
             ),
             (
-                "small_primary_secondary_network",
-                """UPDATE "Outlet / static" SET max_flow_rate = NULL""",
-                "Invalid allocation-controlled Pump or Outlet capacity.",
-                "Allocation-controlled Outlet #4 requires a finite max_flow_rate.",
-            ),
-            (
                 "level_demand_with_rating_curve",
                 """UPDATE "TabulatedRatingCurve / static" SET level = -100.0 WHERE fid = 0""",
                 "Invalid level of TabulatedRatingCurve.",
                 "Lowest level of TabulatedRatingCurve #2 is lower than bottom of upstream Basin #1",
-            ),
-            (
-                "flow_condition",
-                """UPDATE "DiscreteControl / condition" SET threshold_low = 1.0""",
-                "Invalid discrete control state definition(s).",
-                "threshold_low is not less than or equal to threshold_high for 'DiscreteControl #5'",
             ),
             (
                 "trivial",

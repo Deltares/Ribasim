@@ -70,7 +70,7 @@ def test_basic_transient(basic_transient, tmp_path):
 
 
 def test_repr():
-    pump_static = pump.Static(flow_rate=[1.0, -1.0, 0.0])
+    pump_static = pump.Static(flow_rate=[1.0, 2.0, 0.0])
 
     assert repr(pump_static).startswith("Pump / static")
     # Ensure _repr_html doesn't error
