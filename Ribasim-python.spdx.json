@@ -3252,10 +3252,10 @@
     {
       "SPDXID": "SPDXRef-1-ribasim",
       "name": "ribasim",
-      "versionInfo": "2026.2.0-rc1",
+      "versionInfo": "2026.2.0",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Deltares and contributors (ribasim.info@deltares.nl)",
-      "downloadLocation": "https://pypi.org/project/ribasim/2026.2.0-rc1/#files",
+      "downloadLocation": "https://pypi.org/project/ribasim/2026.2.0/#files",
       "filesAnalyzed": false,
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
@@ -3275,12 +3275,12 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:pypi/ribasim@2026.2.0-rc1"
+          "referenceLocator": "pkg:pypi/ribasim@2026.2.0"
         },
         {
           "referenceCategory": "SECURITY",
           "referenceType": "cpe23Type",
-          "referenceLocator": "cpe:2.3:a:deltares_and_contributors:ribasim:2026.2.0-rc1:*:*:*:*:*:*:*"
+          "referenceLocator": "cpe:2.3:a:deltares_and_contributors:ribasim:2026.2.0:*:*:*:*:*:*:*"
         }
       ]
     },
