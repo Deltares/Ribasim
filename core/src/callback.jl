@@ -215,6 +215,7 @@ function update_concentrations!(u, t, integrator)::Nothing
         concentration_surface_runoff,
         loads,
         mass,
+        negative_mass,
     ) = concentration_data
 
     if !do_concentration
@@ -255,7 +256,7 @@ function update_concentrations!(u, t, integrator)::Nothing
 
     transport_tracers!(p_independent, current_storage, tprev, dt)
 
-    negative_mass = Threads.Atomic{Bool}(false)
+    negative_mass[] = false
 
     @threaded TRACER_MIN_CHUNK_SIZE for basin_idx in eachindex(basin.node_id)
         node_idx = basin.node_id[basin_idx].idx
@@ -678,11 +679,41 @@ function save_solver_stats!(saved::SavedResults, t::Float64, integrator)::Nothin
     return nothing
 end
 
+"""
+The array to evaluate `water_balance!` into in a callback, of which the result is not used.
+
+Where `get_du` returns the derivative that the solver itself keeps, as for first same as last
+methods, the solver continues with what is written into it. Otherwise, such as for the default
+solver, `get_du` interpolates the derivative into a new array, which the evaluation would
+overwrite right away, so a buffer is returned instead.
+"""
+function callback_du(integrator)::RibasimStateCVector{Float64}
+    return solver_keeps_du(integrator) ? integrator.fsallast :
+        integrator.p.p_independent.du_callback
+end
+
+"Whether `get_du` returns the derivative that the solver itself keeps, rather than interpolating it."
+function solver_keeps_du(integrator)::Bool
+    (; alg, cache) = integrator
+    return get_current_isfsal(alg, cache) && !get_current_has_stiff_interpolation(alg, cache)
+end
+
+"""
+The same derivative as `get_du`, but written into a buffer, since `get_du` allocates a new
+array for it. The buffer is shared with `callback_du`, so the result is only valid until the
+next callback.
+"""
+function get_du_buffered(integrator)::RibasimStateCVector{Float64}
+    du = integrator.p.p_independent.du_callback
+    get_du!(du, integrator)
+    return du
+end
+
 function check_negative_storage(u, t, integrator)::Nothing
     (; p) = integrator
     (; p_independent, current_basin_properties) = p
     (; basin) = p_independent
-    du = get_du(integrator)
+    du = callback_du(integrator)
 
     # The accepted time step ends at t, which is the start of the next one. Integrate the
     # forcings over the time step and set p_mutable.tprev to t. From here on, piecewise
@@ -737,8 +768,16 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
     (; discrete_control) = p.p_independent
     (; current_storage) = p.current_basin_properties
     (; node_id, truth_state, compound_variables) = discrete_control
-    du = get_du(integrator)
 
+    # This callback also runs without DiscreteControl nodes, where the derivative isn't needed
+    if isempty(node_id)
+        # The solver assumes a discontinuity unless a callback clears the flag. This only
+        # concerns this callback: the solver combines the flags of all callbacks.
+        derivative_discontinuity!(integrator, false)
+        return nothing
+    end
+
+    du = get_du_buffered(integrator)
     errors = false
 
     # Whether any node changed control state, and thus whether the right hand side changed
