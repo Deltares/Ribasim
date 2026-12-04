@@ -65,9 +65,9 @@ end
     )
 
     @test Ribasim.basin_levels(basin, 2)[1] === 4.0
-    @test Ribasim.basin_bottom(basin, NodeID(:Basin, 5, 1))[2] === 0.0
-    @test Ribasim.basin_bottom(basin, NodeID(:Basin, 7, 2))[2] === 4.0
-    @test !Ribasim.basin_bottom(basin, NodeID(:Terminal, 6, 1))[1]
+    @test Ribasim.basin_bottom(basin, NodeID(:Basin, 5, 1)) === 0.0
+    @test Ribasim.basin_bottom(basin, NodeID(:Basin, 7, 2)) === 4.0
+    @test_throws AssertionError Ribasim.basin_bottom(basin, NodeID(:Terminal, 6, 1))
 end
 
 @testitem "Profile" begin
@@ -362,6 +362,7 @@ end
 
     @test alg isa NordsieckBDF
     @test alg.step_limiter! == Ribasim.limit_flow!
+    @test model.integrator.opts.step_limiter! == Ribasim.limit_flow!
     @test alg.nlsolve == NLNewton()
     @test alg.linsolve ==
         Ribasim.config.RibasimLinearSolve(KLUFactorization(; check_pattern = false), true)
@@ -394,6 +395,31 @@ end
     u.flow.horizontal.pump[1] = uprev.flow.horizontal.pump[1] - 1.0
     Ribasim.limit_flow!(u, integrator, p, integrator.t)
     @test u.flow.horizontal.pump[1] == uprev.flow.horizontal.pump[1]
+end
+
+@testitem "Step limiter sets the UserDemand return flow from the inflow" begin
+    using SciMLBase: step!
+
+    model = Ribasim.Model(
+        normpath(@__DIR__, "../../generated_testmodels/tracer_user_demand/ribasim.toml"),
+    )
+    (; integrator) = model
+    (; p, uprev) = integrator
+    step!(integrator)
+
+    # The return flow is a state of its own, which the solver can bring away from the return
+    # factor times the inflow, also below zero. The `UserDemand / concentration` table would
+    # then remove mass from the receiving Basin.
+    u = copy(integrator.u)
+    (; user_demand_inflow, user_demand_outflow) = u.flow.horizontal
+    user_demand_outflow[1] = uprev.flow.horizontal.user_demand_outflow[1] - 1.0e-9
+    Ribasim.limit_flow!(u, integrator, p, integrator.t)
+    inflow_volume = user_demand_inflow[1] - uprev.flow.horizontal.user_demand_inflow[1]
+    return_volume = user_demand_outflow[1] - uprev.flow.horizontal.user_demand_outflow[1]
+    return_factor = p.p_independent.user_demand.return_factor[1](0.0)
+    @test inflow_volume > 0
+    @test 0 < return_factor < 1
+    @test return_volume ≈ return_factor * inflow_volume
 end
 
 @testitem "Residual scaling" begin
@@ -517,7 +543,7 @@ end
     reserve_depth = Ribasim.low_storage_reserve_depth(depth_threshold)
     @test reserve_depth ≈ 0.001
     for i in eachindex(basin.node_id)
-        bottom = Ribasim.basin_bottom(basin, basin.node_id[i])[2]
+        bottom = Ribasim.basin_bottom(basin, basin.node_id[i])
         reserve = basin.low_storage_reserve[i]
         @test Ribasim.get_level_from_storage(basin, i, reserve) ≈ bottom + reserve_depth
         # Outflows are switched off at the reserve, not at zero storage
@@ -725,4 +751,156 @@ end
     # Test for very small epsilon
     @test relaxed_root(1.0e-8, 1.0e-8) ≈ sqrt(1.0e-8)
     @test relaxed_root(-1.0e-8, 1.0e-8) ≈ -sqrt(1.0e-8)
+end
+
+@testitem "with_flags macro" begin
+    using Ribasim: @with_flags, ParametersMutable
+
+    p = (; p_mutable = ParametersMutable())
+    flags() = (p.p_mutable.ad_active, p.p_mutable.skip_low_storage_factor)
+
+    # Sets the flags during the expression and returns the value of the expression
+    @test @with_flags(:ad_active, p, flags()) == (true, false)
+    @test @with_flags(:ad_active, :skip_low_storage_factor, p, flags()) == (true, true)
+    @test flags() == (false, false)
+
+    # Restores the previous values, also when nested, repeated or when the expression throws
+    @with_flags :ad_active p begin
+        @with_flags :ad_active :skip_low_storage_factor p nothing
+        @test flags() == (true, false)
+    end
+    @with_flags :ad_active :ad_active p nothing
+    @test flags() == (false, false)
+    @test_throws "boom" @with_flags(:ad_active, :skip_low_storage_factor, p, error("boom"))
+    @test flags() == (false, false)
+
+    # Only literal Symbols are accepted as flags, and at least one is needed
+    @test_throws Exception macroexpand(@__MODULE__, :(@with_flags some_variable p nothing))
+    @test_throws Exception macroexpand(
+        @__MODULE__, :(@with_flags :ad_active some_variable p nothing)
+    )
+    @test_throws Exception macroexpand(@__MODULE__, :(@with_flags p nothing))
+end
+
+@testitem "skip_low_storage_factor flag" begin
+    using Ribasim: Ribasim, @with_flags
+
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/basic/ribasim.toml")
+    model = Ribasim.Model(toml_path)
+    (; p, t) = model.integrator
+    (; basin, linear_resistance, manning_resistance, tabulated_rating_curve, pump) =
+        p.p_independent
+
+    # Halfway between the reserve and the threshold the factor is strictly between 0 and 1
+    half_storage(i) = (basin.low_storage_reserve[i] + basin.low_storage_threshold[i]) / 2
+    storage(id) = id.is_basin ? half_storage(id.idx) : 0.0
+    factor(id) = id.is_basin ? Ribasim.low_storage_factor(storage(id), basin, id.idx) : 1.0
+
+    # While the flag is set the factor is 1, both when it is computed and when it is cached
+    id = basin.node_id[1]
+    p.current_basin_properties.current_low_storage_factor[1] = 0.5
+    get_factor() = Ribasim.get_low_storage_factor(storage(id), p, id)
+    for ad_active in (false, true)
+        p.p_mutable.ad_active = ad_active
+        @test get_factor() ≈ 0.5
+        @test @with_flags(:skip_low_storage_factor, p, get_factor()) == 1
+        @test get_factor() ≈ 0.5
+    end
+
+    # The flows are reduced by the factor of the Basin the water comes from, unless skipped
+    pump_flow(node, node_id, s_a, s_b, p, t) = Ribasim.pump_or_outlet_flow(
+        node, node_id, s_a, s_b, p, t, 1.0e-4, p.time_dependent_cache.pump
+    )
+    raw_flows = Float64[]
+    for (node, flow) in (
+            (linear_resistance, Ribasim.linear_resistance_flow),
+            (manning_resistance, Ribasim.manning_resistance_flow),
+            (tabulated_rating_curve, Ribasim.tabulated_rating_curve_flow),
+            (pump, pump_flow),
+        )
+        @test !isempty(node.node_id)
+        for node_id in node.node_id
+            a = node.inflow_link[node_id.idx].link[1]
+            b = node.downstream_level_id[node_id.idx]
+            args = (node, node_id, storage(a), storage(b), p, t)
+            @with_flags :ad_active p begin
+                q = flow(args...)
+                q_raw = @with_flags :skip_low_storage_factor p flow(args...)
+                @test q ≈ factor(q_raw > 0 ? a : b) * q_raw
+                push!(raw_flows, q_raw)
+            end
+        end
+    end
+    @test any(!iszero, raw_flows)
+
+end
+
+@testitem "Contiguous profiles and rating curves equal their interpolations" begin
+    using Ribasim.ForwardDiff: Dual
+
+    # Points within, at and above the points of an interpolation
+    function test_points(points)
+        x = collect(points)
+        for (a, b) in zip(points[1:(end - 1)], points[2:end])
+            append!(x, range(a, b; length = 7))
+        end
+        append!(x, last(points) .+ [1.0e-6, 0.5, 10.0])
+        return x
+    end
+
+    for model_name in ("basic", "tabulated_rating_curve")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
+        @test ispath(toml_path) skip = true
+        model = Ribasim.Model(toml_path)
+        (; basin, tabulated_rating_curve) = model.integrator.p.p_independent
+
+        for i in eachindex(basin.node_id)
+            storage_to_level = basin.storage_to_level[i]
+            level_to_area = basin.level_to_area[i]
+            for storage in test_points(storage_to_level.t)
+                level, area = Ribasim.basin_level_and_area(basin.profiles, i, storage)
+                @test level === storage_to_level(storage)
+                @test area === level_to_area(level)
+                # The Jacobian evaluates the profiles with Dual numbers
+                storage_dual = Dual(storage, 1.0)
+                level_dual = Ribasim.basin_level(basin.profiles, i, storage_dual)
+                @test level_dual === storage_to_level(storage_dual)
+                @test Ribasim.basin_area(basin.profiles, i, level_dual) === level_to_area(level_dual)
+            end
+            # Below the profile the interpolations are used
+            @test isnothing(Ribasim.basin_level_and_area(basin.profiles, i, -1.0))
+        end
+
+        for node_idx in eachindex(tabulated_rating_curve.node_id)
+            k = tabulated_rating_curve.interpolation_index[node_idx]
+            qh = tabulated_rating_curve.interpolations[k]
+            for level in test_points(qh.t)
+                @test Ribasim.rating_curve_flow(tabulated_rating_curve, node_idx, level) === qh(level)
+                level_dual = Dual(level, 1.0)
+                @test Ribasim.rating_curve_flow(tabulated_rating_curve, node_idx, level_dual) ===
+                    qh(level_dual)
+            end
+        end
+    end
+end
+
+@testitem "Time dependent cache with a Dual t" begin
+    using Ribasim.ForwardDiff: Dual
+
+    # The time derivative of Rosenbrock methods calls the right hand side with a Dual t and a
+    # separate Dual copy of the time dependent cache
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/transient_pump_outlet/ribasim.toml")
+    @test ispath(toml_path) skip = true
+    model = Ribasim.Model(toml_path)
+    (; p, t) = model.integrator
+    nan_copy(x::AbstractVector{Float64}) = fill!(similar(x, Dual{Nothing, Float64, 1}), Dual(NaN, NaN))
+    nan_copy(x::NamedTuple) = map(nan_copy, x)
+    cache = nan_copy(p.time_dependent_cache)
+    p_dual = Ribasim.Parameters(p.p_independent, cache, p.current_basin_properties, p.p_mutable)
+    t_dual = Dual(t, 1.0)
+    cache.t_prev_call[1] = t_dual + 1
+    Ribasim.check_new_t!(p_dual, t_dual)
+    for values in (cache.pump..., cache.outlet...)
+        @test !any(isnan, values)
+    end
 end

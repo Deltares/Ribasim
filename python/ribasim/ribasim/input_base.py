@@ -49,7 +49,7 @@ try:
 except ImportError:
     try:
         # pre-v1 API
-        from datacompy.core import (  # ty: ignore[unresolved-import]
+        from datacompy.core import (  # ty: ignore[import-not-found]
             Compare as _Compare,
         )
     except ImportError:
@@ -240,13 +240,13 @@ class BaseModel(PydanticBaseModel):
             getter = (
                 operator.itemgetter(*model_fields)
                 if model_fields
-                else lambda _: pydantic._utils._SENTINEL  # ty: ignore[unresolved-attribute]
+                else lambda _: pydantic._utils._SENTINEL  # ty: ignore[missing-attribute]
             )
             try:
                 return getter(self.__dict__) == getter(other.__dict__)
             except KeyError:
-                self_fields_proxy = pydantic._utils.SafeGetItemProxy(self.__dict__)  # ty: ignore[unresolved-attribute]
-                other_fields_proxy = pydantic._utils.SafeGetItemProxy(other.__dict__)  # ty: ignore[unresolved-attribute]
+                self_fields_proxy = pydantic._utils.SafeGetItemProxy(self.__dict__)  # ty: ignore[missing-attribute]
+                other_fields_proxy = pydantic._utils.SafeGetItemProxy(other.__dict__)  # ty: ignore[missing-attribute]
                 return getter(self_fields_proxy) == getter(other_fields_proxy)
 
         else:
@@ -765,7 +765,7 @@ class TableModel[TableT: _BaseSchema](FileModel, ChildModel):
         if self.df is None:
             return self.__repr__()
         else:
-            table_html = self.df._repr_html_()  # ty: ignore[call-non-callable]
+            table_html = self.df._repr_html_()  # ty: ignore[not-callable]
             return f"<div>{self.tablename()}</div>" + table_html
 
     def __getitem__(self, index) -> pd.DataFrame | gpd.GeoDataFrame:
@@ -790,7 +790,7 @@ class SpatialTableModel[TableT: _BaseSchema](TableModel[TableT]):
     """
 
     # pandera's GeoDataFrame is a pandas DataFrame, but not a pandera DataFrame.
-    df: GeoDataFrame[TableT] | None = Field(  # ty: ignore[invalid-attribute-override]
+    df: GeoDataFrame[TableT] | None = Field(  # ty: ignore[incompatible-attribute-override]
         default=None, exclude=True, repr=False
     )
 
@@ -804,7 +804,7 @@ class SpatialTableModel[TableT: _BaseSchema](TableModel[TableT]):
         # Only sort the index (node_id / link_id) since this needs to be sorted in a GeoPackage.
         # Under most circumstances, this retains the input order,
         # making the link_id as stable as possible; useful for post-processing.
-        self.df.sort_index(inplace=True)  # ty: ignore[unresolved-attribute]
+        self.df.sort_index(inplace=True)  # ty: ignore[missing-union-attribute]
 
     @classmethod
     def _from_db(cls, path: Path, table: str):

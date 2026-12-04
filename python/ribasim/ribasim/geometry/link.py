@@ -89,7 +89,7 @@ class LinkTable(SpatialTableModel[LinkSchema]):
     """Defines the connections between nodes."""
 
     # Never None, unlike the area and other data tables.
-    df: GeoDataFrame[LinkSchema] = Field(  # ty: ignore[invalid-mutable-override]
+    df: GeoDataFrame[LinkSchema] = Field(  # ty: ignore[incompatible-mutable-override]
         default_factory=lambda: LinkTable._empty_df(), exclude=True, repr=False
     )
     _used_link_ids: UsedIDs = PrivateAttr(default_factory=UsedIDs)
@@ -257,7 +257,7 @@ class LinkTable(SpatialTableModel[LinkSchema]):
                 continue
             mask = table["node_id"] == control_node.node_id
             listen_node_ids.update(
-                int(x) for x in table.loc[mask, "listen_node_id"].unique()
+                int(x) for x in table.loc[mask, "listen_node_id"].dropna().unique()
             )
         return listen_node_ids
 

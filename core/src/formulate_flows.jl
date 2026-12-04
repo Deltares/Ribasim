@@ -87,9 +87,14 @@ function set_current_basin_properties!(flow::FlowCVector, p::Parameters, t::Numb
         id = node_id[idx]
         s = current_storage[idx]
         (s == storage_prev_call[idx]) && continue
-        h = get_level(s, p, id, t; force_evaluation = true)
-        Ah = level_to_area[idx]
-        A = Ah(h)
+        level_and_area = basin_level_and_area(basin.profiles, idx, s)
+        h, A = if isnothing(level_and_area)
+            # Below the profile the interpolations extrapolate
+            h = get_level(s, p, id, t; force_evaluation = true)
+            h, level_to_area[idx](h)
+        else
+            level_and_area
+        end
         ϕ = low_storage_factor(s, basin, idx)
 
         current_level[idx] = h
@@ -453,8 +458,7 @@ function linear_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     (; resistance, max_flow_rate) = linear_resistance
     inflow_link = linear_resistance.inflow_link[node_id.idx]
@@ -467,40 +471,10 @@ function linear_resistance_flow(
     Δh = h_a - h_b
     q_unlimited = Δh / resistance[node_id.idx]
     q = clamp(q_unlimited, -max_flow_rate[node_id.idx], max_flow_rate[node_id.idx])
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q_unlimited, inflow_id, downstream_id)
 end
 
 function tabulated_rating_curve_flow(
-        tabulated_rating_curve::TabulatedRatingCurve,
-        node_id::NodeID,
-        s_a::Number,
-        s_b::Number,
-        p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
-    )::Number
-    (; current_interpolation_index, interpolations) = tabulated_rating_curve
-    (; level_difference_threshold) = p.p_independent
-    inflow_link = tabulated_rating_curve.inflow_link[node_id.idx]
-    downstream_id = tabulated_rating_curve.downstream_level_id[node_id.idx]
-    inflow_id = inflow_link.link[1]
-
-    h_a = get_level(s_a, p, inflow_id, t)
-    h_b = get_level(s_b, p, downstream_id, t)
-    Δh = h_a - h_b
-
-    factor = apply_low_storage_factor ? get_low_storage_factor(s_a, p, inflow_id) : 1.0
-    interpolation_index = current_interpolation_index[node_id.idx](t)
-    qh = interpolations[interpolation_index]
-    q = factor * qh(h_a)
-    q *= reduction_factor(Δh, level_difference_threshold)
-    max_downstream_level = tabulated_rating_curve.max_downstream_level[node_id.idx]
-    q *= reduction_factor(max_downstream_level - h_b, level_difference_threshold)
-    return q
-end
-
-function allocated_rating_curve_flow(
         tabulated_rating_curve::TabulatedRatingCurve,
         node_id::NodeID,
         s_a::Number,
@@ -511,19 +485,20 @@ function allocated_rating_curve_flow(
     (; level_difference_threshold) = p.p_independent
     inflow_link = tabulated_rating_curve.inflow_link[node_id.idx]
     downstream_id = tabulated_rating_curve.downstream_level_id[node_id.idx]
-
     inflow_id = inflow_link.link[1]
 
     h_a = get_level(s_a, p, inflow_id, t)
     h_b = get_level(s_b, p, downstream_id, t)
-    Δh = h_a - h_b
 
     factor = get_low_storage_factor(s_a, p, inflow_id)
-    q = tabulated_rating_curve.flow_rate[node_id.idx]
-    q *= factor
-    q *= reduction_factor(Δh, level_difference_threshold)
-    max_downstream_level = tabulated_rating_curve.max_downstream_level[node_id.idx]
-    q *= reduction_factor(max_downstream_level - h_b, level_difference_threshold)
+    q = factor * rating_curve_flow(tabulated_rating_curve, node_id.idx, h_a)
+    q *= level_reduction_factor(
+        tabulated_rating_curve,
+        node_id,
+        h_a,
+        h_b,
+        level_difference_threshold,
+    )
     return q
 end
 
@@ -543,7 +518,12 @@ function formulate_flow!(
 
         q_h = tabulated_rating_curve_flow(tabulated_rating_curve, id, s_a, s_b, p, t)
         q = if tabulated_rating_curve.allocation_controlled[node_idx]
-            q_alloc = allocated_rating_curve_flow(tabulated_rating_curve, id, s_a, s_b, p, t)
+            # The level difference and max_downstream_level factors are not applied to
+            # q_alloc, since q_h already applies them once
+            inflow_id = tabulated_rating_curve.inflow_link[node_idx].link[1]
+            q_alloc =
+                get_low_storage_factor(s_a, p, inflow_id) *
+                tabulated_rating_curve.flow_rate[node_idx]
             min(q_alloc, q_h)
         else
             q_h
@@ -686,8 +666,7 @@ function manning_resistance_flow(
         s_a::Number,
         s_b::Number,
         p::Parameters,
-        t::Number;
-        apply_low_storage_factor::Bool = true,
+        t::Number
     )::Number
     inflow_id = manning_resistance.inflow_link[node_id.idx].link[1]
     downstream_id = manning_resistance.downstream_level_id[node_id.idx]
@@ -696,7 +675,6 @@ function manning_resistance_flow(
     h_b = get_level(s_b, p, downstream_id, t)
     q = manning_flow(manning_resistance, node_id, h_a, h_b)
 
-    apply_low_storage_factor || return q
     return q * low_storage_factor_resistance_node(s_a, s_b, p, q, inflow_id, downstream_id)
 end
 
@@ -835,34 +813,26 @@ function uncontrolled_flow_rate(
         component_cache::NamedTuple,
     )::Number
     return if isassigned(node.time_dependent_flow_rate, node_idx)
-        eval_time_interpolation(
-            node.time_dependent_flow_rate[node_idx],
-            component_cache.current_flow_rate_setpoint,
-            node_idx,
-            p,
-            t
-        )
+        # Evaluated in `update_time_dependent_cache!`
+        component_cache.current_flow_rate_setpoint[node_idx]
     else
         node.flow_rate[node_idx]
     end
 end
 
 """
-Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages
-so it can also serve as a `flow_function` for allocation's linearization (see `linearize_connector_node!`).
+Pump or outlet flow for a given flow rate, evaluated at the given up- and downstream storages.
 """
 function pump_or_outlet_flow(
         node::Union{Pump, Outlet},
         node_id::NodeID,
-        s_a::Number,
-        s_b::Number,
+        s_a::A,
+        s_b::B,
         p::Parameters,
-        t::Number,
-        flow_rate::Number,
-        component_cache::NamedTuple,
-        reduce_Δlevel::Bool = false;
-        apply_low_storage_factor::Bool = true,
-    )::Number
+        t::Time,
+        flow_rate::R,
+        component_cache::NamedTuple
+    )::Number where {A <: Number, B <: Number, Time <: Number, R <: Number}
     (; allocation, flow_demand, level_difference_threshold) = p.p_independent
     (;
         current_min_flow_rate,
@@ -874,21 +844,18 @@ function pump_or_outlet_flow(
     node_idx = node_id.idx
     inflow_id = node.inflow_link[node_idx].link[1]
     downstream_id = node.downstream_level_id[node_idx]
-    min_flow_rate = node.min_flow_rate[node_idx]
-    max_flow_rate = node.max_flow_rate[node_idx]
-    min_upstream_level = node.min_upstream_level[node_idx]
-    max_downstream_level = node.max_downstream_level[node_idx]
 
-    src_level = get_level(s_a, p, inflow_id, t)
-    dst_level = get_level(s_b, p, downstream_id, t)
+    # Levels and factors are constants for some nodes. Declaring one type for them keeps the
+    # types concrete, so that this does not allocate when differentiating.
+    T = promote_type(A, B, Time, R)
+    src_level::T = get_level(s_a, p, inflow_id, t)
+    dst_level::T = get_level(s_b, p, downstream_id, t)
 
-    q = flow_rate
-    apply_low_storage_factor && (q *= get_low_storage_factor(s_a, p, inflow_id))
+    q::T = flow_rate * get_low_storage_factor(s_a, p, inflow_id)
 
-    lower_bound =
-        eval_time_interpolation(min_flow_rate, current_min_flow_rate, node_idx, p, t)
-    upper_bound =
-        eval_time_interpolation(max_flow_rate, current_max_flow_rate, node_idx, p, t)
+    # The time series are evaluated in `update_time_dependent_cache!`
+    lower_bound = current_min_flow_rate[node_idx]
+    upper_bound = current_max_flow_rate[node_idx]
 
     # When allocation is not active, set the flow demand directly as a lower bound on the
     # pump or outlet flow rate
@@ -914,32 +881,21 @@ function pump_or_outlet_flow(
             end
         end
     end
-    min_upstream_level_ = eval_time_interpolation(
-        min_upstream_level,
-        current_min_upstream_level,
-        node_idx,
-        p,
-        t,
-    )
-    max_downstream_level_ = eval_time_interpolation(
-        max_downstream_level,
-        current_max_downstream_level,
-        node_idx,
-        p,
-        t,
-    )
+    min_upstream_level_ = current_min_upstream_level[node_idx]
+    max_downstream_level_ = current_max_downstream_level[node_idx]
 
     if is_active(allocation) && node.allocation_controlled[node_idx]
         # Allocation already limits its flow rate to the capacity that is left by the level
         # based reduction factors, see `connector_flow_capacity_bounds`. So here these
         # factors reduce the capacity too, not the flow rate itself: that would apply them twice.
-        level_factor =
-            reduction_factor(src_level - min_upstream_level_, level_difference_threshold)
-        level_factor *=
-            reduction_factor(max_downstream_level_ - dst_level, level_difference_threshold)
-        if reduce_Δlevel
-            level_factor *= reduction_factor(src_level - dst_level, level_difference_threshold)
-        end
+        level_factor = level_reduction_factor(
+            node,
+            src_level,
+            dst_level,
+            min_upstream_level_,
+            max_downstream_level_,
+            level_difference_threshold,
+        )
         return clamp(q, level_factor * lower_bound, level_factor * upper_bound)
     end
 
@@ -948,7 +904,7 @@ function pump_or_outlet_flow(
     q = clamp(q, lower_bound, upper_bound)
 
     # Special case for outlet: check level difference
-    if reduce_Δlevel
+    if node isa Outlet
         Δlevel = src_level - dst_level
         q *= reduction_factor(Δlevel, level_difference_threshold)
     end
@@ -977,13 +933,13 @@ function formulate_pump_or_outlet_flow!(
         s_a = storage_uplink.horizontal.pump[node_idx]
         s_b = storage_downlink.horizontal.pump[node_idx]
         du.flow.horizontal.pump[node_idx] = pump_or_outlet_flow(
-            node, id, s_a, s_b, p, t, flow_rate, p.time_dependent_cache.pump, false
+            node, id, s_a, s_b, p, t, flow_rate, p.time_dependent_cache.pump
         )
     else # node isa Outlet
         s_a = storage_uplink.horizontal.outlet[node_idx]
         s_b = storage_downlink.horizontal.outlet[node_idx]
         du.flow.horizontal.outlet[node_idx] = pump_or_outlet_flow(
-            node, id, s_a, s_b, p, t, flow_rate, p.time_dependent_cache.outlet, true
+            node, id, s_a, s_b, p, t, flow_rate, p.time_dependent_cache.outlet
         )
     end
     return nothing

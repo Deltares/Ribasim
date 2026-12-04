@@ -13,7 +13,7 @@ from ribasim import migrations
 
 class _BaseSchema(pa.DataFrameModel):
     # The nested Config class is how pandera expects options to be set
-    class Config:  # ty: ignore[invalid-attribute-override]
+    class Config:  # ty: ignore[incompatible-attribute-override]
         add_missing_columns = True
         coerce = True
 
@@ -143,10 +143,14 @@ class ContinuousControlVariableSchema(_BaseSchema):
     _node_id_relation: str = "equal"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    listen_node_id: np.int32 = pa.Field(nullable=False)
+    compound_variable_id: pd.Int32Dtype = pa.Field(nullable=True)
+    listen_node_id: pd.Int32Dtype = pa.Field(nullable=True)
     variable: pd.StringDtype = pa.Field(nullable=False)
     weight: float = pa.Field(nullable=True)
     look_ahead: float = pa.Field(nullable=True)
+    function: pd.StringDtype = pa.Field(nullable=True)
+    coefficient: float = pa.Field(nullable=True)
+    offset: float = pa.Field(nullable=True)
 
 
 class DiscreteControlConditionSchema(_BaseSchema):
@@ -173,10 +177,13 @@ class DiscreteControlVariableSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     compound_variable_id: np.int32 = pa.Field(nullable=False)
-    listen_node_id: np.int32 = pa.Field(nullable=False)
+    listen_node_id: pd.Int32Dtype = pa.Field(nullable=True)
     variable: pd.StringDtype = pa.Field(nullable=False)
     weight: float = pa.Field(nullable=True)
     look_ahead: float = pa.Field(nullable=True)
+    function: pd.StringDtype = pa.Field(nullable=True)
+    coefficient: float = pa.Field(nullable=True)
+    offset: float = pa.Field(nullable=True)
 
 
 class FlowBoundaryConcentrationSchema(_BaseSchema):
@@ -394,6 +401,15 @@ class TabulatedRatingCurveTimeSchema(_BaseSchema):
     level: float = pa.Field(nullable=False)
     flow_rate: float = pa.Field(nullable=False)
     max_downstream_level: float = pa.Field(nullable=True)
+
+
+class UserDemandConcentrationSchema(_BaseSchema):
+    _node_id_relation: str = "subset"
+    fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
+    node_id: np.int32 = pa.Field(nullable=False, default=0)
+    time: pd.Timestamp = pa.Field(nullable=False)
+    substance: pd.StringDtype = pa.Field(nullable=False)
+    concentration: float = pa.Field(nullable=False)
 
 
 class UserDemandStaticSchema(_BaseSchema):

@@ -399,6 +399,37 @@ struct AllocationControlRecordDatum
     flow_rate::Float64
 end
 
+"""Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""
+struct LinearizationTag end
+
+"""A number with a partial derivative to the uplink and one to the downlink storage"""
+const LinearizationDual = ForwardDiff.Dual{LinearizationTag, Float64, 2}
+
+"""
+Memory for `linearize_flows!`, allocated at model initialization for the `state_ranges`.
+
+- `storage_uplink`, `storage_downlink`: the storages per flow at which the flows are linearized
+- `storage_uplink_dual`, `storage_downlink_dual`: the same storages as dual numbers
+- `du_dual`: the flows as dual numbers
+- `pid_flow_rates`: the flow rate per PidControl node
+- `q0`: the flows without the low storage factor
+- `∂q_∂s_up`, `∂q_∂s_down`: the derivatives of the flows with respect to the up- and downstream
+  storage
+"""
+@kwdef struct FlowLinearization
+    state_ranges::RibasimStateTuple
+    storage_uplink::FlowCVector{Float64} = zero(cvector_from_axes(state_ranges.flow))
+    storage_downlink::FlowCVector{Float64} = zero(storage_uplink)
+    storage_uplink_dual::FlowCVector{LinearizationDual} =
+        similar(storage_uplink, LinearizationDual)
+    storage_downlink_dual::FlowCVector{LinearizationDual} = similar(storage_uplink_dual)
+    pid_flow_rates::Vector{Float64} = zeros(length(state_ranges.pid_integral))
+    q0::RibasimStateCVector{Float64} = zero(cvector_from_axes(state_ranges))
+    du_dual::RibasimStateCVector{LinearizationDual} = similar(q0, LinearizationDual)
+    ∂q_∂s_up::RibasimStateCVector{Float64} = zero(q0)
+    ∂q_∂s_down::RibasimStateCVector{Float64} = zero(q0)
+end
+
 """
 Data for the allocation timestepping
 """
@@ -438,6 +469,7 @@ record_demand: A record of demands and allocated flows for nodes that have these
 record_flow: A record of all flows computed by allocation optimization, eventually saved to
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
+flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -452,6 +484,8 @@ record_control: A record of all flow rates assigned to pumps and outlets by allo
     record_demand::Vector{DemandRecordDatum} = []
     record_flow::Vector{FlowRecordDatum} = []
     record_control::Vector{AllocationControlRecordDatum} = []
+    # Set when allocation is initialized, since its size follows from the model
+    flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
 end
 
 """
@@ -719,6 +753,28 @@ const StorageToLevelType = LinearInterpolationIntInv{
 }
 
 """
+The profiles of all Basins in contiguous vectors, to quickly compute Basin levels and areas in the
+right hand side and the Jacobian. This gives exactly the same results as `storage_to_level` and
+`level_to_area`, which are used below the profile.
+Both relations have the same level points.
+"""
+@kwdef struct BasinProfiles
+    # The points of Basin i are at (offset[i] + 1):offset[i + 1]
+    offset::Vector{Int} = [0]
+    # The points of `storage_to_level` and of the dS/dh it integrates, with its slope per segment
+    storage::Vector{Float64} = Float64[]
+    level::Vector{Float64} = Float64[]
+    dS_dh::Vector{Float64} = Float64[]
+    dS_dh_slope::Vector{Float64} = Float64[]
+    # The points of `level_to_area`, with its slope per segment
+    area::Vector{Float64} = Float64[]
+    area_slope::Vector{Float64} = Float64[]
+    # Per Basin the slope of `storage_to_level` above the profile, where it extrapolates linearly
+    # and `level_to_area` constantly
+    top_level_slope::Vector{Float64} = Float64[]
+end
+
+"""
 Requirements:
 
 * Must be positive: precipitation, surface_runoff, evaporation, infiltration, drainage
@@ -748,6 +804,7 @@ Requirements:
         Vector{StorageToLevelType}(undef, length(node_id))
     level_to_area::Vector{ScalarLinearInterpolation} =
         Vector{ScalarLinearInterpolation}(undef, length(node_id))
+    profiles::BasinProfiles = BasinProfiles()
     # Values for allocation if applicable
     demand::Vector{Float64} = zeros(length(node_id))
     allocated::Vector{Float64} = zeros(length(node_id))
@@ -757,6 +814,22 @@ Requirements:
     # Connected level demand node if applicable
     level_demand_id::Vector{NodeID} =
         fill(NodeID(NodeType.LevelDemand, 0, 0), length(node_id))
+end
+
+"""
+The Q(h) relations of all TabulatedRatingCurves in contiguous vectors, to quickly evaluate them in
+the right hand side. Within a relation this gives exactly the same results as the interpolation,
+outside of it the interpolation is used for its extrapolation.
+"""
+@kwdef struct RatingCurveTables
+    # The points of interpolation k are at (offset[k] + 1):offset[k + 1]
+    offset::Vector{Int} = [0]
+    level::Vector{Float64} = Float64[]
+    flow_rate::Vector{Float64} = Float64[]
+    # The derivative at the points, and the cubic Hermite coefficients per segment
+    dflow_rate::Vector{Float64} = Float64[]
+    c₁::Vector{Float64} = Float64[]
+    c₂::Vector{Float64} = Float64[]
 end
 
 """
@@ -788,6 +861,12 @@ allocation_controlled: whether this TabulatedRatingCurve is controlled by alloca
     max_downstream_level::Vector{Float64} = fill(Inf, length(node_id))
     interpolations::Vector{ScalarPCHIPInterpolation} = ScalarLinearInterpolation[]
     current_interpolation_index::Vector{IndexLookup} = IndexLookup[]
+    # The value of `current_interpolation_index` at the time of the time dependent cache
+    interpolation_index::Vector{Int} = ones(Int, length(node_id))
+    # The interpolations in contiguous vectors
+    tables::RatingCurveTables = RatingCurveTables()
+    # Whether `current_interpolation_index` varies in time, see `update_time_dependent_cache!`
+    time_varying::Vector{Bool} = fill(true, length(node_id))
     control_mapping::OrderedDict{Tuple{NodeID, String}, ControlStateUpdate} =
         OrderedDict{Tuple{NodeID, String}, ControlStateUpdate}()
     control_type::Vector{ContinuousControlType.T} =
@@ -974,6 +1053,8 @@ flow_demand_id: connected flow demand node if applicable
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
     max_downstream_level::Vector{ScalarConstantInterpolation} =
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
+    # Whether any time series of the node varies in time, see `update_time_dependent_cache!`
+    time_varying::Vector{Bool} = fill(true, length(node_id))
     control_mapping::OrderedDict{Tuple{NodeID, String}, ControlStateUpdate} =
         OrderedDict{Tuple{NodeID, String}, ControlStateUpdate}()
     control_type::Vector{ContinuousControlType.T} =
@@ -1015,6 +1096,8 @@ flow_demand_id: connected flow demand node if applicable
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
     max_downstream_level::Vector{ScalarConstantInterpolation} =
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
+    # Whether any time series of the node varies in time, see `update_time_dependent_cache!`
+    time_varying::Vector{Bool} = fill(true, length(node_id))
     control_mapping::OrderedDict{Tuple{NodeID, String}, ControlStateUpdate} = OrderedDict()
     control_type::Vector{ContinuousControlType.T} =
         fill(ContinuousControlType.None, length(node_id))
@@ -1062,11 +1145,63 @@ const TimeDependentCache{T} = @NamedTuple{
     t_prev_call::Vector{T},
 } where {T}
 
+@enumx ListenVariableType Level Storage FlowRate ConcentrationExternal Concentration CompoundVariable One
+
+"The function f of a term of a compound variable"
+@enumx VariableFunction Identity Exponential Inverse Power
+
+"""
+A term of a compound variable: `coefficient * f(weight * variable + offset)`.
+listen_node_id: The node the variable is obtained from, or the listening node itself for a nested compound variable
+    and for the constant `one`
+variable: The name of the variable
+weight: Factor multiplying the variable inside f
+look_ahead: Look ahead in time for time series variables
+type: The type of `variable`, to not compare strings when evaluating the subvariable
+func: The function f
+coefficient: Factor multiplying the outcome of f
+offset: Constant added to the weighted variable inside f
+plain: Whether the term is `weight * variable`, as it is without `function`, `coefficient` and `offset`
+nested: If nonzero, the index in `CompoundVariable.nested` of the compound variable used as the variable
+power: The exponent for f = Power
+"""
 @kwdef struct SubVariable
     listen_node_id::NodeID
     variable::String
     weight::Float64
     look_ahead::Float64
+    type::ListenVariableType.T = listen_variable_type(variable)
+    func::VariableFunction.T = VariableFunction.Identity
+    coefficient::Float64 = 1.0
+    offset::Float64 = 0.0
+    # Models can have many thousands of plain terms, which this lets skip applying f
+    plain::Bool = func == VariableFunction.Identity && isone(coefficient) && iszero(offset)
+    nested::Int32 = 0
+    power::Float64 = 1.0
+end
+
+"Prefix of a `variable` that refers to another compound variable, e.g. `compound_variable.2`"
+const NESTED_VARIABLE_PREFIX = "compound_variable."
+
+"The type of a listen variable, or `nothing` if it is not supported"
+function listen_variable_type(variable::String)::Union{Nothing, ListenVariableType.T}
+    return if startswith(variable, NESTED_VARIABLE_PREFIX)
+        ListenVariableType.CompoundVariable
+    elseif variable == "level"
+        ListenVariableType.Level
+    elseif variable == "storage"
+        ListenVariableType.Storage
+    elseif variable == "flow_rate"
+        ListenVariableType.FlowRate
+    elseif startswith(variable, "concentration_external.")
+        ListenVariableType.ConcentrationExternal
+    elseif startswith(variable, "concentration.")
+        ListenVariableType.Concentration
+    elseif variable == "one"
+        ListenVariableType.One
+    else
+        nothing
+    end
 end
 
 """
@@ -1083,7 +1218,16 @@ threshold_low: the thresholds this compound variable will be
     subvariables::Vector{SubVariable} = SubVariable[]
     threshold_high::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
     threshold_low::Vector{ScalarConstantInterpolation} = ScalarConstantInterpolation[]
+    # The thresholds that are constant in time, NaN for those that vary in time
+    threshold_high_value::Vector{Float64} = Float64[]
+    threshold_low_value::Vector{Float64} = Float64[]
+    # The compound variables that subvariables refer to, see `SubVariable.nested`. This comes
+    # last to keep the fields above, which every evaluation reads, in one cache line.
+    nested::Vector{CompoundVariable} = CompoundVariable[]
 end
+
+"The `nested` of the compound variables that do not refer to others, which is never changed"
+const NO_NESTED_COMPOUND_VARIABLES = CompoundVariable[]
 
 """
 node_id: node ID of the DiscreteControl node
@@ -1284,9 +1428,11 @@ demand_interpolation: Timeseries interpolation objects for demands
 demand_from_timeseries: If false the demand comes from the BMI or is fixed
 allocated: water flux currently allocated to UserDemand per demand priority (node_idx, demand_priority_idx)
 return_factor: the factor in [0,1] of how much of the abstracted water is given back to the system
-min_level: The level of the source Basin below which the UserDemand does not abstract
-    (not applied to inflow from Junction nodes, which have no level)
+min_level: The level of the source Basin below which the UserDemand does not abstract,
+    -Inf if the input leaves it empty (not applied to inflow from Junction nodes, which have no level)
 cumulative_inflow: The summed inflow since the start of the simulation
+concentration_itp: per UserDemand per substance the timeseries interpolation of the concentration
+    that it adds to its return flow
 in_routed_subgraph: whether the UserDemand node is part of one of the Junction subgraphs,
     in which case its flows are computed in `formulate_junction_flow!`
 return_mass: The mass per substance in the return flow in the last timestep (substance, node), only computed
@@ -1310,6 +1456,7 @@ return_mass: The mass per substance in the return flow in the last timestep (sub
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
     min_level::Vector{Float64} = zeros(length(node_id))
     cumulative_inflow::Vector{Float64} = zeros(length(node_id))
+    concentration_itp::Vector{Vector{ScalarConstantInterpolation}}
     in_routed_subgraph::Vector{Bool} = fill(false, length(node_id))
     return_mass::Matrix{Float64} = zeros(0, length(node_id))
 end
@@ -1421,6 +1568,8 @@ const ModelGraph = MetaGraph{
 The part of the parameters passed to the rhs and callbacks that are mutable.
 - `new_time_dependent_cache`: Whether the `t` with which `water_balance!` is called is considered new,
    and thus whether `time_dependent_cache` must be updated
+- `refresh_time_dependent_cache`: Whether at the next new `t` all time series in `time_dependent_cache`
+   must be evaluated, also those that are constant in time, because a control state change replaced some of them
 - `refresh_jac`: Whether the Jacobian needs to be re-evaluated for the current Newton solve.
    This flag doesn't get passed to `update_coefficients!` for `RibasimJacobian`, so we capture it by
    wrapping do_newJW. It is reset after the evaluation, so that the Jacobian is only evaluated at the
@@ -1429,43 +1578,22 @@ The part of the parameters passed to the rhs and callbacks that are mutable.
 - `jac_version`: Incremented on every Jacobian evaluation, so the linear solve knows when to refactorize
 - `ad_active`: Whether (parts of) the rhs are called with automatic differentiation. If `true`, storage derived
    quantities are not cached but computed on-demand, to maintain a differentiable computational pipeline
+- `skip_low_storage_factor`: Whether the low storage factor will be excluded when computing flows. Exclusion is needed
+   for allocation, as the low storage factor is a decision variable there
 - `tprev`: The start of the current time step, set as soon as a time step is accepted, see
    [`update_cumulative_forcing!`](@ref) and [`interpolation_time`](@ref)
 - `defer_interrupt`: Whether Ctrl-C is only handled in between time steps, see [`solve!`](@ref)
 """
 @kwdef mutable struct ParametersMutable
     new_time_dependent_cache::Bool = true
+    refresh_time_dependent_cache::Bool = true
     refresh_jac::Bool = true
     jac_naccept::Int = 0
     jac_version::Int = 0
     ad_active::Bool = false
+    skip_low_storage_factor::Bool = false
     tprev::Float64 = 0.0
     defer_interrupt::Bool = false
-end
-
-"""
-    @ad_active p expr
-
-Evaluate `expr` with `p.p_mutable.ad_active` set to `true`, restoring the previous value
-afterwards (also when `expr` throws). Returns the value of `expr`.
-
-```julia
-@ad_active p begin
-    jacobian!(f!, du, J, prep, backend, x, Constant(t))
-end
-```
-"""
-macro ad_active(p, expr)
-    return quote
-        p_mutable = $(esc(p)).p_mutable
-        ad_active_prev = p_mutable.ad_active
-        p_mutable.ad_active = true
-        try
-            $(esc(expr))
-        finally
-            p_mutable.ad_active = ad_active_prev
-        end
-    end
 end
 
 """
@@ -1621,3 +1749,38 @@ end
 
 Base.show(io::IO, ::Parameters) = print(io, "Ribasim Parameters")
 Base.show(io::IO, ::MIME"text/plain", ::Parameters) = print(io, "Ribasim Parameters")
+
+"""
+    @with_flags :flag... p expr
+
+Evaluate `expr` with the given flags of `p.p_mutable` set to `true`, restoring their previous
+values afterwards (also when `expr` throws). Returns the value of `expr`. The flags must be
+literal Symbols, see [`ParametersMutable`](@ref).
+
+```julia
+@with_flags :ad_active :skip_low_storage_factor p begin
+    formulate_flows!(du, storage, p, t)
+end
+```
+"""
+macro with_flags(args...)
+    length(args) ≥ 3 || error("Usage: @with_flags :flag... p expr")
+    flags = args[1:(end - 2)]
+    p, expr = args[end - 1], args[end]
+    all(flag -> flag isa QuoteNode, flags) || error("The flags must be literal Symbols.")
+    previous = [gensym(:flag_previous) for _ in flags]
+    # All previous values are read before any flag is set, so repeated flags are restored too
+    save = [:($value = getfield(p_mutable, $flag)) for (flag, value) in zip(flags, previous)]
+    set = [:(setfield!(p_mutable, $flag, true)) for flag in flags]
+    restore = [:(setfield!(p_mutable, $flag, $value)) for (flag, value) in zip(flags, previous)]
+    return quote
+        p_mutable = $(esc(p)).p_mutable
+        $(save...)
+        $(set...)
+        try
+            $(esc(expr))
+        finally
+            $(restore...)
+        end
+    end
+end

@@ -1,7 +1,7 @@
 minimize
 obj: 1 flow_change_TabulatedRatingCurve_#2_
 subject to
-tabulated_rating_curve_capacity_constraint_TabulatedRatingCurve_#2_: -0.002910761673547932 basin_storage_change_Basin_#1_ + 1 flow_(Basin_#1,_TabulatedRatingCurve_#2)_ <= 0.0012911178455991563
+tabulated_rating_curve_capacity_constraint_TabulatedRatingCurve_#2_: -0.0029107616735479323 basin_storage_change_Basin_#1_ + 1 flow_(Basin_#1,_TabulatedRatingCurve_#2)_ <= 0.0012911178455991563
 c2: -1 low_storage_factor_Basin_#1_ <= -1
 c3: 1 level_demand_error_Basin_#1,1,lower,first_ + 1 level_demand_error_Basin_#1,1,upper,first_ <= 0.19677302761139528
 c4: 1 level_demand_error_Basin_#1,1,lower,second_ + 1 level_demand_error_Basin_#1,1,upper,second_ <= 0

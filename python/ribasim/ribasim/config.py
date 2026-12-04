@@ -51,6 +51,7 @@ from ribasim.schemas import (
     PumpTimeSchema,
     TabulatedRatingCurveStaticSchema,
     TabulatedRatingCurveTimeSchema,
+    UserDemandConcentrationSchema,
     UserDemandStaticSchema,
     UserDemandTimeSchema,
 )
@@ -328,6 +329,10 @@ class UserDemand(NodeModel):
         default_factory=TableModel[UserDemandTimeSchema],
         json_schema_extra={"sort_keys": ["node_id", "demand_priority", "time"]},
     )
+    concentration: TableModel[UserDemandConcentrationSchema] = Field(
+        default_factory=TableModel[UserDemandConcentrationSchema],
+        json_schema_extra={"sort_keys": ["node_id", "substance", "time"]},
+    )
 
 
 class LevelDemand(NodeModel):
@@ -470,7 +475,14 @@ class LinearResistance(NodeModel):
 class ContinuousControl(NodeModel):
     variable: TableModel[ContinuousControlVariableSchema] = Field(
         default_factory=TableModel[ContinuousControlVariableSchema],
-        json_schema_extra={"sort_keys": ["node_id", "listen_node_id", "variable"]},
+        json_schema_extra={
+            "sort_keys": [
+                "node_id",
+                "compound_variable_id",
+                "listen_node_id",
+                "variable",
+            ]
+        },
     )
     function: TableModel[ContinuousControlFunctionSchema] = Field(
         default_factory=TableModel[ContinuousControlFunctionSchema],

@@ -238,6 +238,43 @@ end
     test_extrapolation.(user_demand.demand_interpolation[1][1:2])
 end
 
+@testitem "UserDemand min_level in allocation" begin
+    using DataFrames: DataFrame
+    using Dates: DateTime
+
+    toml_path = normpath(
+        @__DIR__,
+        "../../generated_testmodels/small_primary_secondary_network/ribasim.toml",
+    )
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+
+    # After the first two days the Basins are at the min_level of the UserDemand nodes,
+    # so allocation should not allocate water that cannot be abstracted
+    df = DataFrame(Ribasim.allocation_data(model))
+    df = df[
+        (df.node_type .== "UserDemand") .&& (df.time .>= DateTime(2020, 1, 3)) .&&
+            .!isnan.(df.demand),
+        :,
+    ]
+    @test !isempty(df)
+    @test all(df.allocated .< 0.01)
+    @test all(isapprox.(df.allocated, df.supplied; atol = 0.01))
+
+    # A UserDemand at its min_level is still supplied through an allocation controlled inflow
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/user_demand_min_level/ribasim.toml")
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+    df = DataFrame(Ribasim.allocation_data(model))
+    df = df[(df.node_type .== "UserDemand") .&& .!isnan.(df.demand), :]
+    @test sort(unique(df.node_id)) == [4, 8]
+    @test all(df.allocated .> 0.09)
+    @test all(df.supplied .> 0.01)
+end
+
 @testitem "Low storage factor only prevents negative storage" begin
     import BasicModelInterface as BMI
     import JuMP
@@ -453,6 +490,19 @@ end
     pump.min_upstream_level[pump_id.idx].u .= 10.0
     @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0, scaling.flow) ==
         (0.0, 0.0)
+
+    # Like in the linearized connector rows, LevelBoundary levels are read at the end of the
+    # allocation timestep, where the LevelBoundary downstream of Outlet #10 is above the Basin
+    outlet_id = NodeID(:Outlet, 10, p_independent)
+    basin_level = Ribasim.get_level(0.0, p, outlet.inflow_link[outlet_id.idx].link[1], 0.0)
+    level_boundary_id = outlet.downstream_level_id[outlet_id.idx]
+    p_independent.level_boundary.level[level_boundary_id.idx] = Ribasim.ConstantInterpolation(
+        [basin_level - 1.0, basin_level + 1.0],
+        [0.0, 43200.0];
+        extrapolation = Ribasim.ConstantExtrapolation,
+    )
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow) ==
+        (0.0, 0.0)
 end
 
 @testitem "Level reduction factors limit the capacity of allocation controlled nodes" begin
@@ -479,8 +529,10 @@ end
     function flow(flow_rate)
         # Evaluate min_upstream_level again
         p.p_mutable.new_time_dependent_cache = true
+        p.p_mutable.refresh_time_dependent_cache = true
+        Ribasim.update_time_dependent_cache!(p, t)
         return Ribasim.pump_or_outlet_flow(
-            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet, true
+            outlet, outlet_id, 0.0, 0.0, p, t, flow_rate, p.time_dependent_cache.outlet
         )
     end
 
@@ -753,6 +805,13 @@ end
         Ribasim.FEASIBILITY_TOLERANCE
     @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
         Ribasim.FEASIBILITY_TOLERANCE
+
+    # The same holds for a retry without presolve
+    Ribasim.optimize_cold!(problem; presolve = false)
+    @test JuMP.get_attribute(problem, "presolve") == "off"
+    @test JuMP.value(first(x)) >= 0
+    Ribasim.optimize_cold!(problem)
+    @test JuMP.get_attribute(problem, "presolve") == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin
@@ -806,10 +865,13 @@ end
         (; p, u, t) = model.integrator
         allocation_model = only(p.p_independent.allocation.allocation_models)
         du = zero(u)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, u, du, t)
+        storage = p.current_basin_properties.current_storage
+        linearization = p.p_independent.allocation.flow_linearization[]
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t + 86400.0)
+        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
         kept = control_constraint_data(allocation_model.problem)
         Ribasim.rebuild_control_constraints!(allocation_model, p.p_independent)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, u, du, t)
+        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
         return kept, control_constraint_data(allocation_model.problem)
     end
 
@@ -1008,4 +1070,240 @@ end
     # The indices reported by the analysis are those of the JuMP model
     @test Ribasim.constraint_ref_from_index(problem, JuMP.index(test_lower)) == test_lower
     @test Ribasim.variable_ref_from_index(problem, JuMP.index(x)) == x
+end
+
+@testitem "Rating curve capacity uses the area of its inflow Basin" begin
+    import JuMP
+
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/allocation_example/ribasim.toml")
+    model = Ribasim.Model(toml_path)
+    (; p, t) = model.integrator
+    (; tabulated_rating_curve, allocation) = p.p_independent
+    (; current_area) = p.current_basin_properties
+
+    # The index of this rating curve differs from that of its inflow Basin
+    node_id = only(tabulated_rating_curve.node_id)
+    inflow_id = tabulated_rating_curve.inflow_link[node_id.idx].link[1]
+    @test inflow_id.idx != node_id.idx
+    allocation_model = only(
+        am for am in allocation.allocation_models if
+            node_id in am.node_ids_in_subnetwork.tabulated_rating_curve_ids_subnetwork
+    )
+
+    tabulated_rating_curve.allocation_controlled[node_id.idx] = true
+    Ribasim.update_control_states!(allocation_model, p.p_independent)
+    current_area .= 1000.0 .* eachindex(current_area)
+    Ribasim.set_simulation_data!(allocation_model, tabulated_rating_curve, p, t)
+
+    qh = tabulated_rating_curve.interpolations[
+        tabulated_rating_curve.current_interpolation_index[node_id.idx](t),
+    ]
+    h = Ribasim.get_level(0.0, p, inflow_id, t)
+    factor = Ribasim.level_reduction_factor(tabulated_rating_curve, node_id, p, t)
+    ∂q_∂s = factor * Ribasim.forward_diff(qh, h) / current_area[inflow_id.idx]
+    @test ∂q_∂s != 0
+
+    (; problem, scaling) = allocation_model
+    constraint = problem[:tabulated_rating_curve_capacity_constraint][node_id]
+    storage_change = problem[:basin_storage_change][inflow_id]
+    @test JuMP.normalized_coefficient(constraint, storage_change) ≈
+        -∂q_∂s * scaling.storage / scaling.flow
+end
+
+@testitem "set_storage_derivative!" begin
+    import JuMP
+
+    toml_path = normpath(
+        @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
+    )
+    model = Ribasim.Model(toml_path)
+    allocation_model = only(model.integrator.p.p_independent.allocation.allocation_models)
+    (; problem, scaling) = allocation_model
+    constraint = first(problem[:linear_resistance_constraint])
+
+    for (derivative, basin_id) in
+        zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
+        Ribasim.set_storage_derivative!(allocation_model, constraint, basin_id, derivative)
+        storage_change = problem[:basin_storage_change][basin_id]
+        # The constraint is flow - ∂q/∂S * ΔS = ..., in scaled units
+        @test JuMP.normalized_coefficient(constraint, storage_change) ≈
+            -derivative * scaling.storage / scaling.flow
+    end
+end
+
+@testitem "formulate_fixed_control_flows!" begin
+    using Ribasim: Ribasim, @with_flags
+
+    pid_flows, continuous_flows = Float64[], Float64[]
+
+    # The second model has both PidControl and ContinuousControl
+    for model_name in ("basic", "pid_continuous_control")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, current_basin_properties) = p
+        (; flow_ranges, pid_control, continuous_control) = p_independent
+        du_physical = zero(u)
+        Ribasim.water_balance!(du_physical, u, p, t)
+
+        flow_idx(id) = flow_ranges.horizontal[Symbol(lowercase(string(id.type)))][id.idx]
+        pid_idxs = Int[flow_idx(id) for id in pid_control.controlled_node_id]
+        continuous_idxs = Int[flow_idx(id) for id in continuous_control.controlled_node_id]
+        controlled_idxs = [pid_idxs; continuous_idxs]
+        append!(pid_flows, du_physical.flow[pid_idxs])
+        append!(continuous_flows, du_physical.flow[continuous_idxs])
+
+        # With the Basins far from empty and no limit active, a PID controlled flow equals
+        # its flow rate
+        pid_flow_rates = Float64[du_physical.flow[idx] for idx in pid_idxs]
+        continuous_flow_rates = copy(continuous_control.continuous_control_compound_variables)
+
+        function formulate(pid_rates, continuous_rates; storage_factor = 1.0)
+            storage_uplink = zero(p_independent.storage_uplink)
+            storage_downlink = zero(p_independent.storage_downlink)
+            Ribasim.set_uplink_downlink_storage!(
+                storage_uplink,
+                storage_downlink,
+                storage_factor .* current_basin_properties.current_storage,
+                p_independent,
+            )
+            du = zero(u)
+            du .= 1.0
+            @with_flags :ad_active p Ribasim.formulate_fixed_control_flows!(
+                du, storage_uplink, storage_downlink, pid_rates, continuous_rates, p, t
+            )
+            return du
+        end
+
+        rates = (pid_flow_rates, continuous_flow_rates)
+
+        # All flows are those of the physical layer
+        du = formulate(rates...)
+        @test du.flow ≈ du_physical.flow
+
+        # The given storages are used
+        @test !(formulate(rates...; storage_factor = 0.5).flow ≈ du_physical.flow)
+
+        # Controlled flow rates do not follow the storages
+        du = formulate(rates...; storage_factor = 1.01)
+        @test du.flow[controlled_idxs] ≈ du_physical.flow[controlled_idxs]
+
+        # The flow rates of controlled nodes are the given ones
+        du = formulate(zero(pid_flow_rates), continuous_flow_rates)
+        @test all(iszero, du.flow[pid_idxs])
+        du = formulate(pid_flow_rates, zero(continuous_flow_rates))
+        @test all(iszero, du.flow[continuous_idxs])
+    end
+
+    # Both kinds of control occur with a nonzero flow
+    @test any(!iszero, pid_flows)
+    @test any(!iszero, continuous_flows)
+end
+
+@testitem "linearize_flows!" begin
+    using Ribasim: Ribasim, NodeType, @with_flags
+
+    # Together these have all connector node types, PidControl, ContinuousControl and allocation
+    for model_name in ("basic", "pump_pit", "pid_continuous_control", "allocation_example")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, time_dependent_cache, current_basin_properties) = p
+        (; flow_ranges, continuous_control, storage_uplink, storage_downlink) = p_independent
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+        storage = copy(current_basin_properties.current_storage)
+
+        # With allocation the memory is allocated when the model is initialized
+        (; allocation) = p_independent
+        @test isassigned(allocation.flow_linearization) == Ribasim.is_active(allocation)
+        linearization = Ribasim.FlowLinearization(; p_independent.state_ranges)
+
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t)
+        (; q0, ∂q_∂s_up, ∂q_∂s_down) = linearization
+
+        # The same as the derivative per node of the flow functions, at a fixed flow rate
+        for node in (
+                    p_independent.pump,
+                    p_independent.outlet,
+                    p_independent.linear_resistance,
+                    p_independent.manning_resistance,
+                    p_independent.tabulated_rating_curve,
+                ),
+                node_id in node.node_id
+
+            a = node.inflow_link[node_id.idx].link[1]
+            b = node.downstream_level_id[node_id.idx]
+            s_a = a.is_basin ? storage[a.idx] : 0.0
+            s_b = b.is_basin ? storage[b.idx] : 0.0
+            idx = flow_ranges.horizontal[Symbol(Ribasim.snake_case(string(node_id.type)))][node_id.idx]
+
+            q = if node_id.type in (NodeType.Pump, NodeType.Outlet)
+                cache = node_id.type == NodeType.Pump ? time_dependent_cache.pump :
+                    time_dependent_cache.outlet
+                flow_rate = Ribasim.pump_or_outlet_flow_rate(
+                    node,
+                    node_id.idx,
+                    du,
+                    continuous_control.continuous_control_compound_variables,
+                    u.pid_integral,
+                    storage_uplink,
+                    storage_downlink,
+                    p,
+                    t,
+                    cache,
+                )
+                (x, y) -> Ribasim.pump_or_outlet_flow(node, node_id, x, y, p, t, flow_rate, cache)
+            else
+                flow = if node_id.type == NodeType.LinearResistance
+                    Ribasim.linear_resistance_flow
+                elseif node_id.type == NodeType.ManningResistance
+                    Ribasim.manning_resistance_flow
+                else
+                    Ribasim.tabulated_rating_curve_flow
+                end
+                (x, y) -> flow(node, node_id, x, y, p, t)
+            end
+
+            @with_flags :ad_active p begin
+                @test q0.flow[idx] ≈ @with_flags :skip_low_storage_factor p q(s_a, s_b)
+                @test ∂q_∂s_up.flow[idx] ≈ Ribasim.forward_diff(x -> q(x, s_b), s_a)
+                @test ∂q_∂s_down.flow[idx] ≈ Ribasim.forward_diff(y -> q(s_a, y), s_b)
+            end
+        end
+        @test !p.p_mutable.ad_active
+        @test !p.p_mutable.skip_low_storage_factor
+    end
+end
+
+@testitem "linearize_flows! does not renew the time dependent cache" begin
+    # The physical layer continues at the intervention time after allocation, and reads the
+    # time series values from the cache as long as the time is the same
+    for (model_name, node_type, series_name, cache_name) in (
+            ("cyclic_demand", :user_demand, :return_factor, :current_return_factor),
+            ("pid_control", :pid_control, :target, :current_target),
+        )
+        toml_path = normpath(@__DIR__, "../../generated_testmodels", model_name, "ribasim.toml")
+        model = Ribasim.Model(toml_path)
+        (; u, p, t) = model.integrator
+        (; p_independent, p_mutable, time_dependent_cache, current_basin_properties) = p
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+
+        series = getfield(getfield(p_independent, node_type), series_name)
+        cache = getfield(getfield(time_dependent_cache, node_type), cache_name)
+        cached = copy(cache)
+
+        # The end of an allocation timestep where the series differs from the cache
+        idx = findfirst(!Ribasim.is_constant_in_time, series)
+        t_end = series[idx].t[2] + 86400.0
+        @test series[idx](t_end) != cached[idx]
+
+        linearization = Ribasim.FlowLinearization(; p_independent.state_ranges)
+        storage = copy(current_basin_properties.current_storage)
+        p_mutable.new_time_dependent_cache = true
+        Ribasim.linearize_flows!(linearization, p, storage, u, du, t_end)
+        @test cache == cached
+        @test p_mutable.new_time_dependent_cache
+    end
 end

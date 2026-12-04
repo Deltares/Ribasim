@@ -281,15 +281,18 @@ problem of a large subnetwork, since most flows follow from linearized flow-leve
 Solves that do reuse a basis need fewer iterations, but on large subnetworks they can take
 much longer and more often end in status Unknown.
 
-The tolerances are set for every solve instead of being reset after a solve with other
-tolerances, because changing an attribute after a solve makes JuMP reject its solution.
+Presolve can be turned off for a retry, see `optimize_multi_objective!`.
+The tolerances and presolve are set for every solve instead of being reset after a retry,
+because changing an attribute after a solve makes JuMP reject its solution.
 """
 function optimize_cold!(
         problem::JuMP.Model;
         feasibility_tolerance::Float64 = FEASIBILITY_TOLERANCE,
+        presolve::Bool = true,
     )::Nothing
     JuMP.set_attribute(problem, "primal_feasibility_tolerance", feasibility_tolerance)
     JuMP.set_attribute(problem, "dual_feasibility_tolerance", feasibility_tolerance)
+    JuMP.set_attribute(problem, "presolve", presolve ? "choose" : "off")
     status = HiGHS.Highs_clearSolver(JuMP.unsafe_backend(problem))
     @assert status == HiGHS.kHighsStatusOk
     JuMP.optimize!(problem)
@@ -807,5 +810,62 @@ function average_record(
         datum.node_id,
         datum.node_type,
         sum(durations[d.time] * d.flow_rate for d in group) / Δt,
+    )
+end
+
+"""
+The level reduction factor that the physical layer applies to the flow of a Pump or Outlet,
+see `pump_or_outlet_flow`, for allocation. It is held constant over the allocation timestep,
+which keeps the problem linear. Allocation passes the end of the timestep as `t`: like in the
+linearized connector rows, LevelBoundary levels are read there, while `get_level` gives the
+Basin levels at the start of the timestep.
+"""
+function level_reduction_factor(
+        node::Union{Pump, Outlet},
+        node_id::NodeID,
+        p::Parameters,
+        t::Float64,
+    )::Float64
+    (; level_difference_threshold) = p.p_independent
+    inflow_id = node.inflow_link[node_id.idx].link[1]
+    downstream_id = node.downstream_level_id[node_id.idx]
+    # Outside of automatic differentiation get_level ignores the storage argument
+    src_level = get_level(0.0, p, inflow_id, t)
+    dst_level = get_level(0.0, p, downstream_id, t)
+
+    return level_reduction_factor(
+        node,
+        src_level,
+        dst_level,
+        node.min_upstream_level[node_id.idx](t),
+        node.max_downstream_level[node_id.idx](t),
+        level_difference_threshold,
+    )
+end
+
+"""
+The level reduction factor of a TabulatedRatingCurve for allocation, see
+`tabulated_rating_curve_flow`. Like for a Pump or Outlet it is held constant over the
+allocation timestep, with the Basin levels at its start and the LevelBoundary levels at its
+end `t`.
+"""
+function level_reduction_factor(
+        tabulated_rating_curve::TabulatedRatingCurve,
+        node_id::NodeID,
+        p::Parameters,
+        t::Float64,
+    )::Float64
+    (; level_difference_threshold) = p.p_independent
+    inflow_id = tabulated_rating_curve.inflow_link[node_id.idx].link[1]
+    downstream_id = tabulated_rating_curve.downstream_level_id[node_id.idx]
+    # Outside of automatic differentiation get_level ignores the storage argument
+    src_level = get_level(0.0, p, inflow_id, t)
+    dst_level = get_level(0.0, p, downstream_id, t)
+    return level_reduction_factor(
+        tabulated_rating_curve,
+        node_id,
+        src_level,
+        dst_level,
+        level_difference_threshold,
     )
 end

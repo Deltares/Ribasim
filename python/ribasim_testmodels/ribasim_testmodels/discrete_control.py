@@ -454,6 +454,31 @@ def compound_variable_condition_model() -> Model:
     return model
 
 
+def nested_compound_variable_condition_model() -> Model:
+    """Model with a DiscreteControl condition on a compound variable that refers to another.
+
+    Compound variable 2 is the exponential of compound variable 1 of
+    `compound_variable_condition_model`, and its threshold is the exponential of the
+    threshold of that model, so that the Pump switches on at the same time.
+    """
+    model = compound_variable_condition_model()
+    model.discrete_control.variable.df = discrete_control.Variable(
+        node_id=6,
+        compound_variable_id=[1, 1, 2],
+        listen_node_id=[2, 3, None],
+        variable=["flow_rate", "flow_rate", "compound_variable.1"],
+        weight=[0.5, 0.5, 1.0],
+        function=["identity", "identity", "exponential"],
+    ).df
+    model.discrete_control.condition.df = discrete_control.Condition(
+        node_id=6,
+        compound_variable_id=2,
+        condition_id=1,
+        threshold_high=[float(np.exp(0.5))],
+    ).df
+    return model
+
+
 def level_range_model() -> Model:
     """
     Keep the level of a Basin within a range around a setpoint, under the influence of time-varying forcing.

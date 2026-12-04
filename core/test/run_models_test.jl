@@ -404,6 +404,10 @@ end
     # The return flows carry the concentrations of the abstracted water
     @test all(isapprox.(concentration("Continuity"), 1.0))
     @test all(isapprox.(concentration("FlowBoundary") .+ concentration("Initial"), 1.0))
+    # The `UserDemand / concentration` table of UserDemand #3 adds 10 g/m³ of Cl to its
+    # return flow of 0.25 m³/s into Basin #2. That 2.5 g/s leaves with the net outflow of 1 m³/s.
+    is_cl_2 = (table.substance .== "Cl") .& (table.node_id .== 2)
+    @test last(table.concentration[is_cl_2]) ≈ 2.5 rtol = 1.0e-2
 end
 
 @testitem "Tracers with masses that round to below zero" begin
@@ -960,7 +964,7 @@ end
     (; basin) = model.integrator.p.p_independent
     idx = findfirst(==(2189), getfield.(basin.node_id, :value))
     reserve = basin.low_storage_reserve[idx]
-    _, bottom = Ribasim.basin_bottom(basin, basin.node_id[idx])
+    bottom = Ribasim.basin_bottom(basin, basin.node_id[idx])
     @test all(>=(reserve), basin_table.storage)
     @test all(x -> x - bottom < 0.01, basin_table.level)
     @test all(x -> abs(x) < 1.0e-5, basin_table.storage_rate)

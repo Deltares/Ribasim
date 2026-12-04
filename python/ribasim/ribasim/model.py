@@ -289,7 +289,22 @@ class Model(FileModel, ParentModel):
             sub.write(internal=internal, external=external)
 
         if internal:
-            shutil.move(db_path, db_path.with_name("database.gpkg"))
+            target = db_path.with_name("database.gpkg")
+            # A program with the old database open, like QGIS, can leave a WAL or
+            # journal file next to it. SQLite pairs these by file name, so it would
+            # apply them to the new database and corrupt it. They are of no use once
+            # the database is replaced, see "Unlinking or renaming a database file
+            # while in use" in https://www.sqlite.org/howtocorrupt.html.
+            for suffix in ("-wal", "-shm", "-journal"):
+                try:
+                    target.with_name(target.name + suffix).unlink(missing_ok=True)
+                except PermissionError as e:
+                    # Windows doesn't allow removing a file that is open elsewhere
+                    raise PermissionError(
+                        f"Cannot overwrite {target}, as another program has it open "
+                        "for editing, like QGIS. Stop editing it there and try again."
+                    ) from e
+            shutil.move(db_path, target)
 
     def set_crs(self, crs: str) -> None:
         """Set the coordinate reference system of the data in the model.
@@ -486,7 +501,8 @@ class Model(FileModel, ParentModel):
         for table in tables:
             if table is None:
                 continue
-            pairs = table[["node_id", "listen_node_id"]].drop_duplicates()
+            pairs = table[["node_id", "listen_node_id"]].dropna().drop_duplicates()
+            pairs = pairs.astype(np.int32)
             pairs.columns = pd.Index(["to_node_id", "from_node_id"])
             parts.append(pairs)
 
@@ -752,10 +768,10 @@ class Model(FileModel, ParentModel):
                 lambda t: link_amount[cast(str, t)][2]
             )
             violations = from_node_info[from_node_info["from_node_count"] < min_out]
-            for _, row in violations.iterrows():
+            for row in violations.itertuples():
                 is_valid = False
                 logger.error(
-                    f"Node {row['from_node_id']} must have at least {link_amount[row['from_node_type']][2]} outneighbor(s) (got {row['from_node_count']})"
+                    f"Node {row.from_node_id} must have at least {link_amount[cast(str, row.from_node_type)][2]} outneighbor(s) (got {row.from_node_count})"
                 )
 
         # count occurrence of "to_node" which reflects the number of inneighbors
@@ -780,10 +796,10 @@ class Model(FileModel, ParentModel):
                 lambda t: link_amount[cast(str, t)][0]
             )
             violations = to_node_info[to_node_info["to_node_count"] < min_in]
-            for _, row in violations.iterrows():
+            for row in violations.itertuples():
                 is_valid = False
                 logger.error(
-                    f"Node {row['to_node_id']} must have at least {link_amount[row['to_node_type']][0]} inneighbor(s) (got {row['to_node_count']})"
+                    f"Node {row.to_node_id} must have at least {link_amount[cast(str, row.to_node_type)][0]} inneighbor(s) (got {row.to_node_count})"
                 )
 
         return is_valid

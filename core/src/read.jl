@@ -14,6 +14,7 @@ function initialize_allocation!(
     )::Nothing
     (; graph, allocation, pump, outlet) = p_independent
     (; subnetwork_ids, allocation_models) = allocation
+    allocation.flow_linearization[] = FlowLinearization(; p_independent.state_ranges)
     subnetwork_ids_ = sort(collect(keys(graph[].node_ids)))
 
     # If no subnetworks are defined, there is no allocation to initialize
@@ -672,6 +673,7 @@ function TabulatedRatingCurve(db::DB, config::Config, graph::MetaGraph)
 
     errors && error("Errors occurred when parsing TabulatedRatingCurve data.")
 
+    set_rating_curve_tables!(rating_curve)
     return rating_curve
 end
 
@@ -696,16 +698,10 @@ function ManningResistance(db::DB, config::Config, graph::MetaGraph, basin::Basi
         manning_resistance.control_mapping,
     )
 
-    map!(
-        id -> basin_bottom(basin, inflow_id(graph, id))[2],
-        manning_resistance.upstream_bottom,
-        node_id,
-    )
-    map!(
-        id -> basin_bottom(basin, outflow_id(graph, id))[2],
-        manning_resistance.downstream_bottom,
-        node_id,
-    )
+    # The neighbor is not necessarily a Basin, then the bottom is not used
+    bottom_or_zero(id) = id.is_basin ? basin_bottom(basin, id) : 0.0
+    map!(id -> bottom_or_zero(inflow_id(graph, id)), manning_resistance.upstream_bottom, node_id)
+    map!(id -> bottom_or_zero(outflow_id(graph, id)), manning_resistance.downstream_bottom, node_id)
 
     errors && error("Errors encountered when parsing ManningResistance data.")
 
@@ -1041,6 +1037,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     errors && error("Errors encountered when parsing Basin data.")
 
     areas, levels, storage, node_ids = interpolate_basin_profile!(basin, profiles)
+    set_basin_profiles!(basin)
 
     if config.logging.verbosity == Debug
         dir = joinpath(config.dir, config.results_dir)
@@ -1063,7 +1060,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     for id in node_id
         # Compute the low storage threshold as the disk of water between the bottom
         # and `depth_threshold` meters above the bottom
-        bottom = basin_bottom(basin, id)[2]
+        bottom = basin_bottom(basin, id)
         basin.low_storage_threshold[id.idx] =
             get_storage_from_level(basin, id.idx, bottom + config.solver.depth_threshold)
         basin.low_storage_reserve[id.idx] = get_storage_from_level(
@@ -1105,6 +1102,28 @@ function get_threshold!(
 end
 
 """
+Parse the `function` of a subvariable, one of "identity", "exponential", "inverse"
+or "power(n)" with n a number. Returns the function and the power.
+"""
+function parse_subvariable_function(
+        name::AbstractString,
+        node_id::NodeID,
+    )::Tuple{VariableFunction.T, Float64}
+    name = strip(name)
+    name == "identity" && return VariableFunction.Identity, 1.0
+    name == "exponential" && return VariableFunction.Exponential, 1.0
+    name == "inverse" && return VariableFunction.Inverse, 1.0
+    if startswith(name, "power(") && endswith(name, ")")
+        power = tryparse(Float64, chopsuffix(chopprefix(name, "power("), ")"))
+        if !isnothing(power) && isfinite(power)
+            return VariableFunction.Power, power
+        end
+    end
+    @error "Unsupported variable function `$name` for $node_id, must be \"identity\", \"exponential\", \"inverse\" or \"power(n)\" with n a number."
+    error("Invalid `function`.")
+end
+
+"""
 Get a CompoundVariable object given its definition in the input data.
 References to listened parameters are added later.
 """
@@ -1115,26 +1134,92 @@ function CompoundVariable(
         conditions_compound_variable = nothing,
         starttime = nothing,
         cyclic_time = false,
+        definitions = Dict{Int32, StructVector}(),
+        stack = (),
     )::CompoundVariable
     # The ID of the node listening to this CompoundVariable
     node_id =
         NodeID(node_type, only(unique(variables_compound_variable.node_id)), node_ids_all)
 
-    compound_variable = CompoundVariable(; node_id)
+    # Most compound variables do not refer to others. Those share one empty vector, since
+    # every object that is allocated here spreads the data of the control nodes in memory.
+    has_nested = any(startswith(NESTED_VARIABLE_PREFIX), variables_compound_variable.variable)
+    nested = has_nested ? CompoundVariable[] : NO_NESTED_COMPOUND_VARIABLES
+    compound_variable = CompoundVariable(; node_id, nested)
     (; subvariables, threshold_high, threshold_low) = compound_variable
+    # Without this the first push! reserves space for 4 subvariables, where most have 1
+    sizehint!(subvariables, length(variables_compound_variable))
 
     # Each row defines a subvariable
     for row in variables_compound_variable
-        listen_node_id = NodeID(row.listen_node_id, node_ids_all)
-        if listen_node_id.type == NodeType.Junction && row.variable != "flow_rate"
-            @error "Can only listen to the flow_rate of a Junction node" listen_node_id node_id row.variable
+        variable = row.variable
+        type = listen_variable_type(variable)
+        if isnothing(type)
+            @error "Unsupported listen variable, the options are level, storage, flow_rate, concentration.<substance>, concentration_external.<substance>, compound_variable.<id> and one" node_id variable
+            error("Invalid `variable`.")
+        end
+        is_nested = type == ListenVariableType.CompoundVariable
+        # A reference to a compound variable and the constant `one` are not obtained from a node
+        has_listen_node = !is_nested && type != ListenVariableType.One
+        if !has_listen_node && !ismissing(row.listen_node_id)
+            @error "The variable `$variable` is not obtained from a node, so its `listen_node_id` must be empty." node_id
+            error("Invalid `listen_node_id`.")
+        elseif has_listen_node && ismissing(row.listen_node_id)
+            @error "Missing `listen_node_id`." node_id variable
             error("Invalid `listen_node_id`.")
         end
-        # Placeholder until actual ref is known
-        variable = row.variable
+        listen_node_id =
+            has_listen_node ? NodeID(row.listen_node_id, node_ids_all) : node_id
+        if listen_node_id.type == NodeType.Junction && variable != "flow_rate"
+            @error "Can only listen to the flow_rate of a Junction node" listen_node_id node_id variable
+            error("Invalid `listen_node_id`.")
+        end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
         look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
-        subvariable = SubVariable(listen_node_id, variable, weight, look_ahead)
+        if !has_listen_node && !iszero(look_ahead)
+            @error "The variable `$variable` cannot have a `look_ahead`. For a reference to a compound variable, set it on the variables of that compound variable." node_id
+            error("Invalid `look_ahead`.")
+        end
+        coefficient =
+            coalesce(row.coefficient, schema_default(typeof(row), Val(:coefficient)))
+        offset = coalesce(row.offset, schema_default(typeof(row), Val(:offset)))
+        func, power = parse_subvariable_function(
+            coalesce(getproperty(row, :function), schema_default(typeof(row), Val(:function))),
+            node_id,
+        )
+
+        nested_idx = 0
+        if is_nested
+            nested_id = tryparse(Int32, chopprefix(variable, NESTED_VARIABLE_PREFIX))
+            if isnothing(nested_id) || !haskey(definitions, nested_id)
+                @error "Variable refers to a compound variable that is not defined." node_id variable
+                error("Invalid `variable`.")
+            end
+            # Only numbered compound variables can be referred to, so only those are in the stack
+            compound_variable_id = first(variables_compound_variable).compound_variable_id
+            stack_nested =
+                ismissing(compound_variable_id) ? stack : (stack..., compound_variable_id)
+            if nested_id in stack_nested
+                @error "Compound variables refer to each other in a cycle." node_id variable
+                error("Invalid `variable`.")
+            end
+            push!(
+                nested,
+                CompoundVariable(
+                    definitions[nested_id],
+                    node_type,
+                    node_ids_all;
+                    definitions,
+                    stack = stack_nested,
+                ),
+            )
+            nested_idx = length(nested)
+        end
+
+        subvariable = SubVariable(;
+            listen_node_id, variable, weight, look_ahead, type, func, power, coefficient, offset,
+            nested = nested_idx,
+        )
         push!(subvariables, subvariable)
     end
 
@@ -1148,7 +1233,25 @@ function CompoundVariable(
         cyclic_time;
         field = :threshold_low,
     )
+    constant_value(itp) = is_constant_in_time(itp) ? first(itp.u) : NaN
+    append!(compound_variable.threshold_high_value, constant_value.(threshold_high))
+    append!(compound_variable.threshold_low_value, constant_value.(threshold_low))
     return compound_variable
+end
+
+"""
+Parse compound variables that are only defined to be referred to, to validate them.
+Those that nothing refers to are otherwise not parsed.
+"""
+function validate_definitions(
+        definitions::AbstractDict,
+        node_type::NodeType.T,
+        node_ids_all::Vector{NodeID},
+    )::Nothing
+    for variables in values(definitions)
+        CompoundVariable(variables, node_type, node_ids_all; definitions)
+    end
+    return nothing
 end
 
 function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Config)
@@ -1178,8 +1281,15 @@ function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Conf
         variables_node = get(variable_groups_lookup, id, compound_variable[1:0])
         variable_by_compound = group_lookup_by_compound_variable_id(variables_node)
 
-        for conditions_compound_variable in
-            pregroup_by_compound_variable_id(conditions_node)
+        condition_groups = pregroup_by_compound_variable_id(conditions_node)
+        # Compound variables without conditions can only be referred to by others
+        if length(variable_by_compound) > length(condition_groups)
+            condition_ids = [first(group).compound_variable_id for group in condition_groups]
+            without_conditions = filter(pair -> first(pair) ∉ condition_ids, variable_by_compound)
+            validate_definitions(without_conditions, NodeType.DiscreteControl, node_ids_all)
+        end
+
+        for conditions_compound_variable in condition_groups
             compound_variable_id = first(conditions_compound_variable).compound_variable_id
             variables_compound_variable = get(
                 variable_by_compound,
@@ -1202,11 +1312,15 @@ function parse_variables_and_conditions(ids::Vector{Int32}, db::DB, config::Conf
                     conditions_compound_variable,
                     config.starttime,
                     cyclic_time,
+                    definitions = variable_by_compound,
                 ),
             )
         end
     end
-    return compound_variables, !errors
+    # Reading leaves the compound variables scattered over the heap, between objects that are
+    # no longer needed. DiscreteControl goes over all of them at every evaluation, which is
+    # much faster on a copy, where they are next to each other in that order.
+    return deepcopy(compound_variables), !errors
 end
 
 function DiscreteControl(db::DB, config::Config, graph::MetaGraph)::DiscreteControl
@@ -1313,12 +1427,35 @@ function continuous_control_compound_variables(db::DB, config::Config, ids)
     # Loop over the ContinuousControl node IDs
     for id in ids
         variable_data = filter(row -> row.node_id == id, data)
+        node_id = NodeID(NodeType.ContinuousControl, id, node_ids_all)
         push!(
             compound_variables,
-            CompoundVariable(variable_data, NodeType.ContinuousControl, node_ids_all),
+            continuous_control_compound_variable(variable_data, node_id, node_ids_all),
         )
     end
     return compound_variables
+end
+
+"The compound variable a ContinuousControl node listens to, from its rows of the Variable table."
+function continuous_control_compound_variable(
+        variable_data::StructVector,
+        node_id::NodeID,
+        node_ids_all::Vector{NodeID},
+    )::CompoundVariable
+    # Rows without compound_variable_id define the compound variable used by the node,
+    # rows with an ID define compound variables that those can refer to
+    root_data = filter(row -> ismissing(row.compound_variable_id), variable_data)
+    if isempty(root_data)
+        @error "$node_id has no rows without a `compound_variable_id` in the Variable table. Those define the compound variable that the node listens to, rows with a `compound_variable_id` can only be referred to."
+        error("Invalid `compound_variable_id`.")
+    end
+    definitions = Dict{Int32, StructVector}()
+    for row_id in unique(skipmissing(variable_data.compound_variable_id))
+        definitions[row_id] =
+            filter(row -> isequal(row.compound_variable_id, row_id), variable_data)
+    end
+    validate_definitions(definitions, NodeType.ContinuousControl, node_ids_all)
+    return CompoundVariable(root_data, NodeType.ContinuousControl, node_ids_all; definitions)
 end
 
 function ContinuousControl(db::DB, config::Config)::ContinuousControl
@@ -1488,14 +1625,25 @@ end
 function UserDemand(db::DB, config::Config, graph::MetaGraph)
     static = fill_demand_priority!(load_structvector(db, config, Schema.UserDemand.Static))
     time = fill_demand_priority!(load_structvector(db, config, Schema.UserDemand.Time))
+    concentration_time = load_structvector(db, config, Schema.UserDemand.Concentration)
     node_id = get_node_ids(db, NodeType.UserDemand)
     cyclic_times = get_cyclic_time(db, "UserDemand")
     demand_priorities = get_all_demand_priorities(db, config)
 
     substances = get_substances(db, config)
+    concentration_itp = get_concentration_itp(
+        concentration_time,
+        node_id,
+        substances,
+        nothing,
+        cyclic_times,
+        config;
+        continuity_tracer = false,
+    )
 
     user_demand = UserDemand(;
         node_id,
+        concentration_itp,
         demand_priorities,
         return_mass = zeros(length(substances), length(node_id)),
     )
@@ -1522,7 +1670,6 @@ function UserDemand(db::DB, config::Config, graph::MetaGraph)
         take_first = Val((:demand_priority,)),
     )
     errors |= parse_parameter!(user_demand, config, Val(:min_level); static, time)
-    errors |= !valid_user_demand_min_level(user_demand)
     errors |= parse_demand!(user_demand, static, time, cyclic_times, demand_priorities, config)
     errors |=
         !valid_demand(
@@ -2598,6 +2745,7 @@ function get_substances(db::DB, config::Config)::OrderedSet{Symbol}
             Schema.Basin.MassLoad,
             Schema.FlowBoundary.Concentration,
             Schema.LevelBoundary.Concentration,
+            Schema.UserDemand.Concentration,
         ]
         data = load_structvector(db, config, table)
         for row in data

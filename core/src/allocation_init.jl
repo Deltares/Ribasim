@@ -446,7 +446,7 @@ function add_linearized_connector_node!(
     # Add constraints: Taylor series linearization of flow-level relationship
     # Mathematical formulation: Q^{n+1} ≈ Q^n + (∂Q/∂h_a)(h_a^{n+1} - h_a^n) + (∂Q/∂h_b)(h_b^{n+1} - h_b^n)
     # For basins, substitute h^{n+1} - h^n ≈ (1/A)(S^{n+1} - S^n) = (1/A)ΔS
-    # This constraint is updated with real values in set_simulation_data! via linearize_connector_node!
+    # This constraint is updated with real values in set_linearized_connector_constraints!
     problem[Symbol(constraint_name)] = JuMP.@constraint(
         problem,
         [node_id = node_ids_subnetwork],

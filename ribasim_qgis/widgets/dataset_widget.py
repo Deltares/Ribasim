@@ -223,7 +223,7 @@ class DatasetWidget:
         rel.setReferencedLayer(to_layer_id)
         rel.setName(name)
         rel.setStrength(
-            # ty: ignore[unresolved-attribute]
+            # ty: ignore[missing-attribute]
             rel.RelationStrength.Composition
         )
         # Both layers use the same field name for their primary key.
@@ -960,7 +960,7 @@ class DatasetWidget:
         )
         tprop = cast(QgsVectorLayerTemporalProperties, maplayer.temporalProperties())
         tprop.setMode(
-            QgsVectorLayerTemporalProperties.TemporalMode.ModeFixedTemporalRange  # ty: ignore[unresolved-attribute]
+            QgsVectorLayerTemporalProperties.TemporalMode.ModeFixedTemporalRange  # ty: ignore[missing-attribute]
         )
         tprop.setFixedTemporalRange(trange)
         tprop.setIsActive(True)

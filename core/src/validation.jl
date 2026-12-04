@@ -205,7 +205,8 @@ sort_key(::Type{Schema.Basin.Time}) = (:node_id, :time)
 sort_key(::Type{Schema.Junction.Static}) = (:node_id, :to_node_id)
 
 sort_key(::Type{Schema.ContinuousControl.Function}) = (:node_id, :input)
-sort_key(::Type{Schema.ContinuousControl.Variable}) = (:node_id, :listen_node_id, :variable)
+sort_key(::Type{Schema.ContinuousControl.Variable}) =
+    (:node_id, :compound_variable_id, :listen_node_id, :variable)
 
 sort_key(::Type{Schema.DiscreteControl.Condition}) =
     (:node_id, :compound_variable_id, :condition_id, :time)
@@ -243,6 +244,7 @@ sort_key(::Type{Schema.Pump.Time}) = (:node_id, :time)
 sort_key(::Type{Schema.TabulatedRatingCurve.Static}) = (:node_id, :control_state, :level)
 sort_key(::Type{Schema.TabulatedRatingCurve.Time}) = (:node_id, :time, :level)
 
+sort_key(::Type{Schema.UserDemand.Concentration}) = (:node_id, :substance, :time)
 sort_key(::Type{Schema.UserDemand.Static}) = (:node_id, :demand_priority)
 sort_key(::Type{Schema.UserDemand.Time}) = (:node_id, :demand_priority, :time)
 
@@ -327,17 +329,26 @@ function valid_user_demand_parameters(
 end
 
 """
-Check that a min_level is provided for the UserDemand nodes that abstract from Basin(s),
-since the abstraction is reduced below this level. It is not needed for Junction inflow,
-which has no level.
+Check that the min_level of a UserDemand is not below the bottom of the Basin(s) it abstracts
+from. The reduction of the abstraction for low storage works from the bottom, so a lower
+min_level would never be reached, which is more likely a mistake than intended. An empty
+min_level, which means no minimum level, is read as -Inf and passes.
 """
-function valid_user_demand_min_level(user_demand::UserDemand)::Bool
+function valid_user_demand_min_level_above_bottom(
+        user_demand::UserDemand,
+        basin::Basin,
+    )::Bool
     errors = false
     for (id, inflow_links, min_level) in
         zip(user_demand.node_id, user_demand.inflow_links, user_demand.min_level)
-        if isnan(min_level) && any(link_metadata.link[1].is_basin for link_metadata in inflow_links)
-            @error "$id abstracts from a Basin, so a min_level must be provided."
-            errors = true
+        for link_metadata in inflow_links
+            id_in = link_metadata.link[1]
+            id_in.is_basin || continue
+            basin_bottom_level = basin_bottom(basin, id_in)
+            if -Inf < min_level < basin_bottom_level
+                @error "The min_level of $id is below the bottom of source $id_in. Set it at or above the bottom, or leave it empty for no minimum level." min_level basin_bottom_level
+                errors = true
+            end
         end
     end
     return !errors
@@ -672,7 +683,7 @@ function valid_min_upstream_level!(
     for (id, min_upstream_level) in zip(node.node_id, node.min_upstream_level)
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             if all(==(-Inf), min_upstream_level.u)
                 min_upstream_level.u .= basin_bottom_level
             elseif minimum(min_upstream_level.u) < basin_bottom_level
@@ -734,7 +745,7 @@ function valid_tabulated_curve_level(
         )
         id_in = inflow_id(graph, id)
         if id_in.is_basin
-            basin_bottom_level = basin_bottom(basin, id_in)[2]
+            basin_bottom_level = basin_bottom(basin, id_in)
             # for the complete timeseries this needs to hold
             for interpolation_index in index_lookup.u
                 qh = tabulated_rating_curve.interpolations[interpolation_index]
@@ -1008,7 +1019,7 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
         end
 
         # Validate look_ahead
-        for compound_variable in compound_variables
+        for compound_variable in flatten_compound_variables(compound_variables)
             for subvariable in compound_variable.subvariables
                 if !iszero(subvariable.look_ahead)
                     node_type = subvariable.listen_node_id.type
@@ -1035,6 +1046,16 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
     end
 
     return !errors
+end
+
+"The compound variables including all compound variables nested in them."
+function flatten_compound_variables(compound_variables::Vector{CompoundVariable})
+    flat = CompoundVariable[]
+    for compound_variable in compound_variables
+        push!(flat, compound_variable)
+        append!(flat, flatten_compound_variables(compound_variable.nested))
+    end
+    return flat
 end
 
 function valid_demand_priorities(

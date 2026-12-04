@@ -9,6 +9,7 @@ from ribasim_testmodels.allocation import (
     allocation_control_model,
     allocation_example_model,
     allocation_off_flow_demand_model,
+    allocation_rating_curve_max_downstream_level_model,
     allocation_training_model,
     basin_overflow_model,
     cyclic_demand_model,
@@ -35,7 +36,9 @@ from ribasim_testmodels.allocation import (
     switch_allocation_control_model,
     tied_routes_model,
     two_basin_user_demand_model,
+    user_demand_min_level_model,
     user_demand_model,
+    user_demand_without_min_level_model,
 )
 from ribasim_testmodels.backwater import backwater_model
 from ribasim_testmodels.basic import (
@@ -54,6 +57,7 @@ from ribasim_testmodels.basic import (
 from ribasim_testmodels.bucket import bucket_model, leaky_bucket_model
 from ribasim_testmodels.continuous_control import (
     chained_continuous_control_model,
+    continuous_control_functions_model,
     junction_chained_continuous_control_model,
     outlet_continuous_control_model,
     pid_continuous_control_model,
@@ -70,6 +74,7 @@ from ribasim_testmodels.discrete_control import (
     level_boundary_condition_model,
     level_range_model,
     manning_resistance_control_model,
+    nested_compound_variable_condition_model,
     pump_discrete_control_model,
     storage_condition_model,
     tabulated_rating_curve_control_model,
@@ -102,7 +107,6 @@ from ribasim_testmodels.invalid import (
     invalid_qh_model,
     invalid_subnetwork_to_primary_model,
     invalid_unstable_model,
-    invalid_user_demand_missing_min_level_model,
 )
 from ribasim_testmodels.junction import (
     junction_allocation_model,
@@ -149,6 +153,7 @@ __all__ = [
     "allocation_control_model",
     "allocation_example_model",
     "allocation_off_flow_demand_model",
+    "allocation_rating_curve_max_downstream_level_model",
     "allocation_training_model",
     "backwater_model",
     "basic_basin_both_area_and_storage_model",
@@ -164,6 +169,7 @@ __all__ = [
     "concentration_condition_model",
     "connector_node_flow_condition_model",
     "continuous_concentration_condition_model",
+    "continuous_control_functions_model",
     "cyclic_demand_model",
     "cyclic_time_model",
     "demand_priority_default_model",
@@ -192,7 +198,6 @@ __all__ = [
     "invalid_qh_model",
     "invalid_subnetwork_to_primary_model",
     "invalid_unstable_model",
-    "invalid_user_demand_missing_min_level_model",
     "junction_allocation_model",
     "junction_allocation_shortage_model",
     "junction_bidirectional",
@@ -230,6 +235,7 @@ __all__ = [
     "multi_level_demand_model",
     "multi_priority_flow_demand_model",
     "multiple_route_priorities_model",
+    "nested_compound_variable_condition_model",
     "observation_model",
     "outlet_allocation_discrete_control_model",
     "outlet_continuous_control_model",
@@ -263,7 +269,9 @@ __all__ = [
     "trivial_model",
     "two_basin_model",
     "two_basin_user_demand_model",
+    "user_demand_min_level_model",
     "user_demand_model",
+    "user_demand_without_min_level_model",
 ]
 
 # provide a mapping from model name to its constructor, so we can iterate over all models

@@ -169,10 +169,11 @@ function get_level(
     return if node_id.is_basin
         if p_mutable.ad_active || force_evaluation
             if storage ≥ 0
-                storage_to_level[node_id.idx](storage)
+                level = get_level_from_profile(basin, node_id.idx, storage)
+                isnothing(level) ? storage_to_level[node_id.idx](storage) : level
             else
                 # For negative storage mirror the Basin profile in the bottom
-                2 * basin_bottom(basin, node_id)[2] - storage_to_level[node_id.idx](-storage)
+                2 * basin_bottom(basin, node_id) - storage_to_level[node_id.idx](-storage)
             end
         else
             current_basin_properties.current_level[node_id.idx]
@@ -204,22 +205,18 @@ function get_area(
     (; p_independent, current_basin_properties, p_mutable) = p
     (; level_to_area) = p_independent.basin
     return if p_mutable.ad_active
-        level_to_area[node_id.idx](level)
+        area = get_area_from_profile(p_independent.basin, node_id.idx, level)
+        isnothing(area) ? level_to_area[node_id.idx](level) : area
     else
         current_basin_properties.current_area[node_id.idx]
     end
 end
 
-"Return the bottom elevation of the basin with index i, or nothing if it doesn't exist"
-function basin_bottom(basin::Basin, node_id::NodeID)::Tuple{Bool, Float64}
-    return if node_id.is_basin
-        # get level(storage) interpolation function
-        level_discrete = basin_levels(basin, node_id.idx)
-        # and return the first level in this vector, representing the bottom
-        return true, first(level_discrete)
-    else
-        return false, 0.0
-    end
+"Return the bottom elevation of the Basin `node_id`"
+function basin_bottom(basin::Basin, node_id::NodeID)::Float64
+    @assert node_id.is_basin "$node_id is not a Basin"
+    # the first level in the level(storage) vector represents the bottom
+    return first(basin_levels(basin, node_id.idx))
 end
 
 """
@@ -296,12 +293,54 @@ function reduction_factor(x::T, threshold::Real)::T where {T <: Real}
     end
 end
 
+"""
+The product of the level based reduction factors of a TabulatedRatingCurve: one for the
+level difference and one for `max_downstream_level`. Shared by the physical layer and
+allocation.
+"""
+function level_reduction_factor(
+        tabulated_rating_curve::TabulatedRatingCurve,
+        node_id::NodeID,
+        h_a::Number,
+        h_b::Number,
+        level_difference_threshold::Number,
+    )::Number
+    max_downstream_level = tabulated_rating_curve.max_downstream_level[node_id.idx]
+    factor = reduction_factor(h_a - h_b, level_difference_threshold)
+    factor *= reduction_factor(max_downstream_level - h_b, level_difference_threshold)
+    return factor
+end
+
+"""
+The product of the level based reduction factors of a Pump or Outlet: for `min_upstream_level`,
+for `max_downstream_level` and, for an Outlet, for the level difference. Shared by the physical
+layer and allocation.
+"""
+function level_reduction_factor(
+        node::Union{Pump, Outlet},
+        src_level::Number,
+        dst_level::Number,
+        min_upstream_level::Number,
+        max_downstream_level::Number,
+        level_difference_threshold::Number,
+    )::Number
+    factor =
+        reduction_factor(src_level - min_upstream_level, level_difference_threshold) *
+        reduction_factor(max_downstream_level - dst_level, level_difference_threshold)
+    return if node isa Outlet
+        reduction_factor(src_level - dst_level, level_difference_threshold) * factor
+    else
+        factor
+    end
+end
+
 function get_low_storage_factor(
         storage::Number,
         p::Parameters,
         id::NodeID,
     )
     (; p_mutable, p_independent, current_basin_properties) = p
+    p_mutable.skip_low_storage_factor && return one(eltype(storage))
     return if id.is_basin
         if p_mutable.ad_active
             low_storage_factor(storage, p_independent.basin, id.idx)
@@ -1021,6 +1060,7 @@ function get_timeseries_tstops(
         get_concentration_tstops!(tstops, t_end, concentration_data.loads.itp)
         get_concentration_tstops!(tstops, t_end, flow_boundary.concentration_itp)
         get_concentration_tstops!(tstops, t_end, level_boundary.concentration_itp)
+        get_concentration_tstops!(tstops, t_end, user_demand.concentration_itp)
     end
 
     return tstops
@@ -1188,6 +1228,77 @@ function check_new_t!(p::Parameters, t::Number)::Nothing
             ForwardDiff.partials(time_dependent_cache.t_prev_call[1])
     )
     time_dependent_cache.t_prev_call[1] = t
+    update_time_dependent_cache!(p, t)
+    return nothing
+end
+
+is_constant_in_time(itp::AbstractInterpolation)::Bool = all(==(first(itp.u)), itp.u)
+
+"""
+Evaluate the time series of Pumps, Outlets and TabulatedRatingCurves into the time dependent
+cache when the right hand side is called at a new `t`. Most of these time series are constant
+in time, so only the nodes with a time series that varies in time are evaluated, unless a
+control state change replaced time series and set `p_mutable.refresh_time_dependent_cache`.
+"""
+function update_time_dependent_cache!(p::Parameters, t::Float64)::Nothing
+    (; p_mutable, p_independent, time_dependent_cache) = p
+    p_mutable.new_time_dependent_cache || return nothing
+    refresh = p_mutable.refresh_time_dependent_cache
+    (; pump, outlet, tabulated_rating_curve) = p_independent
+    update_time_dependent_cache!(pump, time_dependent_cache.pump, p, t, refresh)
+    update_time_dependent_cache!(outlet, time_dependent_cache.outlet, p, t, refresh)
+
+    (; current_interpolation_index, interpolation_index, time_varying) = tabulated_rating_curve
+    for idx in eachindex(current_interpolation_index)
+        (refresh || time_varying[idx]) || continue
+        itp = current_interpolation_index[idx]
+        interpolation_index[idx] = itp(t)
+        refresh && (time_varying[idx] = !is_constant_in_time(itp))
+    end
+    p_mutable.refresh_time_dependent_cache = false
+    return nothing
+end
+
+# For the time derivative of Rosenbrock methods the cache is a separate copy with Dual numbers,
+# where none of the Pump and Outlet values are evaluated yet
+function update_time_dependent_cache!(p::Parameters, t::Number)::Nothing
+    (; p_mutable, p_independent, time_dependent_cache) = p
+    p_mutable.new_time_dependent_cache || return nothing
+    update_time_dependent_cache!(p_independent.pump, time_dependent_cache.pump, p, t, true)
+    update_time_dependent_cache!(p_independent.outlet, time_dependent_cache.outlet, p, t, true)
+    return nothing
+end
+
+function update_time_dependent_cache!(
+        node::Union{Pump, Outlet},
+        cache::NamedTuple,
+        p::Parameters,
+        t::Number,
+        refresh::Bool,
+    )::Nothing
+    (; time_dependent_flow_rate, time_varying) = node
+    time_series = (
+        (node.min_flow_rate, cache.current_min_flow_rate),
+        (node.max_flow_rate, cache.current_max_flow_rate),
+        (node.min_upstream_level, cache.current_min_upstream_level),
+        (node.max_downstream_level, cache.current_max_downstream_level),
+    )
+    for idx in eachindex(time_varying)
+        (refresh || time_varying[idx]) || continue
+        varying = false
+        for (interpolations, values) in time_series
+            itp = interpolations[idx]
+            values[idx] = itp(interpolation_time(itp, p, t))
+            refresh && (varying |= !is_constant_in_time(itp))
+        end
+        if isassigned(time_dependent_flow_rate, idx)
+            itp = time_dependent_flow_rate[idx]
+            cache.current_flow_rate_setpoint[idx] = itp(interpolation_time(itp, p, t))
+            refresh && (varying |= !is_constant_in_time(itp))
+        end
+        # The interpolations only change in a control state change, which sets `refresh`
+        refresh && (time_varying[idx] = varying)
+    end
     return nothing
 end
 
@@ -1239,15 +1350,20 @@ end
 
 function initialize_concentration_itp(
         n_substance,
-        substance_idx_node_type,
+        substance_idx_node_type;
+        continuity_tracer = true,
     )::Vector{ScalarConstantInterpolation}
     # Default: concentration of 0
     concentration_itp = fill(zero_constant_itp, n_substance)
 
-    # Set the concentration corresponding to the node type to 1
-    concentration_itp[substance_idx_node_type] = unit_constant_itp
-    # Set the concentration corresponding of the continuity tracer to 1
-    concentration_itp[Substance.Continuity] = unit_constant_itp
+    # Set the concentration corresponding to the node type to 1, if it has a tracer
+    if !isnothing(substance_idx_node_type)
+        concentration_itp[substance_idx_node_type] = unit_constant_itp
+    end
+    if continuity_tracer
+        # Set the concentration corresponding of the continuity tracer to 1
+        concentration_itp[Substance.Continuity] = unit_constant_itp
+    end
     return concentration_itp
 end
 
@@ -1373,3 +1489,150 @@ function get_effective_user_demand(p_independent::ParametersIndependent, node_id
     end
     return q_total_demand
 end
+
+"Copy the profile interpolations of all Basins into `basin.profiles`"
+function set_basin_profiles!(basin::Basin)::Nothing
+    (; profiles, storage_to_level, level_to_area) = basin
+    for (storage_to_level_i, level_to_area_i) in zip(storage_to_level, level_to_area)
+        @assert storage_to_level_i.u == level_to_area_i.t
+        append!(profiles.storage, storage_to_level_i.t)
+        append!(profiles.level, storage_to_level_i.u)
+        append!(profiles.dS_dh, storage_to_level_i.itp.u)
+        # There is one segment fewer than there are points
+        append!(profiles.dS_dh_slope, storage_to_level_i.itp.p.slope, 0.0)
+        append!(profiles.area, level_to_area_i.u)
+        append!(profiles.area_slope, level_to_area_i.p.slope, 0.0)
+        push!(
+            profiles.top_level_slope,
+            derivative(storage_to_level_i, last(storage_to_level_i.t)),
+        )
+        push!(profiles.offset, length(profiles.storage))
+    end
+    return nothing
+end
+
+"""
+The last segment j in `first_idx:(last_idx - 1)` with `points[j] ≤ x`, as DataInterpolations finds it.
+The tables are short, so a linear search from the start is faster than remembering the last segment.
+"""
+@inline function find_segment(x::Real, points::Vector{Float64}, first_idx::Int, last_idx::Int)::Int
+    j = first_idx
+    while j < last_idx - 1 && points[j + 1] <= x
+        j += 1
+    end
+    return j
+end
+
+"""
+The level of Basin i at a storage, the same as evaluating `storage_to_level`.
+Returns `nothing` below the profile.
+"""
+@inline function basin_level(
+        profiles::BasinProfiles,
+        i::Int,
+        storage::T,
+    )::Union{Nothing, T} where {T <: Union{Float64, ForwardDiff.Dual}}
+    (; offset, level, top_level_slope) = profiles
+    first_idx = offset[i] + 1
+    last_idx = offset[i + 1]
+    storage < profiles.storage[first_idx] && return nothing
+    if storage > profiles.storage[last_idx]
+        # Same as the linear extrapolation of `storage_to_level`
+        return level[last_idx] + top_level_slope[i] * (storage - profiles.storage[last_idx])
+    end
+
+    j = find_segment(storage, profiles.storage, first_idx, last_idx)
+    # Same as `_interpolate` for a `LinearInterpolationIntInv` in DataInterpolations
+    Δstorage = storage - profiles.storage[j]
+    x = profiles.dS_dh[j]
+    return level[j] + 2Δstorage / (x + sqrt(x^2 + profiles.dS_dh_slope[j] * 2Δstorage))
+end
+
+"""
+The area of Basin i at a level, the same as evaluating `level_to_area`.
+Returns `nothing` below the profile.
+"""
+@inline function basin_area(
+        profiles::BasinProfiles,
+        i::Int,
+        h::T,
+    )::Union{Nothing, T} where {T <: Union{Float64, ForwardDiff.Dual}}
+    (; offset, level, area, area_slope) = profiles
+    first_idx = offset[i] + 1
+    last_idx = offset[i + 1]
+    h < level[first_idx] && return nothing
+    # Same as the constant extrapolation of `level_to_area`
+    h > level[last_idx] && return area[last_idx] + zero(h)
+    k = find_segment(h, level, first_idx, last_idx)
+    return area[k] + area_slope[k] * (h - level[k])
+end
+
+"""
+The level and area of Basin i at a storage, the same as evaluating `storage_to_level` and
+`level_to_area`. Returns `nothing` below the profile.
+"""
+@inline function basin_level_and_area(
+        profiles::BasinProfiles,
+        i::Int,
+        storage::Float64,
+    )::Union{Nothing, Tuple{Float64, Float64}}
+    h = basin_level(profiles, i, storage)
+    isnothing(h) && return nothing
+    # At or above the bottom of the profile, so not nothing
+    return h, basin_area(profiles, i, h)::Float64
+end
+
+"Copy the Q(h) interpolations of all TabulatedRatingCurves into `tabulated_rating_curve.tables`"
+function set_rating_curve_tables!(tabulated_rating_curve::TabulatedRatingCurve)::Nothing
+    (; tables, interpolations) = tabulated_rating_curve
+    for itp in interpolations
+        append!(tables.level, itp.t)
+        append!(tables.flow_rate, itp.u)
+        append!(tables.dflow_rate, itp.du)
+        # There is one segment fewer than there are points
+        append!(tables.c₁, itp.p.c₁, 0.0)
+        append!(tables.c₂, itp.p.c₂, 0.0)
+        push!(tables.offset, length(tables.level))
+    end
+    return nothing
+end
+
+"""
+The flow of a TabulatedRatingCurve at the upstream level `h`, the same as evaluating its Q(h)
+interpolation.
+"""
+function rating_curve_flow(
+        tabulated_rating_curve::TabulatedRatingCurve,
+        node_idx::Int,
+        h::Union{Float64, ForwardDiff.Dual},
+    )::Number
+    (; interpolations, interpolation_index, tables) = tabulated_rating_curve
+    (; offset, level, flow_rate, dflow_rate, c₁, c₂) = tables
+    k = interpolation_index[node_idx]
+    first_idx = offset[k] + 1
+    last_idx = offset[k + 1]
+    # Outside the table the interpolation extrapolates
+    (level[first_idx] <= h <= level[last_idx]) || return interpolations[k](h)
+
+    j = find_segment(h, level, first_idx, last_idx)
+    # Same as `_interpolate` for a `CubicHermiteSpline` in DataInterpolations
+    Δt₀ = h - level[j]
+    Δt₁ = h - level[j + 1]
+    out = flow_rate[j] + Δt₀ * dflow_rate[j]
+    out += Δt₀^2 * (c₁[j] + Δt₁ * c₂[j])
+    return out
+end
+
+# Other number types, such as those for the sparsity detection, use the interpolation
+function rating_curve_flow(tabulated_rating_curve::TabulatedRatingCurve, node_idx::Int, h::Number)::Number
+    (; interpolations, interpolation_index) = tabulated_rating_curve
+    return interpolations[interpolation_index[node_idx]](h)
+end
+
+get_level_from_profile(basin::Basin, i::Int, storage::Union{Float64, ForwardDiff.Dual}) =
+    basin_level(basin.profiles, i, storage)
+get_area_from_profile(basin::Basin, i::Int, level::Union{Float64, ForwardDiff.Dual}) =
+    basin_area(basin.profiles, i, level)
+# Other number types, such as those for the sparsity detection, use the interpolations
+get_level_from_profile(::Basin, ::Int, ::Number) = nothing
+get_area_from_profile(::Basin, ::Int, ::Number) = nothing
