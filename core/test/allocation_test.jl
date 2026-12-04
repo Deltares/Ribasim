@@ -820,6 +820,47 @@ end
     @test variable_bounds(unused) == (0, Inf)
 end
 
+@testitem "Variables that change an objective less than the tolerance are not fixed" begin
+    import JuMP
+    using Ribasim:
+        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
+        NodeIDsInSubnetwork, optimize_multi_objective!
+
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
+    config = Ribasim.Config(toml_path)
+
+    # Water for the junior user makes the objective of the senior user worse by 1e-6 per unit.
+    # With a demand of 0.1 that is within the tolerance of 1e-7 times the optimal value of 6,
+    # so the junior user is not fixed and gets its demand. With a demand of 8 it is fixed.
+    for (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
+        problem = JuMP.Model(Ribasim.get_optimizer())
+        JuMP.@variable(problem, 0 <= senior <= 6)
+        JuMP.@variable(problem, 0 <= junior <= junior_demand)
+        JuMP.@variable(problem, unused >= 0)
+        JuMP.@constraint(problem, senior + junior + unused == 10)
+
+        objectives = [
+            AllocationObjective(;
+                type = AllocationObjectiveType.none,
+                expressions = [JuMP.@expression(problem, expression)],
+            ) for expression in (-senior + 1.0e-6 * junior, -1.0 * junior)
+        ]
+        model = AllocationModel(;
+            subnetwork_id = 1,
+            node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
+            problem,
+            has_demand_priority = Bool[],
+            objectives,
+        )
+
+        optimize_multi_objective!(model, config, 0.0)
+        @test JuMP.value(senior) ≈ 6
+        @test JuMP.value(junior) ≈ junior_allocated atol = 1.0e-9
+        @test haskey(model.bounds_before_fixing, junior) == iszero(junior_allocated)
+    end
+end
+
 @testitem "Objectives are constrained if fixing variables leaves no solution" begin
     import JuMP
     using Ribasim:

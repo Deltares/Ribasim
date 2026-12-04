@@ -968,8 +968,16 @@ Inequalities are equalities with a slack variable, so this includes keeping the 
 with a nonzero dual active. The constraints only hold up to the feasibility tolerance, so with
 large duals the objective can still become somewhat worse.
 
-A reduced cost within the dual feasibility tolerance counts as zero. The selected variables
-are fixed by `fix_variables!`.
+A reduced cost within the dual feasibility tolerance counts as zero. A variable with a small
+reduced cost and a small range between its bounds can change the objective by less than the
+tolerance, so fixing it would let the next objectives make no use of it for a gain below the
+accuracy of the solver. Therefore the variables that can change the objective least, by
+|d_j| (u_j - l_j), are not fixed, as long as together they can make it worse by at most the
+tolerance relative to the objective value.
+
+The reduced costs and values are read from HiGHS at once, since reading them per variable
+through JuMP takes about half as long as solving the problem of a small subnetwork. The
+selected variables are fixed by `fix_variables!`.
 """
 function select_variables_to_fix!(model::AllocationModel)::Nothing
     (; problem, variables_to_fix) = model
@@ -978,29 +986,57 @@ function select_variables_to_fix!(model::AllocationModel)::Nothing
     # The tolerance of the solve that found the reduced costs, which a retry loosens
     tolerance = JuMP.get_attribute(problem, "dual_feasibility_tolerance")::Float64
 
+    # The objective is minimized, so the column duals are the reduced costs
+    highs = JuMP.unsafe_backend(problem)
+    n_column = HiGHS.Highs_getNumCol(highs)
+    n_row = HiGHS.Highs_getNumRow(highs)
+    column_values = Vector{Float64}(undef, n_column)
+    reduced_costs = Vector{Float64}(undef, n_column)
+    status = HiGHS.Highs_getSolution(
+        highs, column_values, reduced_costs, Vector{Float64}(undef, n_row), Vector{Float64}(undef, n_row)
+    )
+    @assert status == HiGHS.kHighsStatusOk
+
+    # How much each selected variable can change the objective between its bounds
+    objective_changes = Float64[]
+
     for variable in JuMP.all_variables(problem)
-        JuMP.is_fixed(variable) && continue
-        reduced_cost = JuMP.reduced_cost(variable)
+        column = HiGHS.column(highs, JuMP.optimizer_index(variable)) + 1
+        reduced_cost = reduced_costs[column]
         abs(reduced_cost) > tolerance || continue
+        JuMP.is_fixed(variable) && continue
         lower, upper = variable_bounds(variable)
         # Equal bounds fix the variable already
         lower < upper || continue
         bound = reduced_cost > 0 ? lower : upper
-        value = JuMP.value(variable)
+        value = column_values[column]
         # Only fix a variable where it is, so that x* stays feasible for the next objective
         if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
             push!(variables_to_fix, (variable, bound))
+            push!(objective_changes, abs(reduced_cost) * (upper - lower))
         else
             @debug "Not fixing a variable away from the bound of its reduced cost" variable reduced_cost value bound
         end
     end
+
+    # Leave the variables which change the objective least free, within the tolerance
+    order = sortperm(objective_changes)
+    budget = tolerance * max(1.0, abs(JuMP.objective_value(problem)))
+    n_free = 0
+    for i in order
+        budget -= objective_changes[i]
+        budget < 0 && break
+        n_free += 1
+    end
+    deleteat!(variables_to_fix, sort!(order[1:n_free]))
     return nothing
 end
 
 """
-Fix the variables selected by `select_variables_to_fix!`. This is only done when there is a
-next objective to optimize, since JuMP doesn't give the results of a problem that was changed
-after it was solved.
+Fix the variables selected by `select_variables_to_fix!`, which is called right before, when
+the latest solve was of a retained objective. So nothing is selected for the last objective,
+and the results of the latest solve can still be read when selecting, since JuMP doesn't give
+the results of a problem that was changed after it was solved.
 """
 function fix_variables!(model::AllocationModel)::Nothing
     (; variables_to_fix, bounds_before_fixing) = model
@@ -1053,6 +1089,8 @@ function optimize_multi_objective!(
         model
 
     optimized = false
+    # Whether the latest solve was of a retained objective, to hand over to the next one
+    hand_over = false
 
     for objective in objectives
         (; expressions, type, demand_priority_idx) = objective
@@ -1061,7 +1099,13 @@ function optimize_multi_objective!(
             iszero(expression) && continue
             # Changes to the problem are only made here, since JuMP doesn't give the results of
             # a problem that was changed after it was solved
-            isempty(objective_constraints) ? fix_variables!(model) : constrain_objectives!(model)
+            if isempty(objective_constraints)
+                hand_over && select_variables_to_fix!(model)
+                fix_variables!(model)
+            else
+                constrain_objectives!(model)
+            end
+            hand_over = false
             JuMP.@objective(problem, Min, expression)
             optimize_cold!(problem)
             optimized = true
@@ -1094,7 +1138,7 @@ function optimize_multi_objective!(
             parse_termination_status(model, objective, expression, config, t; can_retry)
             if objective.retain_expressions[expression_idx]
                 push!(retained_objectives, (expression, 0.0))
-                isempty(objective_constraints) && select_variables_to_fix!(model)
+                hand_over = true
             end
             # The values to constrain the objectives to if a next solve needs the fallback
             for (i, (retained, _)) in enumerate(retained_objectives)
