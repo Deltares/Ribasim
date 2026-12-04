@@ -599,6 +599,7 @@ window.Quarto = {
 </section>
 <section id="constraints" class="level2" data-number="3.2">
 <h2 data-number="3.2" class="anchored" data-anchor-id="constraints"><span class="header-section-number">3.2</span> Constraints</h2>
+<p>All constraints are equalities. An inequality, like the error constraints below, is written as an equality with a nonnegative slack variable: <span class="math inline">\(a^T x \ge b\)</span> becomes <span class="math inline">\(a^T x - s = b\)</span> with <span class="math inline">\(s \ge 0\)</span>. The inequality is then made active by setting the upper bound of <span class="math inline">\(s\)</span> to 0, so restricting the problem only takes changes of variable bounds.</p>
 <section id="flow-conservation" class="level3" data-number="3.2.1">
 <h3 data-number="3.2.1" class="anchored" data-anchor-id="flow-conservation"><span class="header-section-number">3.2.1</span> Flow Conservation</h3>
 <p><strong>Mathematical formulation:</strong> For conservative nodes (pumps, outlets, resistances), inflow equals outflow: <span class="math display">\[Q_{\text{in}} = Q_{\text{out}}\]</span></p>
@@ -659,10 +660,11 @@ window.Quarto = {
 <span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>        node_id <span class="op">=</span> user_demand_ids_subnetwork,</span>
 <span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>        demand_priority <span class="op">=</span> <span class="fu">DemandPriorityIterator</span>(node_id, p_independent),</span>
 <span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    ],</span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    d <span class="op">*</span> user_demand_error[node_id, demand_priority, <span class="op">:</span>first] <span class="op">≥</span></span>
-<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        d <span class="op">-</span> user_demand_allocated[node_id, demand_priority],</span>
-<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>    base_name <span class="op">=</span> <span class="st">"user_demand_relative_error_constraint"</span></span>
-<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    d <span class="op">*</span> user_demand_error[node_id, demand_priority, <span class="op">:</span>first] <span class="op">-</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>        <span class="fu">add_slack!</span>(problem, <span class="st">"user_demand_relative_error_slack[</span><span class="sc">$</span>node_id<span class="st">,</span><span class="sc">$</span>demand_priority<span class="st">]"</span>) <span class="op">==</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>        d <span class="op">-</span> user_demand_allocated[node_id, demand_priority],</span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    base_name <span class="op">=</span> <span class="st">"user_demand_relative_error_constraint"</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong>Key points:</strong> - Multiplication by demand <code>d</code> makes this effectively an absolute error - The error variable is forced to be at least the unmet demand fraction - Updated before each optimization with current demands</p>
 <p>For LevelDemand:</p>
 <p><strong>Mathematical formulation:</strong> <span class="math display">\[E^p_{b, \text{lower}} \ge s(h^p_{b, \min}) - (s(h_b^\text{init}) + \Delta S_b)\]</span></p>
@@ -674,11 +676,12 @@ window.Quarto = {
 <span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        node_id <span class="op">=</span> basin_ids_subnetwork_with_level_demand,</span>
 <span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        demand_priority <span class="op">=</span> <span class="fu">DemandPriorityIterator</span>(node_id, p_independent),</span>
 <span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    ],</span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    level_demand_error[node_id, demand_priority, <span class="op">:</span>lower, <span class="op">:</span>first] <span class="op">≥</span></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        minimum_storage <span class="op">-</span> (starting_storage <span class="op">+</span> storage_change[node_id]),</span>
-<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    base_name <span class="op">=</span> <span class="st">"storage_constraint_lower"</span></span>
-<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><strong>Key points:</strong> - The error represents the storage deficit below the minimum level - <code>level_demand_error</code> is indexed by <code>(node_id, demand_priority, side, objective_ord)</code> with <code>side ∈ (:lower, :upper)</code> - Separate constraints exist for the upper side, and the demands themselves only appear as constraint constants (they are not decision variables)</p>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    level_demand_error[node_id, demand_priority, <span class="op">:</span>lower, <span class="op">:</span>first] <span class="op">-</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        storage_slack_lower[node_id, demand_priority] <span class="op">==</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>        minimum_storage <span class="op">-</span> (starting_storage <span class="op">+</span> storage_change[node_id]),</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    base_name <span class="op">=</span> <span class="st">"storage_constraint_lower"</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><strong>Key points:</strong> - The error represents the storage deficit below the minimum level - <code>level_demand_error</code> is indexed by <code>(node_id, demand_priority, side, objective_ord)</code> with <code>side ∈ (:lower, :upper)</code> - Separate constraints exist for the upper side, and the demands themselves only appear as constraint constants (they are not decision variables) - Without a level on a side the constraint must not restrict the error. Its right hand side would be <span class="math inline">\(-\infty\)</span>, which an equality cannot have, so the slack variable of that constraint is freed instead</p>
 </section>
 <section id="return-flow-constraints" class="level3" data-number="3.2.5">
 <h3 data-number="3.2.5" class="anchored" data-anchor-id="return-flow-constraints"><span class="header-section-number">3.2.5</span> Return Flow Constraints</h3>
@@ -717,7 +720,7 @@ window.Quarto = {
 </section>
 <section id="objectives" class="level2" data-number="3.3">
 <h2 data-number="3.3" class="anchored" data-anchor-id="objectives"><span class="header-section-number">3.3</span> Objectives</h2>
-<p>The allocation optimization solves multiple objectives in sequence using <strong>lexicographic goal programming</strong>. Each objective is optimized; before the next non-empty objective is solved, the preceding result is constrained with an inequality in the direction of improvement.</p>
+<p>The allocation optimization solves multiple objectives in sequence using <strong>lexicographic goal programming</strong>. Each objective is optimized; before the next non-empty objective is solved, the problem is restricted to the optimal solutions of the preceding one, see <a href="#lexicographic-optimization">lexicographic optimization</a>.</p>
 <section id="primary-objective-minimize-demand-weighted-error" class="level3" data-number="3.3.1">
 <h3 data-number="3.3.1" class="anchored" data-anchor-id="primary-objective-minimize-demand-weighted-error"><span class="header-section-number">3.3.1</span> Primary Objective: Minimize Demand-Weighted Error</h3>
 <p><strong>Mathematical formulation:</strong> For flow demands (UserDemand, FlowDemand) at priority <span class="math inline">\(p\)</span>: <span class="math display">\[
@@ -751,7 +754,7 @@ w_v^p = \frac{d_v^p}{\sum_{u \in V_p} d_u^p}.
 <span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a>        [first_objective_expression, second_objective_expression],</span>
 <span id="cb15-23"><a href="#cb15-23" aria-hidden="true" tabindex="-1"></a>    )</span>
 <span id="cb15-24"><a href="#cb15-24" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><strong>Key points:</strong> - Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant <span class="math inline">\(1 / \sum_{v \in V_p} d_v^p\)</span>. - The normalization is applied after all demand coefficients for a priority have been updated, including demands collected from secondary networks. It keeps each first objective and its retained lexicographic constraint numerically well scaled when the flow scale is much larger than the active demands. - Separate objectives for each priority - Objectives are stored and optimized in order by <code>optimize_multi_objective!</code></p>
+<p><strong>Key points:</strong> - Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant <span class="math inline">\(1 / \sum_{v \in V_p} d_v^p\)</span>. - The normalization is applied after all demand coefficients for a priority have been updated, including demands collected from secondary networks. It keeps each first objective and its reduced costs numerically well scaled when the flow scale is much larger than the active demands. - Separate objectives for each priority - Objectives are stored and optimized in order by <code>optimize_multi_objective!</code></p>
 </section>
 <section id="secondary-objective-minimize-fairness-error" class="level3" data-number="3.3.2">
 <h3 data-number="3.3.2" class="anchored" data-anchor-id="secondary-objective-minimize-fairness-error"><span class="header-section-number">3.3.2</span> Secondary Objective: Minimize Fairness Error</h3>
@@ -821,14 +824,16 @@ G^p = \sum_{v \in V_p} w_v^p E_v^p.
 <p><strong>Code implementation:</strong></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co"># From add_flow_change!, which update_control_states! calls every allocation timestep</span></span>
 <span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>flow_change <span class="op">=</span> JuMP.<span class="pp">@variable</span>(problem, [node_ids], lower_bound <span class="op">=</span> <span class="fl">0.0</span>)</span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>JuMP.<span class="pp">@constraint</span>(</span>
-<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>    problem,</span>
-<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    [node_id <span class="op">=</span> node_ids, sign <span class="op">=</span> (<span class="op">-</span><span class="fl">1</span>, <span class="fl">1</span>)],</span>
-<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    flow_change[node_id] <span class="op">≥</span> sign <span class="op">*</span> allocation_controlled_flows[node_id],</span>
-<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>)</span>
-<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a><span class="co"># From set_flow_change_rhs!, called in set_simulation_data!:</span></span>
-<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a><span class="co"># flow_change - sign * flow ≥ -sign * previous_flow</span></span>
-<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>JuMP.<span class="fu">set_normalized_rhs</span>(constraints[node_id, sign], <span class="op">-</span>sign <span class="op">*</span> previous_flow)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>flow_change_slack <span class="op">=</span> JuMP.<span class="pp">@variable</span>(problem, [node_ids, (<span class="op">-</span><span class="fl">1</span>, <span class="fl">1</span>)], lower_bound <span class="op">=</span> <span class="fl">0.0</span>)</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>JuMP.<span class="pp">@constraint</span>(</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    problem,</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    [node_id <span class="op">=</span> node_ids, sign <span class="op">=</span> (<span class="op">-</span><span class="fl">1</span>, <span class="fl">1</span>)],</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>    flow_change[node_id] <span class="op">-</span> flow_change_slack[node_id, sign] <span class="op">==</span></span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>        sign <span class="op">*</span> allocation_controlled_flows[node_id],</span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a><span class="co"># From set_flow_change_rhs!, called in set_simulation_data!:</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a><span class="co"># flow_change - sign * flow - slack == -sign * previous_flow</span></span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>JuMP.<span class="fu">set_normalized_rhs</span>(constraints[node_id, sign], <span class="op">-</span>sign <span class="op">*</span> previous_flow)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong>Key points:</strong> - Optimized last, so it only chooses between solutions that are equally good for all other objectives - The previous flow is <code>flow_rate</code> of the node, which is where allocation writes its result - The slightly increasing weights make the objective itself generically have a unique optimum - The structure only depends on which nodes are allocation controlled; the previous flows are right hand sides</p>
 </section>
 <section id="low-storage-factor-objective" class="level3" data-number="3.3.6">
@@ -1082,47 +1087,66 @@ Important
 </section>
 <section id="lexicographic-optimization" class="level2" data-number="5.2">
 <h2 data-number="5.2" class="anchored" data-anchor-id="lexicographic-optimization"><span class="header-section-number">5.2</span> Lexicographic optimization</h2>
-<p>The main optimization loop in <code>optimize_multi_objective!</code> solves objectives in sequence:</p>
+<p>Each objective must be optimized without making the preceding ones worse. Take the problem of one objective as</p>
+<p><span class="math display">\[\min c^T x \quad \text{subject to} \quad Ax = b, \quad l \le x \le u,\]</span></p>
+<p>with optimal solution <span class="math inline">\(x^*\)</span>, optimal duals <span class="math inline">\(y^*\)</span> and reduced costs <span class="math inline">\(d = c - A^T y^*\)</span>. For every <span class="math inline">\(x\)</span></p>
+<p><span class="math display">\[c^T x - c^T x^* = d^T (x - x^*) + {y^*}^T A (x - x^*),\]</span></p>
+<p>and the last term vanishes if <span class="math inline">\(x\)</span> and <span class="math inline">\(x^*\)</span> satisfy <span class="math inline">\(Ax = b\)</span>. A variable with <span class="math inline">\(d_j &gt; 0\)</span> is at its lower bound in <span class="math inline">\(x^*\)</span> and one with <span class="math inline">\(d_j &lt; 0\)</span> at its upper bound, so for a feasible <span class="math inline">\(x\)</span> no term of <span class="math inline">\(d^T (x - x^*)\)</span> is negative. Therefore <span class="math inline">\(x\)</span> is optimal if and only if each variable with <span class="math inline">\(d_j \ne 0\)</span> is at the same bound as in <span class="math inline">\(x^*\)</span>. Fixing these variables restricts the problem to the optimal solutions, without a constraint on <span class="math inline">\(c^T x\)</span>. Inequalities are <a href="#constraints">equalities with a slack variable</a>, so fixing a slack variable keeps an inequality with a nonzero dual active.</p>
+<p>A reduced cost within the dual feasibility tolerance <span class="math inline">\(\epsilon\)</span> counts as zero. A variable with a small <span class="math inline">\(|d_j|\)</span> and a small range <span class="math inline">\(u_j - l_j\)</span> can change the objective by less than the tolerance, and fixing it would keep the next objectives from using it for a gain below the accuracy of the solver. Therefore the variables with the smallest <span class="math inline">\(|d_j| (u_j - l_j)\)</span> are not fixed, as long as their sum stays within <span class="math inline">\(\epsilon \max(1, |c^T x^*|)\)</span>, which bounds how much worse they can make the objective.</p>
+<p>The solver satisfies <span class="math inline">\(Ax = b\)</span> only up to its feasibility tolerance. With large duals, as on large networks, this has two consequences. An objective can still become somewhat worse after fixing its variables, and the problem with the variables fixed can be reported as infeasible. In the latter case the variables are released, and the preceding objectives are constrained to their values in the latest solution instead. Such a constraint is relaxed slightly if the problem still can’t be solved. The remaining objectives of this problem are then handed over with constraints as well.</p>
+<p>For example, a source of 10 m³/s supplies a senior user which wants 6 m³/s and a junior user which wants 8 m³/s. After optimizing for the senior user, its abstraction is fixed at 6 m³/s, since less would increase its shortage. The abstraction of the junior user is not fixed, since changing it costs the senior user nothing, so the next objective can give it the remaining 4 m³/s.</p>
+<p>In code:</p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb27"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a><span class="kw">function</span> <span class="fu">optimize_multi_objective!</span>(</span>
 <span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a>    model<span class="op">::</span><span class="dt">AllocationModel</span>,</span>
 <span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    config<span class="op">::</span><span class="dt">Config</span>,</span>
 <span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>    t<span class="op">::</span><span class="dt">Number</span>,</span>
 <span id="cb27-5"><a href="#cb27-5" aria-hidden="true" tabindex="-1"></a>    <span class="co"># ...</span></span>
 <span id="cb27-6"><a href="#cb27-6" aria-hidden="true" tabindex="-1"></a>)<span class="op">::</span><span class="dt">Nothing</span></span>
-<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>    (; problem, objectives, temporary_constraints) <span class="op">=</span> model</span>
-<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a>    latest_expression <span class="op">=</span> JuMP.<span class="fu">AffExpr</span>()</span>
-<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    latest_bound <span class="op">=</span> <span class="fl">0.0</span></span>
+<span id="cb27-7"><a href="#cb27-7" aria-hidden="true" tabindex="-1"></a>    (; problem, objectives, bounds_before_fixing, retained_objectives, objective_constraints) <span class="op">=</span></span>
+<span id="cb27-8"><a href="#cb27-8" aria-hidden="true" tabindex="-1"></a>        model</span>
+<span id="cb27-9"><a href="#cb27-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-10"><a href="#cb27-10" aria-hidden="true" tabindex="-1"></a>    hand_over <span class="op">=</span> <span class="cn">false</span></span>
 <span id="cb27-11"><a href="#cb27-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> objective <span class="kw">in</span> objectives</span>
 <span id="cb27-12"><a href="#cb27-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> (expression_idx, expression) <span class="kw">in</span> <span class="fu">enumerate</span>(objective.expressions)</span>
 <span id="cb27-13"><a href="#cb27-13" aria-hidden="true" tabindex="-1"></a>            <span class="fu">iszero</span>(expression) <span class="op">&amp;&amp;</span> <span class="cf">continue</span></span>
-<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> !<span class="fu">iszero</span>(latest_expression) <span class="op">&amp;&amp;</span> !latest_expression_is_constrained</span>
-<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>                <span class="fu">push!</span>(</span>
-<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>                    temporary_constraints,</span>
-<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>                    JuMP.<span class="pp">@constraint</span>(problem, latest_expression <span class="op">&lt;=</span> latest_bound),</span>
-<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>                )</span>
+<span id="cb27-14"><a href="#cb27-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="fu">isempty</span>(objective_constraints)</span>
+<span id="cb27-15"><a href="#cb27-15" aria-hidden="true" tabindex="-1"></a>                hand_over <span class="op">&amp;&amp;</span> <span class="fu">select_variables_to_fix!</span>(model)</span>
+<span id="cb27-16"><a href="#cb27-16" aria-hidden="true" tabindex="-1"></a>                <span class="fu">fix_variables!</span>(model)</span>
+<span id="cb27-17"><a href="#cb27-17" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span></span>
+<span id="cb27-18"><a href="#cb27-18" aria-hidden="true" tabindex="-1"></a>                <span class="fu">constrain_objectives!</span>(model)</span>
 <span id="cb27-19"><a href="#cb27-19" aria-hidden="true" tabindex="-1"></a>            <span class="cf">end</span></span>
-<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>            JuMP.<span class="pp">@objective</span>(problem, Min, expression)</span>
-<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>            <span class="fu">optimize_cold!</span>(problem)</span>
-<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>            latest_constraint <span class="op">=</span></span>
-<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>                <span class="fu">isempty</span>(temporary_constraints) ? <span class="cn">nothing</span> <span class="op">:</span> <span class="fu">last</span>(temporary_constraints)</span>
-<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>            <span class="fu">parse_termination_status</span>(</span>
-<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a>                model, objective, expression, latest_constraint, config, t,</span>
-<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a>            )</span>
-<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> objective.retain_expressions[expression_idx]</span>
-<span id="cb27-28"><a href="#cb27-28" aria-hidden="true" tabindex="-1"></a>                latest_bound <span class="op">=</span> JuMP.<span class="fu">objective_value</span>(problem)</span>
-<span id="cb27-29"><a href="#cb27-29" aria-hidden="true" tabindex="-1"></a>                latest_expression <span class="op">=</span> expression</span>
-<span id="cb27-30"><a href="#cb27-30" aria-hidden="true" tabindex="-1"></a>                latest_expression_is_constrained <span class="op">=</span> <span class="cn">false</span></span>
-<span id="cb27-31"><a href="#cb27-31" aria-hidden="true" tabindex="-1"></a>            <span class="cf">end</span></span>
-<span id="cb27-32"><a href="#cb27-32" aria-hidden="true" tabindex="-1"></a>        <span class="cf">end</span></span>
-<span id="cb27-33"><a href="#cb27-33" aria-hidden="true" tabindex="-1"></a>    <span class="cf">end</span></span>
-<span id="cb27-34"><a href="#cb27-34" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-35"><a href="#cb27-35" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Clean up temporary constraints after optimization</span></span>
-<span id="cb27-36"><a href="#cb27-36" aria-hidden="true" tabindex="-1"></a>    <span class="fu">delete_temporary_constraints!</span>(allocation_model)</span>
-<span id="cb27-37"><a href="#cb27-37" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb27-38"><a href="#cb27-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="cn">nothing</span></span>
-<span id="cb27-39"><a href="#cb27-39" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p><strong>Key concepts:</strong> - <strong>Lexicographic optimization</strong>: Each objective is optimized in order - Before optimizing objective <span class="math inline">\(i + 1\)</span>, add constraint: <span class="math inline">\(\text{obj}_i \le \text{optimal}_i\)</span> - This ensures later objectives don’t degrade earlier ones - An expression can be non-retained. It is optimized as a deterministic tie-break, but is not constrained for the next expression. - Temporary constraints are removed after all objectives are solved - The termination status is checked after every objective optimization; an infeasible or other non-optimal solve stops allocation immediately - If all objective expressions are zero, for instance when all demands are zero in a subnetwork without Basins, the problem is solved once without an objective, so that there are results to read</p>
+<span id="cb27-20"><a href="#cb27-20" aria-hidden="true" tabindex="-1"></a>            hand_over <span class="op">=</span> <span class="cn">false</span></span>
+<span id="cb27-21"><a href="#cb27-21" aria-hidden="true" tabindex="-1"></a>            JuMP.<span class="pp">@objective</span>(problem, Min, expression)</span>
+<span id="cb27-22"><a href="#cb27-22" aria-hidden="true" tabindex="-1"></a>            <span class="fu">optimize_cold!</span>(problem)</span>
+<span id="cb27-23"><a href="#cb27-23" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> JuMP.<span class="fu">termination_status</span>(problem) <span class="op">!=</span> JuMP.OPTIMAL <span class="op">&amp;&amp;</span> !<span class="fu">isempty</span>(bounds_before_fixing)</span>
+<span id="cb27-24"><a href="#cb27-24" aria-hidden="true" tabindex="-1"></a>                <span class="co"># Fall back to constraints on the preceding objectives</span></span>
+<span id="cb27-25"><a href="#cb27-25" aria-hidden="true" tabindex="-1"></a>                <span class="fu">release_fixed_variables!</span>(model)</span>
+<span id="cb27-26"><a href="#cb27-26" aria-hidden="true" tabindex="-1"></a>                <span class="fu">constrain_objectives!</span>(model)</span>
+<span id="cb27-27"><a href="#cb27-27" aria-hidden="true" tabindex="-1"></a>                <span class="fu">optimize_cold!</span>(problem)</span>
+<span id="cb27-28"><a href="#cb27-28" aria-hidden="true" tabindex="-1"></a>            <span class="cf">end</span></span>
+<span id="cb27-29"><a href="#cb27-29" aria-hidden="true" tabindex="-1"></a>            <span class="co"># ... relaxing the constraints and other retries</span></span>
+<span id="cb27-30"><a href="#cb27-30" aria-hidden="true" tabindex="-1"></a>            <span class="fu">parse_termination_status</span>(model, objective, expression, config, t)</span>
+<span id="cb27-31"><a href="#cb27-31" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> objective.retain_expressions[expression_idx]</span>
+<span id="cb27-32"><a href="#cb27-32" aria-hidden="true" tabindex="-1"></a>                <span class="fu">push!</span>(retained_objectives, (expression, <span class="fl">0.0</span>))</span>
+<span id="cb27-33"><a href="#cb27-33" aria-hidden="true" tabindex="-1"></a>                hand_over <span class="op">=</span> <span class="cn">true</span></span>
+<span id="cb27-34"><a href="#cb27-34" aria-hidden="true" tabindex="-1"></a>            <span class="cf">end</span></span>
+<span id="cb27-35"><a href="#cb27-35" aria-hidden="true" tabindex="-1"></a>            <span class="co"># ... store the values of the retained objectives in this solution</span></span>
+<span id="cb27-36"><a href="#cb27-36" aria-hidden="true" tabindex="-1"></a>        <span class="cf">end</span></span>
+<span id="cb27-37"><a href="#cb27-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">end</span></span>
+<span id="cb27-38"><a href="#cb27-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb27-39"><a href="#cb27-39" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="cn">nothing</span></span>
+<span id="cb27-40"><a href="#cb27-40" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p><strong>Key concepts:</strong></p>
+<ul>
+<li><code>select_variables_to_fix!</code> reads the reduced costs of the latest solve right before the next objective, and <code>fix_variables!</code> fixes the selected variables. So nothing is selected after the last objective, and nothing is changed before the results are read, since JuMP doesn’t give the results of a problem that was changed after it was solved.</li>
+<li>The reduced costs and values are read from HiGHS at once, since reading them per variable through JuMP takes about half as long as solving the problem of a small subnetwork</li>
+<li>A variable is only fixed if it is at the bound that its reduced cost points to, so the solution of the preceding objective stays feasible</li>
+<li>The fixed variables have no remaining freedom, so presolve removes them and later objectives solve smaller problems</li>
+<li>An expression can be non-retained. It is optimized as a deterministic tie-break, but no variables are fixed for it.</li>
+<li><code>release_objectives!</code> restores the bounds and removes the constraints before the next optimization of the problem, and before its bounds are updated. The bounds before fixing also determine the <code>lower_bound_hit</code> and <code>upper_bound_hit</code> of the results.</li>
+<li>The termination status is checked after every objective optimization; an infeasible or other non-optimal solve stops allocation immediately</li>
+<li>If all objective expressions are zero, for instance when all demands are zero in a subnetwork without Basins, the problem is solved once without an objective, so that there are results to read</li>
+</ul>
 </section>
 </section>
 <section id="scaling-for-numerical-stability" class="level1" data-number="6">
@@ -1229,9 +1253,17 @@ Important
 <span id="cb33-22"><a href="#cb33-22" aria-hidden="true" tabindex="-1"></a>    level_demand_area_sum<span class="op">::</span><span class="dt">Dict{Int32, Float64} </span><span class="op">=</span> <span class="fu">Dict</span>()</span>
 <span id="cb33-23"><a href="#cb33-23" aria-hidden="true" tabindex="-1"></a>    level_demand_count<span class="op">::</span><span class="dt">Dict{Int32, Int} </span><span class="op">=</span> <span class="fu">Dict</span>()</span>
 <span id="cb33-24"><a href="#cb33-24" aria-hidden="true" tabindex="-1"></a>    level_demand_area_scale<span class="op">::</span><span class="dt">Dict{Int32, Float64} </span><span class="op">=</span> <span class="fu">Dict</span>()</span>
-<span id="cb33-25"><a href="#cb33-25" aria-hidden="true" tabindex="-1"></a>    <span class="co"># Temporary constraints for lexicographic optimization</span></span>
-<span id="cb33-26"><a href="#cb33-26" aria-hidden="true" tabindex="-1"></a>    temporary_constraints<span class="op">::</span><span class="dt">Vector{JuMP.ConstraintRef} </span><span class="op">=</span> JuMP.ConstraintRef[]</span>
-<span id="cb33-27"><a href="#cb33-27" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb33-25"><a href="#cb33-25" aria-hidden="true" tabindex="-1"></a>    <span class="co"># The variables to fix before the next objective, and the bounds of the fixed variables</span></span>
+<span id="cb33-26"><a href="#cb33-26" aria-hidden="true" tabindex="-1"></a>    variables_to_fix<span class="op">::</span><span class="dt">Vector{Tuple{JuMP.VariableRef, Float64}} </span><span class="op">=</span></span>
+<span id="cb33-27"><a href="#cb33-27" aria-hidden="true" tabindex="-1"></a>        <span class="dt">Tuple</span>{JuMP.VariableRef, <span class="dt">Float64</span>}[]</span>
+<span id="cb33-28"><a href="#cb33-28" aria-hidden="true" tabindex="-1"></a>    bounds_before_fixing<span class="op">::</span><span class="dt">OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} </span><span class="op">=</span></span>
+<span id="cb33-29"><a href="#cb33-29" aria-hidden="true" tabindex="-1"></a>        <span class="fu">OrderedDict</span>()</span>
+<span id="cb33-30"><a href="#cb33-30" aria-hidden="true" tabindex="-1"></a>    <span class="co"># The retained objectives with their latest values, and the constraints on these which</span></span>
+<span id="cb33-31"><a href="#cb33-31" aria-hidden="true" tabindex="-1"></a>    <span class="co"># are used if the problem can't be solved with variables fixed</span></span>
+<span id="cb33-32"><a href="#cb33-32" aria-hidden="true" tabindex="-1"></a>    retained_objectives<span class="op">::</span><span class="dt">Vector{Tuple{JuMP.AffExpr, Float64}} </span><span class="op">=</span></span>
+<span id="cb33-33"><a href="#cb33-33" aria-hidden="true" tabindex="-1"></a>        <span class="dt">Tuple</span>{JuMP.AffExpr, <span class="dt">Float64</span>}[]</span>
+<span id="cb33-34"><a href="#cb33-34" aria-hidden="true" tabindex="-1"></a>    objective_constraints<span class="op">::</span><span class="dt">Vector{JuMP.ConstraintRef} </span><span class="op">=</span> JuMP.ConstraintRef[]</span>
+<span id="cb33-35"><a href="#cb33-35" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <div class="callout callout-style-default callout-note callout-titled">
 <div class="callout-header d-flex align-content-center">
 <div class="callout-icon-container">
@@ -1507,21 +1539,12 @@ Note
 <h2 data-number="13.2" class="anchored" data-anchor-id="common-issues"><span class="header-section-number">13.2</span> Common Issues</h2>
 <section id="variables-at-bounds" class="level3" data-number="13.2.1">
 <h3 data-number="13.2.1" class="anchored" data-anchor-id="variables-at-bounds"><span class="header-section-number">13.2.1</span> Variables at Bounds</h3>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="kw">function</span> <span class="fu">get_bounds_hit</span>(variable<span class="op">::</span><span class="dt">JuMP.VariableRef</span>)<span class="op">::</span><span class="dt">Tuple{Bool, Bool}</span></span>
-<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a>    hit_lower_bound <span class="op">=</span> <span class="cf">if</span> JuMP.<span class="fu">has_lower_bound</span>(variable)</span>
-<span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a>        JuMP.<span class="fu">value</span>(variable) <span class="op">≤</span> JuMP.<span class="fu">lower_bound</span>(variable)</span>
-<span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span></span>
-<span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a>        <span class="cn">false</span></span>
-<span id="cb41-6"><a href="#cb41-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">end</span></span>
-<span id="cb41-7"><a href="#cb41-7" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb41-8"><a href="#cb41-8" aria-hidden="true" tabindex="-1"></a>    hit_upper_bound <span class="op">=</span> <span class="cf">if</span> JuMP.<span class="fu">has_upper_bound</span>(variable)</span>
-<span id="cb41-9"><a href="#cb41-9" aria-hidden="true" tabindex="-1"></a>        JuMP.<span class="fu">value</span>(variable) <span class="op">≥</span> JuMP.<span class="fu">upper_bound</span>(variable)</span>
-<span id="cb41-10"><a href="#cb41-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span></span>
-<span id="cb41-11"><a href="#cb41-11" aria-hidden="true" tabindex="-1"></a>        <span class="cn">false</span></span>
-<span id="cb41-12"><a href="#cb41-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">end</span></span>
-<span id="cb41-13"><a href="#cb41-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb41-14"><a href="#cb41-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> hit_lower_bound, hit_upper_bound</span>
-<span id="cb41-15"><a href="#cb41-15" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb41"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb41-1"><a href="#cb41-1" aria-hidden="true" tabindex="-1"></a><span class="kw">function</span> <span class="fu">get_bounds_hit</span>(model<span class="op">::</span><span class="dt">AllocationModel</span>, variable<span class="op">::</span><span class="dt">JuMP.VariableRef</span>)<span class="op">::</span><span class="dt">Tuple{Bool, Bool}</span></span>
+<span id="cb41-2"><a href="#cb41-2" aria-hidden="true" tabindex="-1"></a>    <span class="co"># The bounds from the allocation data, not those of a fixed variable</span></span>
+<span id="cb41-3"><a href="#cb41-3" aria-hidden="true" tabindex="-1"></a>    lower, upper <span class="op">=</span> <span class="fu">get</span>(() <span class="op">-&gt;</span> <span class="fu">variable_bounds</span>(variable), model.bounds_before_fixing, variable)</span>
+<span id="cb41-4"><a href="#cb41-4" aria-hidden="true" tabindex="-1"></a>    value <span class="op">=</span> JuMP.<span class="fu">value</span>(variable)</span>
+<span id="cb41-5"><a href="#cb41-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="fu">isfinite</span>(lower) <span class="op">&amp;&amp;</span> value <span class="op">≤</span> lower, <span class="fu">isfinite</span>(upper) <span class="op">&amp;&amp;</span> value <span class="op">≥</span> upper</span>
+<span id="cb41-6"><a href="#cb41-6" aria-hidden="true" tabindex="-1"></a><span class="kw">end</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 <p>If many variables are at bounds, the problem may be under-constrained or infeasible.</p>
 </section>
 <section id="numerical-scaling-issues" class="level3" data-number="13.2.2">
