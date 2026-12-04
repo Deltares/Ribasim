@@ -158,6 +158,14 @@ function Model(
             error("Invalid allocation-controlled Pump or Outlet capacity.")
         end
 
+        if !valid_flow_rate_bounds(pump)
+            error("Invalid flow rate bounds of Pump.")
+        end
+
+        if !valid_flow_rate_bounds(outlet)
+            error("Invalid flow rate bounds of Outlet.")
+        end
+
         if !valid_tabulated_curve_level(graph, tabulated_rating_curve, basin)
             error("Invalid level of TabulatedRatingCurve.")
         end

@@ -337,7 +337,7 @@ DiscreteControl is applied in the Julia core as follows:
 - During the simulation it is checked whether the truth of any of the conditions changes.
 - When a condition changes, the corresponding DiscreteControl node ID is retrieved (node_id in the condition schema above).
 - The truth value of all the conditions this DiscreteControl node listens to are retrieved, in the order of the condition IDs. This is then converted into a string of "T" for true and "F" for false. This string we call the truth state.
-- The table below determines for the given DiscreteControl node ID and truth state what the corresponding control state is.
+- The table below determines for the given DiscreteControl node ID and truth state what the corresponding control state is. The simulation stops with an error when a truth state occurs without a control state. At the start a warning lists such truth states, leaving out those that cannot occur because of the order of several thresholds on the same variable. The listened values may never lead to some of the others.
 - For all the nodes this DiscreteControl node affects (as given by the "control" links in [Links / static](/reference/usage.qmd#link)), their parameters are set to those parameters in `NodeType / static` corresponding to the determined control state.
 
 ```{julia}

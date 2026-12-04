@@ -50,7 +50,10 @@ This table defines the concentration of substances for the flow from the LevelBo
 # | code-fold: true
 table_from_schema(
     Ribasim.Schema.LevelBoundary.Concentration;
-    restrictions = Dict(:substance => "can correspond to known Delwaq substances"),
+    restrictions = Dict(
+        :substance => "can correspond to known Delwaq substances",
+        :concentration => "non-negative",
+    ),
 )
 ```
 

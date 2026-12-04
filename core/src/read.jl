@@ -728,6 +728,7 @@ function LevelBoundary(db::DB, config::Config)
     level_boundary = LevelBoundary(; node_id, concentration_itp)
 
     errors = parse_parameter!(level_boundary, config, Val(:level); static, time, cyclic_times)
+    errors |= !valid_concentrations(concentration_time, :concentration)
 
     errors && error("Errors encountered when parsing LevelBoundary data.")
 
@@ -776,6 +777,7 @@ function FlowBoundary(db::DB, config::Config, graph::MetaGraph)
         @error "Currently negative flow rates for FlowBoundary are not supported."
         errors = true
     end
+    errors |= !valid_concentrations(concentration_time, :concentration)
 
     errors && error("Errors encountered when parsing FlowBoundary data.")
 
@@ -952,7 +954,13 @@ function ConcentrationData(
         end
     end
 
-    errors = false
+    errors = !valid_concentrations(concentration_state_data, :concentration)
+    errors |= !valid_concentrations(
+        concentration_time,
+        :drainage,
+        :precipitation,
+        :surface_runoff,
+    )
 
     concentration_external_data =
         load_structvector(db, config, Schema.Basin.ConcentrationExternal)
@@ -1030,6 +1038,7 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     errors |= parse_forcing!(Val(:potential_evaporation))
     errors |= parse_forcing!(Val(:drainage))
     errors |= parse_forcing!(Val(:infiltration))
+    errors |= !valid_basin_forcing(node_id, basin.forcing)
 
     profiles = load_structvector(db, config, Schema.Basin.Profile)
 
