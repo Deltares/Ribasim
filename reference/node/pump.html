@@ -497,18 +497,19 @@ window.Quarto = {
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">include</span>(<span class="st">"../../../utils/gen_docs_table.jl"</span>)</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">const</span> PUMP_RESTRICTIONS <span class="op">=</span> <span class="fu">Dict</span>(<span class="op">:</span>flow_rate <span class="op">=&gt;</span> <span class="st">"non-negative"</span>)</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(Ribasim.Schema.Pump.Static; restrictions <span class="op">=</span> PUMP_RESTRICTIONS)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="kw">const</span> PUMP_RESTRICTIONS <span class="op">=</span></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    <span class="fu">Dict</span>(<span class="op">:</span>flow_rate <span class="op">=&gt;</span> <span class="st">"non-negative"</span>, <span class="op">:</span>min_flow_rate <span class="op">=&gt;</span> <span class="st">"at most `max_flow_rate`"</span>)</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(Ribasim.Schema.Pump.Static; restrictions <span class="op">=</span> PUMP_RESTRICTIONS)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
 <colgroup>
-<col style="width: 31%">
-<col style="width: 12%">
+<col style="width: 27%">
 <col style="width: 10%">
-<col style="width: 13%">
-<col style="width: 12%">
-<col style="width: 19%">
+<col style="width: 9%">
+<col style="width: 11%">
+<col style="width: 10%">
+<col style="width: 29%">
 </colgroup>
 <thead>
 <tr class="header">
@@ -543,7 +544,7 @@ window.Quarto = {
 <td>m³ s⁻¹</td>
 <td>✓</td>
 <td>0.0</td>
-<td>-</td>
+<td>at most <code>max_flow_rate</code></td>
 </tr>
 <tr class="even">
 <td>max_flow_rate</td>
@@ -601,12 +602,12 @@ window.Quarto = {
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
 <colgroup>
-<col style="width: 30%">
-<col style="width: 13%">
+<col style="width: 26%">
+<col style="width: 11%">
+<col style="width: 9%">
+<col style="width: 11%">
 <col style="width: 10%">
-<col style="width: 13%">
-<col style="width: 12%">
-<col style="width: 19%">
+<col style="width: 29%">
 </colgroup>
 <thead>
 <tr class="header">
@@ -649,7 +650,7 @@ window.Quarto = {
 <td>m³ s⁻¹</td>
 <td>✓</td>
 <td>0.0</td>
-<td>-</td>
+<td>at most <code>max_flow_rate</code></td>
 </tr>
 <tr class="odd">
 <td>max_flow_rate</td>
