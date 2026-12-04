@@ -228,7 +228,7 @@ end
     @test success(model)
     @test length(model.integrator.sol.t) == 2 # start and end
     @test current_basin_properties.current_storage ≈
-        Float32[775.23576, 775.23365, 572.60102, 1130.005] skip = Sys.isapple() atol = 1.5
+        Float32[775.23576, 775.23365, 572.60102, 1130.005] atol = 1.5
 
     @test logger.logs[1].level == Debug
     @test logger.logs[1].message == "Read database into memory."
@@ -316,7 +316,7 @@ end
     precipitation = p_independent.basin.vertical_flux.precipitation
     @test length(precipitation) == 4
     @test current_basin_properties.current_storage ≈
-        Float32[692.5008, 692.4986, 461.2787, 1137.1613] atol = 2.0 skip = Sys.isapple()
+        Float32[692.5008, 692.4986, 461.2787, 1137.1613] atol = 2.0
 end
 
 @testitem "Allocation example model" begin
@@ -462,8 +462,7 @@ end
     @test model isa Ribasim.Model
     @test success(model)
     (; p_independent, current_basin_properties) = model.integrator.p
-    @test current_basin_properties.current_storage ≈ Float32[368.31558, 365.68442] skip =
-        Sys.isapple()
+    @test current_basin_properties.current_storage ≈ Float32[368.31558, 365.68442]
     (; tabulated_rating_curve) = p_independent
     # The first node is static, the first interpolation object always applies
     index_itp1 = tabulated_rating_curve.current_interpolation_index[1]
@@ -637,7 +636,7 @@ end
         (NodeID(:FlowBoundary, 1, p_independent), NodeID(:Basin, 2, p_independent)),
         p_independent;
         t,
-    ) ≈ 5.0 atol = 0.001 skip = Sys.isapple()
+    ) ≈ 5.0 atol = 0.001
     @test Ribasim.get_flow(
         du.flow,
         (
@@ -646,7 +645,7 @@ end
         ),
         p_independent;
         t,
-    ) ≈ 5.0 atol = 0.001 skip = Sys.isapple()
+    ) ≈ 5.0 atol = 0.001
 end
 
 @testitem "ManningResistance next to a deep Basin" begin

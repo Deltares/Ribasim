@@ -850,7 +850,7 @@ end
 
     for model_name in ("basic", "tabulated_rating_curve")
         toml_path = normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
-        @test ispath(toml_path) skip = true
+        @test ispath(toml_path)
         model = Ribasim.Model(toml_path)
         (; basin, tabulated_rating_curve) = model.integrator.p.p_independent
 
@@ -890,7 +890,7 @@ end
     # The time derivative of Rosenbrock methods calls the right hand side with a Dual t and a
     # separate Dual copy of the time dependent cache
     toml_path = normpath(@__DIR__, "../../generated_testmodels/transient_pump_outlet/ribasim.toml")
-    @test ispath(toml_path) skip = true
+    @test ispath(toml_path)
     model = Ribasim.Model(toml_path)
     (; p, t) = model.integrator
     nan_copy(x::AbstractVector{Float64}) = fill!(similar(x, Dual{Nothing, Float64, 1}), Dual(NaN, NaN))
