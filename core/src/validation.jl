@@ -300,9 +300,181 @@ function valid_unique_rows(table::StructVector{T})::Bool where {T <: Table}
 end
 
 """
-Check that the return_factor of each UserDemand node is between 0 and 1, and that its
-return_factor and min_level are the same for all its demand priorities (at the same time),
-since they cannot differ per demand priority.
+Declarative checks on the rows of a table, shared with the Python schemas through `pixi run codegen`.
+Every check applies to a single row, so the same result is obtained in Julia and Python.
+
+Missing values pass `bounds` and `allowed`. `ordered`, `finite_if` and `not_all_zero` first
+fill in the schema defaults, see `defaults`.
+"""
+@kwdef struct TableChecks
+    "Inclusive (min, max) per column. Use ±Inf for a one-sided bound."
+    bounds::Vector{Pair{Symbol, Tuple{Float64, Float64}}} = []
+    "Allowed values per column."
+    allowed::Vector{Pair{Symbol, Vector{String}}} = []
+    "Regular expressions per column that the whole value must match, which are shared with Python as is."
+    pattern::Vector{Pair{Symbol, Regex}} = []
+    "Groups of columns that cannot all be zero in a row."
+    not_all_zero::Vector{Vector{Symbol}} = []
+    """
+    Column pairs `low => high` with `low ≤ high`.
+    If the table has a `control_state` column, rows with a control state and a missing `low`
+    or `high` pass: a missing value there keeps the initial value of the node, not the default.
+    """
+    ordered::Vector{Pair{Symbol, Symbol}} = []
+    "Column pairs `column => flag`: `column` is finite in the rows where `flag` is true."
+    finite_if::Vector{Pair{Symbol, Symbol}} = []
+end
+
+table_checks(::Type{<:Table}) = TableChecks()
+
+const NON_NEGATIVE = (0.0, Inf)
+
+# The shape of a listen variable, see `listen_variable_type`. The substance or the compound
+# variable after the dot is checked against the model when parsing the variables.
+const LISTEN_VARIABLE_PATTERN =
+    r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$"
+
+# Precipitation, surface runoff and drainage are integrated exactly, regardless of the storage,
+# so a negative value can remove more water than the Basin holds. A negative potential
+# evaporation or infiltration would add water instead, which the other forcings are for.
+table_checks(::Type{<:Union{Schema.Basin.Static, Schema.Basin.Time}}) = TableChecks(;
+    bounds = [
+        name => NON_NEGATIVE for name in
+            (:precipitation, :surface_runoff, :potential_evaporation, :drainage, :infiltration)
+    ],
+)
+table_checks(::Type{Schema.Basin.Concentration}) = TableChecks(;
+    bounds = [name => NON_NEGATIVE for name in (:drainage, :precipitation, :surface_runoff)],
+)
+table_checks(
+    ::Type{
+        <:Union{
+            Schema.Basin.ConcentrationState,
+            Schema.Basin.ConcentrationExternal,
+            Schema.FlowBoundary.Concentration,
+            Schema.LevelBoundary.Concentration,
+        },
+    },
+) = TableChecks(; bounds = [:concentration => NON_NEGATIVE])
+table_checks(::Type{<:Union{Schema.Pump.Time, Schema.Outlet.Time}}) = TableChecks(;
+    bounds = [:flow_rate => NON_NEGATIVE],
+    ordered = [:min_flow_rate => :max_flow_rate],
+)
+# The time tables don't have the allocation_controlled flag, which is in the static table
+table_checks(::Type{<:Union{Schema.Pump.Static, Schema.Outlet.Static}}) = TableChecks(;
+    bounds = [:flow_rate => NON_NEGATIVE],
+    ordered = [:min_flow_rate => :max_flow_rate],
+    finite_if = [:max_flow_rate => :allocation_controlled],
+)
+table_checks(::Type{Schema.FlowBoundary.Static}) =
+    TableChecks(; bounds = [:flow_rate => NON_NEGATIVE])
+table_checks(::Type{Schema.FlowBoundary.Time}) = TableChecks(;
+    bounds = [:flow_rate => NON_NEGATIVE],
+    allowed = [:interpolation => [string(Symbol(x)) for x in instances(InterpolationType.T)]],
+)
+table_checks(::Type{<:Union{Schema.UserDemand.Static, Schema.UserDemand.Time}}) =
+    TableChecks(; bounds = [:return_factor => (0.0, 1.0), :demand => NON_NEGATIVE])
+table_checks(::Type{Schema.Junction.Static}) =
+    TableChecks(; bounds = [:fraction => (0.0, 1.0)])
+table_checks(::Type{Schema.DiscreteControl.Variable}) = TableChecks(;
+    bounds = [:look_ahead => NON_NEGATIVE],
+    pattern = [:variable => LISTEN_VARIABLE_PATTERN],
+)
+table_checks(::Type{Schema.ContinuousControl.Variable}) =
+    TableChecks(; pattern = [:variable => LISTEN_VARIABLE_PATTERN])
+table_checks(::Type{Schema.ManningResistance.Static}) =
+    TableChecks(; not_all_zero = [[:profile_width, :profile_slope]])
+# A missing threshold_low equals threshold_high, so it passes
+table_checks(::Type{Schema.DiscreteControl.Condition}) =
+    TableChecks(; ordered = [:threshold_low => :threshold_high])
+table_checks(::Type{<:Union{Schema.LevelDemand.Static, Schema.LevelDemand.Time}}) =
+    TableChecks(; ordered = [:min_level => :max_level])
+
+"The value of a column in a row, or its schema default if it is missing."
+filled(::Type{T}, column::Symbol, value) where {T <: Table} =
+    ismissing(value) ? schema_default(T, Val(column)) : value
+
+"""
+Check each row of a table against its `table_checks`, logging an error for every failing row.
+"""
+function valid_rows(table::StructVector{T})::Bool where {T <: Table}
+    checks = table_checks(T)
+    errors = false
+    name = sql_table_name(T)
+    has_control_state = hasproperty(table, :control_state)
+
+    function fail(i, rule, column)
+        @error "Invalid row in `$name`: $rule." node_id = hasproperty(table, :node_id) ?
+            table.node_id[i] : nothing row = i column
+        return errors = true
+    end
+
+    for (column, (lo, hi)) in checks.bounds
+        values = getproperty(table, column)
+        for i in eachindex(values)
+            v = values[i]
+            ismissing(v) || lo <= v <= hi || fail(i, "`$column` must be in [$lo, $hi]", column)
+        end
+    end
+
+    for (column, allowed) in checks.allowed
+        values = getproperty(table, column)
+        for i in eachindex(values)
+            v = values[i]
+            ismissing(v) || v in allowed || fail(i, "`$column` must be one of $allowed", column)
+        end
+    end
+
+    for (column, regex) in checks.pattern
+        values = getproperty(table, column)
+        for i in eachindex(values)
+            v = values[i]
+            ismissing(v) || occursin(regex, v) ||
+                fail(i, "`$column` must match `$(regex.pattern)`", column)
+        end
+    end
+
+    for columns in checks.not_all_zero
+        data = map(c -> getproperty(table, c), columns)
+        for i in eachindex(first(data))
+            if all(zip(columns, data)) do (c, d)
+                    isequal(filled(T, c, d[i]), 0)
+                end
+                fail(i, "`$(join(columns, "`, `"))` cannot all be zero", first(columns))
+            end
+        end
+    end
+
+    for (low, high) in checks.ordered
+        lows, highs = getproperty(table, low), getproperty(table, high)
+        for i in eachindex(lows)
+            if has_control_state &&
+                    !ismissing(table.control_state[i]) &&
+                    (ismissing(lows[i]) || ismissing(highs[i]))
+                continue
+            end
+            l, h = filled(T, low, lows[i]), filled(T, high, highs[i])
+            # Without a default there is nothing to compare
+            (isnothing(l) || isnothing(h)) && continue
+            l <= h || fail(i, "`$low` ($l) is larger than `$high` ($h)", low)
+        end
+    end
+
+    for (column, flag) in checks.finite_if
+        values, flags = getproperty(table, column), getproperty(table, flag)
+        for i in eachindex(values)
+            v, f = filled(T, column, values[i]), filled(T, flag, flags[i])
+            (isnothing(v) || isnothing(f)) && continue
+            (f === true && !isfinite(v)) && fail(i, "`$column` must be finite if `$flag`", column)
+        end
+    end
+
+    return !errors
+end
+
+"""
+Check that the return_factor and min_level of each UserDemand node are the same for all its
+demand priorities (at the same time), since they cannot differ per demand priority.
 """
 function valid_user_demand_parameters(
         table::StructVector{T},
@@ -312,11 +484,6 @@ function valid_user_demand_parameters(
         parameters = Dict{Union{Nothing, DateTime}, Tuple{Float64, Union{Float64, Missing}}}()
         for row in node_group
             time = T <: Schema.UserDemand.Time ? row.time : nothing
-            if !(0 <= row.return_factor <= 1)
-                @error "The return_factor of UserDemand #$(row.node_id) must be between 0 and 1, got $(row.return_factor)."
-                errors = true
-                break
-            end
             row_parameters = (row.return_factor, row.min_level)
             if !isequal(get!(parameters, time, row_parameters), row_parameters)
                 @error "The return_factor and min_level of UserDemand #$(row.node_id) must be the same for all demand priorities."
@@ -502,110 +669,6 @@ function valid_junction_group(
     return !errors
 end
 
-"""
-Test whether static or discrete controlled flow rates are indeed non-negative.
-"""
-function valid_flow_rates(
-        node_id::Vector{NodeID},
-        flow_rate_data::Vector{T},
-        control_mapping::OrderedDict{Tuple{NodeID, String}, <:ControlStateUpdate},
-    )::Bool where {T <: Union{Float64, ScalarConstantInterpolation}}
-    errors = false
-    # Collect ids of discrete controlled nodes so that they do not give another error
-    # if their initial value is also invalid.
-    ids_controlled = NodeID[]
-
-    update_field = T == Float64 ? :scalar_update : :itp_update_constant
-
-    for (key, control_state_update) in pairs(control_mapping)
-        id_controlled = key[1]
-
-        push!(ids_controlled, id_controlled)
-
-        # No checking required if the flow rate is not specified
-        if !isassigned(flow_rate_data, id_controlled.idx) ||
-                (flow_rate_data[id_controlled.idx] isa Float64 && isnan(flow_rate_data[id_controlled.idx]))
-            continue
-        end
-
-        control_state_update_field = getfield(control_state_update, update_field)
-
-        # Get the appropriate update field based on type
-        flow_rate_update_idx = findfirst(
-            parameter_update -> parameter_update.name == :flow_rate,
-            control_state_update_field,
-        )
-        @assert !isnothing(flow_rate_update_idx)
-        flow_rate_update = control_state_update_field[flow_rate_update_idx]
-
-        # Check minimum flow rate value based on type
-        flow_rate_min =
-            T == Float64 ? flow_rate_update.value : minimum(flow_rate_update.value.u)
-
-        if flow_rate_min < 0.0
-            errors = true
-            control_state = key[2]
-            @error "Negative flow rate(s) found." node_id = id_controlled control_state
-        end
-    end
-
-    for id in node_id
-        if (id in ids_controlled) || !isassigned(flow_rate_data, id.idx)
-            continue
-        end
-        flow_rate_ = flow_rate_data[id.idx]
-
-        # Check minimum flow rate based on type
-        flow_rate_min = T == Float64 ? flow_rate_ : minimum(flow_rate_.u)
-
-        if flow_rate_min < 0.0
-            errors = true
-            @error "Negative flow rate(s) for $id found."
-        end
-    end
-
-    return !errors
-end
-
-"""
-Test whether the ManningResistance profiles are valid: profile_width and profile_slope
-cannot both be zero, also not after a control state update.
-"""
-function valid_manning_profile(
-        node_id::Vector{NodeID},
-        profile_width::Vector{Float64},
-        profile_slope::Vector{Float64},
-        control_mapping::OrderedDict{Tuple{NodeID, String}, <:ControlStateUpdate},
-    )::Bool
-    errors = false
-
-    for (key, control_state_update) in pairs(control_mapping)
-        id, control_state = key
-        width = profile_width[id.idx]
-        slope = profile_slope[id.idx]
-        for parameter_update in control_state_update.scalar_update
-            if parameter_update.name == :profile_width
-                width = parameter_update.value
-            elseif parameter_update.name == :profile_slope
-                slope = parameter_update.value
-            end
-        end
-        if width == 0 && slope == 0
-            errors = true
-            @error "profile_width and profile_slope cannot both be zero." node_id = id control_state
-        end
-    end
-
-    for id in node_id
-        if profile_width[id.idx] == 0 && profile_slope[id.idx] == 0
-            errors = true
-            @error "profile_width and profile_slope cannot both be zero for $id."
-        end
-    end
-
-    return !errors
-end
-
 function valid_pid_connectivity(
         pid_control_node_id::Vector{NodeID},
         pid_control_listen_node_id::Vector{NodeID},
@@ -651,24 +714,6 @@ function valid_subgrid(
     valid = node_id in keys(node_to_basin)
     valid || @error "The node_id of the Basin / subgrid does not exist." node_id subgrid_id
     return valid
-end
-
-function valid_demand(
-        node_id::Vector{NodeID},
-        demand_interpolation::Vector{Vector{ScalarConstantInterpolation}},
-        demand_priorities::Vector{Int32},
-    )::Bool
-    errors = false
-
-    for (col, id) in zip(demand_interpolation, node_id)
-        for (demand_p_itp, p_itp) in zip(col, demand_priorities)
-            if any(demand_p_itp.u .< 0.0)
-                @error "Demand of $id with demand_priority $p_itp should be non-negative"
-                errors = true
-            end
-        end
-    end
-    return !errors
 end
 
 """
@@ -778,44 +823,6 @@ function valid_flow_rate_bounds(node::Union{Outlet, Pump})::Bool
             check_bounds(node_id, min_flow_rate, max_flow_rate, control_state)
     end
 
-    return !errors
-end
-
-"""
-Check that the Basin forcings are not negative. Precipitation, surface runoff and drainage are
-integrated exactly, regardless of the storage, so a negative value can remove more water than
-the Basin holds. A negative potential evaporation or infiltration would add water instead,
-which the other forcings are for.
-"""
-function valid_basin_forcing(node_id::Vector{NodeID}, forcing::BasinForcing)::Bool
-    errors = false
-    for name in
-        (:precipitation, :surface_runoff, :potential_evaporation, :drainage, :infiltration)
-        for (id, itp) in zip(node_id, getfield(forcing, name))
-            if any(<(0), itp.u)
-                @error "Negative $name for $id found."
-                errors = true
-            end
-        end
-    end
-    return !errors
-end
-
-"""
-Check that the concentrations in the given columns of a table are not negative.
-Missing values pass.
-"""
-function valid_concentrations(table::StructVector{T}, columns::Symbol...)::Bool where {T <: Table}
-    errors = false
-    for column in columns
-        negative = findall(c -> !ismissing(c) && c < 0, getproperty(table, column))
-        # Log once per node and substance, not for every time
-        for (node_id, substance) in
-            unique(zip(table.node_id[negative], table.substance[negative]))
-            @error "Found negative concentration(s) in `$(sql_table_name(T))`." node_id substance column
-            errors = true
-        end
-    end
     return !errors
 end
 
@@ -1190,17 +1197,6 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
             end
         end
 
-        # Validate threshold_low
-        for compound_variable in compound_variables
-            for (threshold_high, threshold_low) in
-                zip(compound_variable.threshold_high, compound_variable.threshold_low)
-                if any(threshold_low.u .> threshold_high.u)
-                    errors = true
-                    @error "threshold_low is not less than or equal to threshold_high for '$(compound_variable.node_id)'"
-                end
-            end
-        end
-
         # Validate look_ahead
         for compound_variable in flatten_compound_variables(compound_variables)
             for subvariable in compound_variable.subvariables
@@ -1210,17 +1206,12 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
                         errors = true
                         @error "Look ahead supplied for non-timeseries listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id)."
                     else
-                        if subvariable.look_ahead < 0
+                        node = getfield(p, graph[subvariable.listen_node_id].type)
+                        interpolation =
+                            getfield(node, Symbol(subvariable.variable))[subvariable.listen_node_id.idx]
+                        if t_end + subvariable.look_ahead > interpolation.t[end]
                             errors = true
-                            @error "Negative look ahead supplied for listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id)."
-                        else
-                            node = getfield(p, graph[subvariable.listen_node_id].type)
-                            interpolation =
-                                getfield(node, Symbol(subvariable.variable))[subvariable.listen_node_id.idx]
-                            if t_end + subvariable.look_ahead > interpolation.t[end]
-                                errors = true
-                                @error "Look ahead for listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id) goes past timeseries end during simulation."
-                            end
+                            @error "Look ahead for listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id) goes past timeseries end during simulation."
                         end
                     end
                 end

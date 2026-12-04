@@ -691,13 +691,6 @@ function ManningResistance(db::DB, config::Config, graph::MetaGraph, basin::Basi
     errors |= parse_parameter!(manning_resistance, config, Val(:profile_width); static)
     errors |= parse_parameter!(manning_resistance, config, Val(:profile_slope); static)
 
-    errors |= !valid_manning_profile(
-        node_id,
-        manning_resistance.profile_width,
-        manning_resistance.profile_slope,
-        manning_resistance.control_mapping,
-    )
-
     # The neighbor is not necessarily a Basin, then the bottom is not used
     bottom_or_zero(id) = id.is_basin ? basin_bottom(basin, id) : 0.0
     map!(id -> bottom_or_zero(inflow_id(graph, id)), manning_resistance.upstream_bottom, node_id)
@@ -728,8 +721,6 @@ function LevelBoundary(db::DB, config::Config)
     level_boundary = LevelBoundary(; node_id, concentration_itp)
 
     errors = parse_parameter!(level_boundary, config, Val(:level); static, time, cyclic_times)
-    errors |= !valid_concentrations(concentration_time, :concentration)
-
     errors && error("Errors encountered when parsing LevelBoundary data.")
 
     return level_boundary
@@ -773,11 +764,6 @@ function FlowBoundary(db::DB, config::Config, graph::MetaGraph)
         interpolation_types,
     )
 
-    if any(itp -> any(<(0.0), itp.u), flow_boundary.flow_rate)
-        @error "Currently negative flow rates for FlowBoundary are not supported."
-        errors = true
-    end
-    errors |= !valid_concentrations(concentration_time, :concentration)
 
     errors && error("Errors encountered when parsing FlowBoundary data.")
 
@@ -830,9 +816,6 @@ function parse_pump_or_outlet_parameters!(
             errors = true
         end
     end
-
-    errors |= !valid_flow_rates(node_id, node.time_dependent_flow_rate, node.control_mapping)
-    errors |= !valid_flow_rates(node_id, node.flow_rate, node.control_mapping)
 
     errors |= parse_parameter!(node, config, Val(:min_flow_rate); static, time)
     errors |= parse_parameter!(node, config, Val(:max_flow_rate); static, time)
@@ -954,14 +937,6 @@ function ConcentrationData(
         end
     end
 
-    errors = !valid_concentrations(concentration_state_data, :concentration)
-    errors |= !valid_concentrations(
-        concentration_time,
-        :drainage,
-        :precipitation,
-        :surface_runoff,
-    )
-
     concentration_external_data =
         load_structvector(db, config, Schema.Basin.ConcentrationExternal)
 
@@ -984,16 +959,7 @@ function ConcentrationData(
                 interpolation_type = ConstantInterpolation,
             )
             concentration_external_id["concentration_external.$substance"] = itp
-            if any(itp.u .< 0)
-                errors = true
-                @error "Found negative concentration(s) in `Basin / concentration_external`." node_id =
-                    id, substance
-            end
         end
-    end
-
-    if errors
-        error("Errors encountered when parsing Basin concentration data.")
     end
 
     return ConcentrationData(;
@@ -1038,7 +1004,6 @@ function Basin(db::DB, config::Config, graph::MetaGraph)::Basin
     errors |= parse_forcing!(Val(:potential_evaporation))
     errors |= parse_forcing!(Val(:drainage))
     errors |= parse_forcing!(Val(:infiltration))
-    errors |= !valid_basin_forcing(node_id, basin.forcing)
 
     profiles = load_structvector(db, config, Schema.Basin.Profile)
 
@@ -1680,12 +1645,6 @@ function UserDemand(db::DB, config::Config, graph::MetaGraph)
     )
     errors |= parse_parameter!(user_demand, config, Val(:min_level); static, time)
     errors |= parse_demand!(user_demand, static, time, cyclic_times, demand_priorities, config)
-    errors |=
-        !valid_demand(
-        user_demand.node_id,
-        user_demand.demand_interpolation,
-        user_demand.demand_priorities,
-    )
 
     user_demand.allocated[.!user_demand.has_demand_priority] .= 0
     errors && error("Errors encountered when parsing UserDemand data.")
@@ -1928,7 +1887,6 @@ function Junction(db::DB, config::Config, graph::ModelGraph)::Junction
     has_fraction = [falses(length(links)) for links in outflow_links]
 
     errors = false
-    invalid_fraction_rows = NamedTuple{(:node_id, :to_node_id), Tuple{Int32, Int32}}[]
     unknown_link_rows = NamedTuple{(:node_id, :to_node_id), Tuple{Int32, Int32}}[]
     duplicate_rows = NamedTuple{(:node_id, :to_node_id), Tuple{Int32, Int32}}[]
     divided_rows = NamedTuple{(:node_id, :to_node_id), Tuple{Int32, Int32}}[]
@@ -1959,8 +1917,6 @@ function Junction(db::DB, config::Config, graph::ModelGraph)::Junction
             push!(duplicate_rows, row_ids)
         elseif ismissing(row.fraction)
             continue
-        elseif !(0 <= row.fraction <= 1)
-            push!(invalid_fraction_rows, row_ids)
         else
             fraction[id.idx][link_idx] = row.fraction
             has_fraction[id.idx][link_idx] = true
@@ -1978,11 +1934,6 @@ function Junction(db::DB, config::Config, graph::ModelGraph)::Junction
         @error "Duplicate Junction fractions for the same link." duplicate_rows
         errors = true
     end
-    if !isempty(invalid_fraction_rows)
-        @error "Junction fractions must be between 0 and 1 (inclusive)." invalid_fraction_rows
-        errors = true
-    end
-
     for id in node_id
         # The fractions of this node are already wrong, so do not report follow-up errors
         id in divided_ids && continue
@@ -2703,6 +2654,7 @@ function load_structvector(
 
     table = sorted_table!(StructVector{T}(nt))
     valid_unique_rows(table) || error("Invalid $(sql_table_name(T)) table.")
+    valid_rows(table) || error("Invalid $(sql_table_name(T)) table.")
     return table
 end
 

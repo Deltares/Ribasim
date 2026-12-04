@@ -390,7 +390,11 @@ def invalid_junction_subnetwork_boundary_model() -> Model:
     bsn1 = model.basin.add(Node(1, Point(0, 0)), _invalid_subnetwork_basin_tables())
     pmp = model.pump.add(
         Node(2, Point(1, 0)),
-        [pump.Static(flow_rate=[1e-3], allocation_controlled=[True])],
+        [
+            pump.Static(
+                flow_rate=[1e-3], max_flow_rate=[1e-3], allocation_controlled=[True]
+            )
+        ],
     )
     jct = model.junction.add(
         Node(3, Point(2, 0), subnetwork_id=2),

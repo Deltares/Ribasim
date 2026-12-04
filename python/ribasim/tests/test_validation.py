@@ -1,7 +1,11 @@
+import importlib
 import re
+import tomllib
+from pathlib import Path
 
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 from ribasim import Node
 from ribasim.config import Solver
 from ribasim.model import Model
@@ -405,3 +409,42 @@ def test_junction_group_other_basins():
     model.link.add(model.flow_boundary[21], model.junction[20])
     with pytest.raises(ValueError, match="Junction #20 must have at least 1 flow inn"):
         model._validate_model()
+
+
+def _table_class(sql_name: str):
+    node, table = sql_name.split(" / ")
+    module = importlib.import_module(
+        "ribasim.nodes." + re.sub(r"(?<!^)(?=[A-Z])", "_", node).lower()
+    )
+    return getattr(module, "".join(part.title() for part in table.split("_")))
+
+
+_cases = tomllib.loads(
+    (Path(__file__).parents[3] / "core/test/data/table_checks.toml").read_text()
+)["case"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    _cases,
+    ids=[
+        f"{'valid' if c.get('valid') else 'invalid'}-{c['check']}-{c['table']}"
+        for c in _cases
+    ],
+)
+def test_row_checks_match_core(case):
+    # The same cases are tested in core/test/validation_test.jl
+    rows = case["rows"]
+    columns = {
+        name: [
+            pd.Timestamp(row[name]) if name == "time" and name in row else row.get(name)
+            for row in rows
+        ]
+        for name in dict.fromkeys(name for row in rows for name in row)
+    }
+    table = _table_class(case["table"])
+    if case.get("valid"):
+        table(**columns)
+    else:
+        with pytest.raises(ValidationError):
+            table(**columns)

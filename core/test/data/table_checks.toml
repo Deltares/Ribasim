@@ -1,0 +1,161 @@
+# Rows that the checks of `table_checks` in core/src/validation.jl reject or accept.
+# Both the Julia tests (core/test/validation_test.jl) and the Python tests
+# (python/ribasim/tests/test_validation.py) read this file, so core and the
+# Python schemas cannot disagree. A missing key is a missing value.
+
+[[case]]
+check = "bounds"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "Pump / time"
+rows = [{ node_id = 1, time = "2020-01-01 00:00:00", flow_rate = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "FlowBoundary / static"
+rows = [{ node_id = 1, flow_rate = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "Basin / static"
+rows = [{ node_id = 1, precipitation = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "Basin / concentration"
+rows = [{ node_id = 1, time = "2020-01-01 00:00:00", substance = "Cl", drainage = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "Basin / concentration_state"
+rows = [{ node_id = 1, substance = "Cl", concentration = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "LevelBoundary / concentration"
+rows = [{ node_id = 1, time = "2020-01-01 00:00:00", substance = "Cl", concentration = -1.0 }]
+
+[[case]]
+check = "bounds"
+table = "UserDemand / static"
+rows = [{ node_id = 1, return_factor = 1.5 }]
+
+[[case]]
+check = "bounds"
+table = "UserDemand / static"
+rows = [{ node_id = 1, demand = -1.0, return_factor = 0.5 }]
+
+[[case]]
+check = "bounds"
+table = "Junction / static"
+rows = [{ node_id = 1, to_node_id = 2, fraction = 1.5 }]
+
+[[case]]
+check = "bounds"
+table = "DiscreteControl / variable"
+rows = [{ node_id = 1, compound_variable_id = 1, listen_node_id = 2, variable = "level", look_ahead = -1.0 }]
+
+[[case]]
+check = "allowed"
+table = "FlowBoundary / time"
+rows = [{ node_id = 1, time = "2020-01-01 00:00:00", flow_rate = 1.0, interpolation = "cubic" }]
+
+[[case]]
+check = "pattern"
+table = "DiscreteControl / variable"
+rows = [{ node_id = 1, compound_variable_id = 1, listen_node_id = 2, variable = "foo" }]
+
+[[case]]
+check = "pattern"
+table = "ContinuousControl / variable"
+rows = [{ node_id = 1, compound_variable_id = 1, listen_node_id = 2, variable = "flow" }]
+
+[[case]]
+check = "not_all_zero"
+table = "ManningResistance / static"
+rows = [{ node_id = 1, length = 1.0, manning_n = 0.04, profile_width = 0.0, profile_slope = 0.0 }]
+
+[[case]]
+check = "ordered"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = 1.0, min_flow_rate = 2.0, max_flow_rate = 1.0 }]
+
+[[case]]
+check = "ordered"
+table = "Outlet / time"
+rows = [{ node_id = 1, time = "2020-01-01 00:00:00", flow_rate = 1.0, min_flow_rate = 2.0 , max_flow_rate = 1.0 }]
+
+[[case]]
+check = "ordered"
+table = "DiscreteControl / condition"
+rows = [{ node_id = 1, compound_variable_id = 1, condition_id = 1, threshold_high = 1.0, threshold_low = 2.0 }]
+
+[[case]]
+check = "ordered"
+table = "LevelDemand / static"
+rows = [{ node_id = 1, min_level = 2.0, max_level = 1.0 }]
+
+[[case]]
+check = "finite_if"
+table = "Outlet / static"
+rows = [{ node_id = 1, flow_rate = 1.0, allocation_controlled = true, max_flow_rate = inf }]
+
+[[case]]
+check = "finite_if"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = 1.0, allocation_controlled = true }]
+
+# Rows that are accepted
+
+[[case]]
+valid = true
+check = "bounds"
+table = "UserDemand / static"
+rows = [{ node_id = 1, demand = 0.0, return_factor = 1.0 }]
+
+[[case]]
+valid = true
+check = "pattern"
+table = "DiscreteControl / variable"
+rows = [
+    { node_id = 1, compound_variable_id = 1, listen_node_id = 2, variable = "level" },
+    { node_id = 1, compound_variable_id = 2, listen_node_id = 2, variable = "concentration.Cl" },
+    { node_id = 1, compound_variable_id = 3, variable = "compound_variable.1" },
+    { node_id = 1, compound_variable_id = 4, variable = "one" },
+]
+
+[[case]]
+valid = true
+check = "ordered"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = 1.0, min_flow_rate = 1.0, max_flow_rate = 1.0 }]
+
+# A missing value in a control state keeps the initial value of the node, so it is not
+# compared to the default
+[[case]]
+valid = true
+check = "ordered"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = 1.0, control_state = "a", min_flow_rate = 5.0 }]
+
+# A missing threshold_low equals threshold_high
+[[case]]
+valid = true
+check = "ordered"
+table = "DiscreteControl / condition"
+rows = [{ node_id = 1, compound_variable_id = 1, condition_id = 1, threshold_high = 1.0 }]
+
+[[case]]
+valid = true
+check = "finite_if"
+table = "Pump / static"
+rows = [{ node_id = 1, flow_rate = 1.0, allocation_controlled = true, max_flow_rate = 1.0 }]
+
+[[case]]
+valid = true
+check = "not_all_zero"
+table = "ManningResistance / static"
+rows = [{ node_id = 1, length = 1.0, manning_n = 0.04, profile_width = 0.0, profile_slope = 1.0 }]

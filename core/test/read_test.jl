@@ -522,8 +522,8 @@ end
             (
                 "flow_boundary_terminal",
                 """UPDATE "FlowBoundary / static" SET flow_rate = -1.0""",
-                "Errors encountered when parsing FlowBoundary data.",
-                "Currently negative flow rates for FlowBoundary are not supported.",
+                "Invalid FlowBoundary / static table.",
+                "Invalid row in `FlowBoundary / static`: `flow_rate` must be in [0.0, Inf].",
             ),
             (
                 "tabulated_rating_curve",
@@ -546,8 +546,8 @@ end
             (
                 "basic",
                 """UPDATE "Basin / concentration_external" SET concentration = -1.0""",
-                "Errors encountered when parsing Basin concentration data.",
-                "Found negative concentration(s) in `Basin / concentration_external`.",
+                "Invalid Basin / concentration_external table.",
+                "Invalid row in `Basin / concentration_external`",
             ),
             (
                 "multi_level_demand",
@@ -571,13 +571,25 @@ end
         """INSERT INTO "Outlet / time" (node_id, time, flow_rate, min_flow_rate, max_flow_rate)
         VALUES (4, '2020-06-01 00:00:00', 0.001, 2.0, 1.0)""",
     )
-    messages = error_messages(toml_path, "Invalid flow rate bounds of Outlet.")
-    @test messages == ["The min_flow_rate of Outlet #4 is larger than its max_flow_rate."]
+    messages = error_messages(toml_path, "Invalid Outlet / time table.")
+    @test length(messages) == 1
+    @test occursin("`min_flow_rate` (2.0) is larger than `max_flow_rate` (1.0)", only(messages))
 
     # Only violated in one of the control states
     toml_path = edited_model(
         "pump_discrete_control",
         """UPDATE "Pump / static" SET min_flow_rate = 2.0, max_flow_rate = 1.0 WHERE control_state = 'off'""",
+    )
+    messages = error_messages(toml_path, "Invalid Pump / static table.")
+    @test length(messages) == 1
+    @test occursin("is larger than `max_flow_rate`", only(messages))
+
+    # A control state that sets only one of the bounds is checked against the initial value of
+    # the other, which is not known on the rows of the table
+    toml_path = edited_model(
+        "pump_discrete_control",
+        """INSERT INTO "Pump / static" (node_id, flow_rate, max_flow_rate) VALUES (4, 0.0, 1.0)""",
+        """UPDATE "Pump / static" SET min_flow_rate = 2.0, max_flow_rate = NULL WHERE control_state = 'off'""",
     )
     messages = error_messages(toml_path, "Invalid flow rate bounds of Pump.")
     @test length(messages) == 1
@@ -605,38 +617,28 @@ end
             )
 
         toml_path = edited_model(model_name, """UPDATE "$table" SET $name = -1e-6""")
-        messages = error_messages(toml_path, "Errors encountered when parsing Basin data.")
-        @test "Negative $name for Basin #1 found." in messages
+        messages = error_messages(toml_path, "Invalid $table table.")
+        @test any(occursin("`$name` must be in [0.0, Inf]", m) for m in messages)
     end
 end
 
 @testitem "Negative concentrations" setup = [ModelEdit] begin
     using .ModelEdit: edited_model, error_messages
 
-    # (table, column, thrown error)
-    for (table, column, error_message) in (
-            ("Basin / concentration_state", "concentration", "Basin concentration"),
-            ("Basin / concentration", "drainage", "Basin concentration"),
-            ("Basin / concentration", "precipitation", "Basin concentration"),
-            ("Basin / concentration", "surface_runoff", "Basin concentration"),
-            ("FlowBoundary / concentration", "concentration", "FlowBoundary"),
-            ("LevelBoundary / concentration", "concentration", "LevelBoundary"),
+    for (table, column) in (
+            ("Basin / concentration_state", "concentration"),
+            ("Basin / concentration", "drainage"),
+            ("Basin / concentration", "precipitation"),
+            ("Basin / concentration", "surface_runoff"),
+            ("FlowBoundary / concentration", "concentration"),
+            ("LevelBoundary / concentration", "concentration"),
         )
         toml_path = edited_model("basic", """UPDATE "$table" SET $column = -1.0""")
-        messages = error_messages(toml_path, "Errors encountered when parsing $error_message data.")
+        messages = error_messages(toml_path, "Invalid $table table.")
         @test !isempty(messages)
-        @test all(==("Found negative concentration(s) in `$table`."), messages)
+        @test all(occursin("Invalid row in `$table`", m) for m in messages)
     end
-
-    # Logged once per node and substance, not for every time
-    toml_path = edited_model(
-        "basic",
-        """UPDATE "Basin / concentration" SET drainage = -1.0 WHERE node_id = 1 AND substance = 'Cl'""",
-    )
-    messages = error_messages(toml_path, "Errors encountered when parsing Basin concentration data.")
-    @test length(messages) == 1
 end
-
 @testitem "Truth states without a control state" setup = [ModelEdit] begin
     using .ModelEdit: edited_model
     using Logging
@@ -723,8 +725,8 @@ end
             (
                 "flow_condition",
                 """UPDATE "DiscreteControl / variable" SET variable = 'foo'""",
-                "Invalid `variable`.",
-                "Unsupported listen variable",
+                "Invalid DiscreteControl / variable table.",
+                "`variable` must match",
             ),
             (
                 "outlet_continuous_control",
@@ -743,12 +745,16 @@ end
         @test any(occursin(message, m) for m in messages)
     end
 
-    # The checks on the parsed DiscreteControl nodes fail the model construction
+    # The checks on the parsed DiscreteControl nodes fail the model construction. A negative
+    # look ahead is already rejected when reading the table.
     messages = error_messages(
-        edited_model("invalid_discrete_control"),
+        edited_model(
+            "invalid_discrete_control",
+            """UPDATE "DiscreteControl / variable" SET look_ahead = 0.0 WHERE look_ahead < 0""",
+        ),
         "Invalid discrete control state definition(s).",
     )
-    @test length(messages) == 5
+    @test length(messages) == 4
 end
 
 @testitem "Invalid Junction fractions" setup = [ModelEdit] begin
@@ -761,10 +767,6 @@ end
                 "Junction fractions can only be given for flow links out of the Junction node, except the link to a UserDemand node.",
             ),
             (
-                """UPDATE "Junction / static" SET fraction = 1.5 WHERE fid = 0""",
-                "Junction fractions must be between 0 and 1 (inclusive).",
-            ),
-            (
                 """UPDATE "Junction / static" SET fraction = 0.5 WHERE fid = 0""",
                 "The fractions of the outflow links of Junction #6 must sum to 1 (got 0.5).",
             ),
@@ -772,6 +774,41 @@ end
         toml_path = edited_model("junction_fraction", statement)
         messages = error_messages(toml_path, "Errors encountered when parsing Junction data.")
         @test message in messages
+    end
+end
+
+@testitem "Invalid table rows" setup = [ModelEdit] begin
+    using .ModelEdit: edited_model, error_messages
+
+    # (model, SQL statement, thrown error, logged error)
+    for (model_name, statement, error_message, message) in (
+            (
+                "junction_fraction",
+                """UPDATE "Junction / static" SET fraction = 1.5 WHERE fid = 0""",
+                "Invalid Junction / static table.",
+                "Invalid row in `Junction / static`: `fraction` must be in [0.0, 1.0].",
+            ),
+            (
+                "flow_condition",
+                """UPDATE "DiscreteControl / condition" SET threshold_low = 1.0""",
+                "Invalid DiscreteControl / condition table.",
+                "`threshold_low` (1.0) is larger than `threshold_high`",
+            ),
+            (
+                "flow_condition",
+                """UPDATE "DiscreteControl / variable" SET look_ahead = -1.0""",
+                "Invalid DiscreteControl / variable table.",
+                "Invalid row in `DiscreteControl / variable`: `look_ahead` must be in [0.0, Inf].",
+            ),
+            (
+                "small_primary_secondary_network",
+                """UPDATE "Outlet / static" SET max_flow_rate = NULL""",
+                "Invalid Outlet / static table.",
+                "`max_flow_rate` must be finite if `allocation_controlled`",
+            ),
+        )
+        messages = error_messages(edited_model(model_name, statement), error_message)
+        @test any(occursin(message, m) for m in messages)
     end
 end
 
