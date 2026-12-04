@@ -619,7 +619,7 @@ end
                         model.integrator.p.p_independent.allocation.allocation_models[i]
                     # Which variables the objectives fixed depends on the duals, which are not
                     # unique, so compare the problems without the fixing
-                    Ribasim.release_fixed_variables!(allocation_model)
+                    Ribasim.release_objectives!(allocation_model)
                     (; problem, subnetwork_id) = allocation_model
 
                     JuMP.write_to_file(problem, current_problem_path)
@@ -818,6 +818,57 @@ end
     @test isempty(model.variables_to_fix)
     @test variable_bounds(senior) == (0, 6)
     @test variable_bounds(unused) == (0, Inf)
+end
+
+@testitem "Objectives are constrained if fixing variables leaves no solution" begin
+    import JuMP
+    using Ribasim:
+        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
+        NodeIDsInSubnetwork, optimize_multi_objective!, release_objectives!, variable_bounds
+
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
+    config = Ribasim.Config(toml_path)
+
+    problem = JuMP.Model(Ribasim.get_optimizer())
+    JuMP.@variable(problem, 0 <= senior <= 6)
+    JuMP.@variable(problem, 0 <= junior <= 8)
+    JuMP.@variable(problem, 0 <= unused <= 100)
+    JuMP.@constraint(problem, senior + junior + unused == 10)
+
+    objective(expression) = AllocationObjective(;
+        type = AllocationObjectiveType.none,
+        expressions = [JuMP.@expression(problem, expression)],
+    )
+    model = AllocationModel(;
+        subnetwork_id = 1,
+        node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
+        problem,
+        has_demand_priority = Bool[],
+        objectives = [objective(-junior), objective(-unused)],
+    )
+
+    # As if the senior user was optimized for before, and handed over with a fixed variable
+    # which leaves no solution, as numerical errors can cause on large problems
+    push!(model.retained_objectives, (JuMP.@expression(problem, -1.0 * senior), -6.0))
+    push!(model.variables_to_fix, (unused, 20.0))
+
+    @test_logs (:info, r"constraining them instead") match_mode = :any begin
+        optimize_multi_objective!(model, config, 0.0)
+    end
+
+    # The senior user keeps its 6 and the junior user gets the remaining 4. The next
+    # objective is handed over with a constraint as well, instead of by fixing variables
+    @test JuMP.value(senior) ≈ 6
+    @test JuMP.value(junior) ≈ 4
+    @test length(model.objective_constraints) == 2
+    @test isempty(model.bounds_before_fixing)
+    @test variable_bounds(unused) == (0, 100)
+
+    release_objectives!(model)
+    @test isempty(model.objective_constraints)
+    @test isempty(model.retained_objectives)
+    @test JuMP.num_constraints(problem; count_variable_in_set_constraints = false) == 1
 end
 
 @testitem "Allocation solves from scratch" begin

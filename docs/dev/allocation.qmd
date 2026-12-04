@@ -869,11 +869,13 @@ Each objective must be optimized without making the preceding ones worse. Take t
 
 $$\min c^T x \quad \text{subject to} \quad Ax = b, \quad l \le x \le u,$$
 
-with optimal solution $x^*$, optimal duals $y^*$ and reduced costs $d = c - A^T y^*$. Since $Ax = Ax^* = b$, every feasible $x$ satisfies
+with optimal solution $x^*$, optimal duals $y^*$ and reduced costs $d = c - A^T y^*$. For every $x$
 
-$$c^T x - c^T x^* = d^T (x - x^*).$$
+$$c^T x - c^T x^* = d^T (x - x^*) + {y^*}^T A (x - x^*),$$
 
-A variable with $d_j > 0$ is at its lower bound in $x^*$ and one with $d_j < 0$ at its upper bound, so no term of the sum on the right is negative. Therefore $x$ is optimal if and only if each variable with $d_j \ne 0$ is at the same bound as in $x^*$. Fixing these variables restricts the problem to exactly the optimal solutions, without a constraint on $c^T x$ whose right hand side is only known up to the solver tolerance. Inequalities are [equalities with a slack variable](#constraints), so fixing a slack variable keeps an inequality with a nonzero dual active.
+and the last term vanishes if $x$ and $x^*$ satisfy $Ax = b$. A variable with $d_j > 0$ is at its lower bound in $x^*$ and one with $d_j < 0$ at its upper bound, so for a feasible $x$ no term of $d^T (x - x^*)$ is negative. Therefore $x$ is optimal if and only if each variable with $d_j \ne 0$ is at the same bound as in $x^*$. Fixing these variables restricts the problem to the optimal solutions, without a constraint on $c^T x$. Inequalities are [equalities with a slack variable](#constraints), so fixing a slack variable keeps an inequality with a nonzero dual active.
+
+The solver satisfies $Ax = b$ only up to its feasibility tolerance. With large duals, as on large networks, this has two consequences. An objective can still become somewhat worse after fixing its variables, and the problem with the variables fixed can be reported as infeasible. In the latter case the variables are released, and the preceding objectives are constrained to their values in the latest solution instead. Such a constraint is relaxed slightly if the problem still can't be solved. The remaining objectives of this problem are then handed over with constraints as well.
 
 For example, a source of 10 m³/s supplies a senior user which wants 6 m³/s and a junior user which wants 8 m³/s. After optimizing for the senior user, its abstraction is fixed at 6 m³/s, since less would increase its shortage. The abstraction of the junior user is not fixed, since changing it costs the senior user nothing, so the next objective can give it the remaining 4 m³/s.
 
@@ -886,16 +888,28 @@ function optimize_multi_objective!(
     t::Number,
     # ...
 )::Nothing
-    (; problem, objectives) = model
+    (; problem, objectives, bounds_before_fixing, retained_objectives, objective_constraints) =
+        model
 
     for objective in objectives
         for (expression_idx, expression) in enumerate(objective.expressions)
             iszero(expression) && continue
-            fix_variables!(model)
+            isempty(objective_constraints) ? fix_variables!(model) : constrain_objectives!(model)
             JuMP.@objective(problem, Min, expression)
             optimize_cold!(problem)
+            if JuMP.termination_status(problem) != JuMP.OPTIMAL && !isempty(bounds_before_fixing)
+                # Fall back to constraints on the preceding objectives
+                release_fixed_variables!(model)
+                constrain_objectives!(model)
+                optimize_cold!(problem)
+            end
+            # ... relaxing the constraints and other retries
             parse_termination_status(model, objective, expression, config, t)
-            objective.retain_expressions[expression_idx] && select_variables_to_fix!(model)
+            if objective.retain_expressions[expression_idx]
+                push!(retained_objectives, (expression, 0.0))
+                isempty(objective_constraints) && select_variables_to_fix!(model)
+            end
+            # ... store the values of the retained objectives in this solution
         end
     end
 
@@ -909,7 +923,7 @@ end
 - A variable is only fixed if it is at the bound that its reduced cost points to, so the solution of the preceding objective stays feasible
 - The fixed variables have no remaining freedom, so presolve removes them and later objectives solve smaller problems
 - An expression can be non-retained. It is optimized as a deterministic tie-break, but no variables are fixed for it.
-- `release_fixed_variables!` restores the bounds before the next optimization of the problem, and before its bounds are updated. The bounds before fixing also determine the `lower_bound_hit` and `upper_bound_hit` of the results.
+- `release_objectives!` restores the bounds and removes the constraints before the next optimization of the problem, and before its bounds are updated. The bounds before fixing also determine the `lower_bound_hit` and `upper_bound_hit` of the results.
 - The termination status is checked after every objective optimization; an infeasible or other non-optimal solve stops allocation immediately
 - If all objective expressions are zero, for instance when all demands are zero in a subnetwork without Basins, the problem is solved once without an objective, so that there are results to read
 
@@ -1069,6 +1083,11 @@ The main data structure:
         Tuple{JuMP.VariableRef, Float64}[]
     bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
         OrderedDict()
+    # The retained objectives with their latest values, and the constraints on these which
+    # are used if the problem can't be solved with variables fixed
+    retained_objectives::Vector{Tuple{JuMP.AffExpr, Float64}} =
+        Tuple{JuMP.AffExpr, Float64}[]
+    objective_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
 end
 ```
 

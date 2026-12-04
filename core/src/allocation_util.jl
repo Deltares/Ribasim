@@ -599,6 +599,21 @@ function release_fixed_variables!(model::AllocationModel)::Nothing
     return nothing
 end
 
+"""
+Undo the whole handover between the objectives of `optimize_multi_objective!`, to optimize the
+problem again. This changes the problem, so the results of the last solve can't be read.
+"""
+function release_objectives!(model::AllocationModel)::Nothing
+    (; problem, retained_objectives, objective_constraints) = model
+    release_fixed_variables!(model)
+    for constraint in objective_constraints
+        JuMP.delete(problem, constraint)
+    end
+    empty!(objective_constraints)
+    empty!(retained_objectives)
+    return nothing
+end
+
 function get_secondary_networks(
         allocation_models::Vector{AllocationModel},
     )::Vector{AllocationModel}

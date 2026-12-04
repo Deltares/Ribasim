@@ -42,7 +42,7 @@ function (@main)(ARGS)::Cint
                     for allocation_model in allocation_models
                         (; problem, subnetwork_id) = allocation_model
                         # Like in the test that compares with these files
-                        Ribasim.release_fixed_variables!(allocation_model)
+                        Ribasim.release_objectives!(allocation_model)
 
                         Ribasim.write_problem_to_file(
                             problem,
