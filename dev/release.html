@@ -296,13 +296,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#update-version-numbers-of-the-components" id="toc-update-version-numbers-of-the-components" class="nav-link" data-scroll-target="#update-version-numbers-of-the-components"><span class="header-section-number">2.3</span> Update version numbers of the components</a></li>
   <li><a href="#update-the-changelog" id="toc-update-the-changelog" class="nav-link" data-scroll-target="#update-the-changelog"><span class="header-section-number">2.4</span> Update the changelog</a></li>
   <li><a href="#submit-a-pull-request" id="toc-submit-a-pull-request" class="nav-link" data-scroll-target="#submit-a-pull-request"><span class="header-section-number">2.5</span> Submit a pull request</a></li>
-  <li><a href="#create-a-new-release" id="toc-create-a-new-release" class="nav-link" data-scroll-target="#create-a-new-release"><span class="header-section-number">2.6</span> Create a new release</a></li>
-  <li><a href="#publish-the-ribasim-python-packages-to-pypi" id="toc-publish-the-ribasim-python-packages-to-pypi" class="nav-link" data-scroll-target="#publish-the-ribasim-python-packages-to-pypi"><span class="header-section-number">2.7</span> Publish the Ribasim Python packages to PyPI</a></li>
-  <li><a href="#publish-the-qgis-plugin-to-the-qgis-plugin-repository" id="toc-publish-the-qgis-plugin-to-the-qgis-plugin-repository" class="nav-link" data-scroll-target="#publish-the-qgis-plugin-to-the-qgis-plugin-repository"><span class="header-section-number">2.8</span> Publish the QGIS plugin to the QGIS plugin repository</a></li>
-  <li><a href="#update-version-numbers-in-docs" id="toc-update-version-numbers-in-docs" class="nav-link" data-scroll-target="#update-version-numbers-in-docs"><span class="header-section-number">2.9</span> Update version numbers in docs</a></li>
-  <li><a href="#announce-release" id="toc-announce-release" class="nav-link" data-scroll-target="#announce-release"><span class="header-section-number">2.10</span> Announce release</a></li>
-  <li><a href="#create-a-release-branch" id="toc-create-a-release-branch" class="nav-link" data-scroll-target="#create-a-release-branch"><span class="header-section-number">2.11</span> Create a release branch</a></li>
+  <li><a href="#update-the-release-branch" id="toc-update-the-release-branch" class="nav-link" data-scroll-target="#update-the-release-branch"><span class="header-section-number">2.6</span> Update the release branch</a></li>
+  <li><a href="#create-a-new-release" id="toc-create-a-new-release" class="nav-link" data-scroll-target="#create-a-new-release"><span class="header-section-number">2.7</span> Create a new release</a></li>
+  <li><a href="#publish-the-ribasim-python-packages-to-pypi" id="toc-publish-the-ribasim-python-packages-to-pypi" class="nav-link" data-scroll-target="#publish-the-ribasim-python-packages-to-pypi"><span class="header-section-number">2.8</span> Publish the Ribasim Python packages to PyPI</a></li>
+  <li><a href="#publish-the-qgis-plugin-to-the-qgis-plugin-repository" id="toc-publish-the-qgis-plugin-to-the-qgis-plugin-repository" class="nav-link" data-scroll-target="#publish-the-qgis-plugin-to-the-qgis-plugin-repository"><span class="header-section-number">2.9</span> Publish the QGIS plugin to the QGIS plugin repository</a></li>
+  <li><a href="#update-version-numbers-in-docs" id="toc-update-version-numbers-in-docs" class="nav-link" data-scroll-target="#update-version-numbers-in-docs"><span class="header-section-number">2.10</span> Update version numbers in docs</a></li>
+  <li><a href="#announce-release" id="toc-announce-release" class="nav-link" data-scroll-target="#announce-release"><span class="header-section-number">2.11</span> Announce release</a></li>
   </ul></li>
+  <li><a href="#hotfix-releases" id="toc-hotfix-releases" class="nav-link" data-scroll-target="#hotfix-releases"><span class="header-section-number">3</span> Hotfix releases</a></li>
   </ul>
 </nav>
     </div>
@@ -334,7 +335,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="release-steps" class="level1" data-number="2">
 <h1 data-number="2"><span class="header-section-number">2</span> Release steps</h1>
-<p>This section provides a guide for developers to follow when preparing a new release.</p>
+<p>This section provides a guide for developers to follow when preparing a new release. We tag releases on a release branch per <code>YYYY.MINOR</code>, like <code>release/v2023.1</code> for <code>v2023.1.0-rc1</code>, <code>v2023.1.0</code> and <code>v2023.1.1</code>, not on main. That way we can still release fixes from it after main has moved on, see <a href="#hotfix-releases">Hotfix releases</a>.</p>
 <section id="pre-release-checks" class="level2" data-number="2.1">
 <h2 data-number="2.1" class="anchored" data-anchor-id="pre-release-checks"><span class="header-section-number">2.1</span> Pre release checks</h2>
 <p>Before starting the release process, ensure that all tests are passing and that all features intended for the release are complete and merged into the main branch.</p>
@@ -388,17 +389,30 @@ Important
 </section>
 <section id="submit-a-pull-request" class="level2" data-number="2.5">
 <h2 data-number="2.5" class="anchored" data-anchor-id="submit-a-pull-request"><span class="header-section-number">2.5</span> Submit a pull request</h2>
-<p>Now submit a pull request with the updated the version numbers and changelog.</p>
+<p>Now submit a pull request to main with the updated version numbers and changelog.</p>
 </section>
-<section id="create-a-new-release" class="level2" data-number="2.6">
-<h2 data-number="2.6" class="anchored" data-anchor-id="create-a-new-release"><span class="header-section-number">2.6</span> Create a new release</h2>
-<p>When the pull request is merged to main, checkout the commit that updates the version numbers.</p>
-<p>Create a new tag, which is the letter <code>v</code> followed by the version, like, <code>v2023.8.0</code>.</p>
-<p>This can be done by executing:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> tag <span class="op">&lt;</span>tagname<span class="op">&gt;</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>Then push the tags:</p>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push <span class="at">--tags</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
-<p>This will trigger a workflow on TeamCity that will publish a new release on GitHub as soon as it is finished. You can follow the progress <a href="https://dpcbuild.deltares.nl/buildConfiguration/Ribasim_Ribasim_MakeGitHubRelease?mode=builds">here</a>. It also auto-generates a changelog. You need to edit that by moving the auto-generated contents, except the “Full Changelog” link, in a collapsed details block as shown below.</p>
+<section id="update-the-release-branch" class="level2" data-number="2.6">
+<h2 data-number="2.6" class="anchored" data-anchor-id="update-the-release-branch"><span class="header-section-number">2.6</span> Update the release branch</h2>
+<p>When the pull request is merged, bring main into the release branch. For the first release candidate of a new <code>MINOR</code> version, create the release branch from main:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb3"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> switch <span class="at">--create</span> release/v2023.1 origin/main</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push <span class="at">--set-upstream</span> origin release/v2023.1</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>For later release candidates and the release itself, merge main into the release branch:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> switch release/v2023.1</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> pull</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> merge origin/main</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>To leave out what was merged to main after the version numbers were updated, use that commit instead of <code>origin/main</code>. Merge locally and push, rather than through a pull request: GitHub squash merges pull requests, which would leave the commits of main out of the history of the release branch, and cause conflicts in the next merge. Release branches are not protected, so you can push to them directly.</p>
+</section>
+<section id="create-a-new-release" class="level2" data-number="2.7">
+<h2 data-number="2.7" class="anchored" data-anchor-id="create-a-new-release"><span class="header-section-number">2.7</span> Create a new release</h2>
+<p>Tag the head of the release branch with the letter <code>v</code> followed by the version, like <code>v2023.1.0</code>, and push only that tag:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> switch release/v2023.1</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> pull</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> tag v2023.1.0</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push origin v2023.1.0</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>This will trigger a workflow on TeamCity that will publish a new release on GitHub as soon as it is finished. TeamCity picks up every tag that starts with <code>v20</code>, whichever branch it is on. You can follow the progress <a href="https://dpcbuild.deltares.nl/buildConfiguration/Ribasim_Ribasim_MakeGitHubRelease?mode=builds">here</a>. It also auto-generates a changelog. You need to edit that by moving the auto-generated contents, except the “Full Changelog” link, in a collapsed details block as shown below.</p>
 <pre><code>&lt;details&gt;
 &lt;summary&gt;
 All changes
@@ -410,16 +424,16 @@ All changes
 </code></pre>
 <p>Now copy the manually edited changelog entry from changelog.qmd above the details, such that the edited changelog can be seen both from our documentation as well as GitHub releases.</p>
 </section>
-<section id="publish-the-ribasim-python-packages-to-pypi" class="level2" data-number="2.7">
-<h2 data-number="2.7" class="anchored" data-anchor-id="publish-the-ribasim-python-packages-to-pypi"><span class="header-section-number">2.7</span> Publish the Ribasim Python packages to PyPI</h2>
-<p>To be able to install packages with <code>pip</code>, they need to be released on the Python Package Index (PyPI). In order to publish Ribasim Python or Ribasim API follow the following steps:</p>
+<section id="publish-the-ribasim-python-packages-to-pypi" class="level2" data-number="2.8">
+<h2 data-number="2.8" class="anchored" data-anchor-id="publish-the-ribasim-python-packages-to-pypi"><span class="header-section-number">2.8</span> Publish the Ribasim Python packages to PyPI</h2>
+<p>To be able to install packages with <code>pip</code>, they need to be released on the Python Package Index (PyPI). The packages are built from your local checkout, so first check out the tag, with <code>git switch --detach v2023.1.0</code>. In order to publish Ribasim Python or Ribasim API follow the following steps:</p>
 <ol type="1">
 <li><p>Open a terminal and run <code>pixi run publish-ribasim-python</code></p></li>
 <li><p>Open a terminal and run <code>pixi run publish-ribasim-api</code></p></li>
 </ol>
 </section>
-<section id="publish-the-qgis-plugin-to-the-qgis-plugin-repository" class="level2" data-number="2.8">
-<h2 data-number="2.8" class="anchored" data-anchor-id="publish-the-qgis-plugin-to-the-qgis-plugin-repository"><span class="header-section-number">2.8</span> Publish the QGIS plugin to the QGIS plugin repository</h2>
+<section id="publish-the-qgis-plugin-to-the-qgis-plugin-repository" class="level2" data-number="2.9">
+<h2 data-number="2.9" class="anchored" data-anchor-id="publish-the-qgis-plugin-to-the-qgis-plugin-repository"><span class="header-section-number">2.9</span> Publish the QGIS plugin to the QGIS plugin repository</h2>
 <ol type="1">
 <li>Download the <code>ribasim_qgis.zip</code> from the <a href="https://github.com/Deltares/Ribasim/releases/latest">latest GitHub release assets</a>.</li>
 <li>Log in to the <a href="https://plugins.qgis.org/">QGIS plugin repository</a>.</li>
@@ -428,24 +442,27 @@ All changes
 </ol>
 <p>The QGIS plugin repository <a href="https://plugins.qgis.org/docs/security-scanning">scans each upload</a> and blocks it on any finding of Bandit or detect-secrets. Ruff checks the Bandit rules on the plugin code, except for B101: we use <code>assert</code> to narrow types.</p>
 </section>
-<section id="update-version-numbers-in-docs" class="level2" data-number="2.9">
-<h2 data-number="2.9" class="anchored" data-anchor-id="update-version-numbers-in-docs"><span class="header-section-number">2.9</span> Update version numbers in docs</h2>
-<p>When the new release is published, we can update the version numbers in <code>install.qmd</code> as well, so users are directed to the new release when installing.</p>
+<section id="update-version-numbers-in-docs" class="level2" data-number="2.10">
+<h2 data-number="2.10" class="anchored" data-anchor-id="update-version-numbers-in-docs"><span class="header-section-number">2.10</span> Update version numbers in docs</h2>
+<p>When the new release is published, we can update the version numbers in <code>install.qmd</code> as well, in a pull request to main, so users are directed to the new release when installing. The documentation on <a href="https://ribasim.org/">ribasim.org</a> is built from main.</p>
 </section>
-<section id="announce-release" class="level2" data-number="2.10">
-<h2 data-number="2.10" class="anchored" data-anchor-id="announce-release"><span class="header-section-number">2.10</span> Announce release</h2>
+<section id="announce-release" class="level2" data-number="2.11">
+<h2 data-number="2.11" class="anchored" data-anchor-id="announce-release"><span class="header-section-number">2.11</span> Announce release</h2>
 <p>Announce the release in appropriate channels. Include a link to the release notes and assets, which is whatever <a href="https://github.com/Deltares/Ribasim/releases/latest">this</a> resolves to at that time. Also include a link to the <a href="https://ribasim.org/">documentation</a>.</p>
 </section>
-<section id="create-a-release-branch" class="level2" data-number="2.11">
-<h2 data-number="2.11" class="anchored" data-anchor-id="create-a-release-branch"><span class="header-section-number">2.11</span> Create a release branch</h2>
-<p>If it is a new stable non-hotfix release (<code>MICRO</code> is equal to 0, and not a pre-release), we need to create and push a release branch. For example, if the release is <code>v2023.1.0</code>, follow these steps:</p>
-<pre><code>git checkout v2023.1.0
-git switch -c release/v2023.1
-git push</code></pre>
-<p>The release branch will be the target for (backport of) bugfixes.</p>
-
-
 </section>
+<section id="hotfix-releases" class="level1" data-number="3">
+<h1 data-number="3"><span class="header-section-number">3</span> Hotfix releases</h1>
+<p>A hotfix release, like <code>v2023.1.1</code>, is tagged on the existing release branch. If everything on main can be released, follow the release steps above. Otherwise, don’t merge main into the release branch, but backport the fixes in pull requests to the release branch, which run the same checks as pull requests to main:</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7"><pre class="sourceCode sh code-with-copy"><code class="sourceCode bash"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> fetch origin</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> switch <span class="at">--create</span> backport-fix origin/release/v2023.1</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> cherry-pick <span class="op">&lt;</span>commit on main<span class="op">&gt;</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="fu">git</span> push <span class="at">--set-upstream</span> origin backport-fix</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="ex">gh</span> pr create <span class="at">--base</span> release/v2023.1</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<p>Submit the version numbers and changelog in a pull request to the release branch as well, and tag the release branch when it is merged. Afterwards, add the new changelog section to main in a pull request, but leave the version numbers on main as they are.</p>
+<p>When a newer release exists, like a <code>v2023.1.2</code> after <code>v2023.2.0</code>, the GitHub release is not marked as the latest release, so <a href="https://github.com/Deltares/Ribasim/releases/latest">the latest release</a> keeps pointing to the newest version.</p>
+
+
 </section>
 
 </main> <!-- /main -->
