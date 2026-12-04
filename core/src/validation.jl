@@ -205,7 +205,8 @@ sort_key(::Type{Schema.Basin.Time}) = (:node_id, :time)
 sort_key(::Type{Schema.Junction.Static}) = (:node_id, :to_node_id)
 
 sort_key(::Type{Schema.ContinuousControl.Function}) = (:node_id, :input)
-sort_key(::Type{Schema.ContinuousControl.Variable}) = (:node_id, :listen_node_id, :variable)
+sort_key(::Type{Schema.ContinuousControl.Variable}) =
+    (:node_id, :compound_variable_id, :listen_node_id, :variable)
 
 sort_key(::Type{Schema.DiscreteControl.Condition}) =
     (:node_id, :compound_variable_id, :condition_id, :time)

@@ -475,7 +475,14 @@ class LinearResistance(NodeModel):
 class ContinuousControl(NodeModel):
     variable: TableModel[ContinuousControlVariableSchema] = Field(
         default_factory=TableModel[ContinuousControlVariableSchema],
-        json_schema_extra={"sort_keys": ["node_id", "listen_node_id", "variable"]},
+        json_schema_extra={
+            "sort_keys": [
+                "node_id",
+                "compound_variable_id",
+                "listen_node_id",
+                "variable",
+            ]
+        },
     )
     function: TableModel[ContinuousControlFunctionSchema] = Field(
         default_factory=TableModel[ContinuousControlFunctionSchema],

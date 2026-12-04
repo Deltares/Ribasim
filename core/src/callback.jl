@@ -755,6 +755,12 @@ function apply_discrete_control!(integrator; initialize::Bool = false)::Nothing
         # Loop over the compound variables listened to by this discrete control node
         for compound_variable in compound_variables_node
             value = compound_variable_value(compound_variable, current_storage, du.flow, p, t)
+            # NaN compares false to every threshold, which would hide that a `function`
+            # was evaluated outside of its domain
+            if isnan(value)
+                errors = true
+                @error lazy"A compound variable of $node_id is not a number at t = $t s. The argument of each `function` in its Variable table must stay within the domain of that function."
+            end
 
             # Loop over the thresholds associated with the current compound variable
             for threshold_idx in eachindex(compound_variable.threshold_high)
@@ -962,34 +968,39 @@ function compound_variable_value(
             end
         elseif type == ListenVariableType.ConcentrationExternal
             basin.concentration_data.concentration_external[listen_node_id.idx][variable](t)
-        else # type == ListenVariableType.Concentration
+        elseif type == ListenVariableType.Concentration
             substance = Symbol(last(split(variable, ".")))
             var_idx = find_index(substance, basin.concentration_data.substances)
             basin.concentration_data.concentration_state[var_idx, listen_node_id.idx]
+        elseif type == ListenVariableType.One
+            1.0
+        else
+            error("Unsupported listen variable type.")
         end
 
-        value += subvariable.coefficient *
-            apply_function(subvariable, weight * sub_value + subvariable.offset)
+        term = weight * sub_value
+        value += subvariable.plain ? term : apply_function(subvariable, term)
     end
     return value
 end
 
-"Apply the function of a subvariable to the weighted variable plus offset."
+"The term `coefficient * f(x + offset)` of a subvariable, where `x` is the weighted variable."
 function apply_function(subvariable::SubVariable, x)
-    (; func, power) = subvariable
-    return if func === :identity
+    (; func, power, coefficient, offset) = subvariable
+    x += offset
+    y = if func == VariableFunction.Identity
         x
-    elseif func === :exponential
+    elseif func == VariableFunction.Exponential
         exp(x)
-    elseif func === :inverse
+    elseif func == VariableFunction.Inverse
         inv(x)
-    elseif func === :power
-        x^power
-    elseif func === :sin
-        sin(x)
+    elseif func == VariableFunction.Power
+        # NaN rather than a DomainError for a negative x with a power that is not whole
+        NaNMath.pow(x, power)
     else
-        error("Unsupported function $func.")
+        error("Unsupported variable function.")
     end
+    return coefficient * y
 end
 
 function set_control_params!(p::Parameters, node_id::NodeID, control_state::String)::Nothing
