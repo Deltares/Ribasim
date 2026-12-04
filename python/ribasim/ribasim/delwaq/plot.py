@@ -76,7 +76,7 @@ def plot_fraction(
         time,
         stack.values(),  # ty: ignore[invalid-argument-type]
         labels=stack.keys(),
-        colors=[colors.get(k, next(color_iters)) for k in stack],
+        colors=[colors.get(k, next(color_iters)) for k in stack],  # ty: ignore[invalid-argument-type]
     )
     ax.plot(
         time,

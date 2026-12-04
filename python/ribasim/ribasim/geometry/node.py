@@ -71,7 +71,7 @@ class NodeTable(SpatialTableModel[NodeSchema], ChildModel):
     """The Ribasim nodes as Point geometries."""
 
     # Never None, unlike the area and other data tables.
-    df: GeoDataFrame[NodeSchema] = Field(  # ty: ignore[invalid-mutable-override]
+    df: GeoDataFrame[NodeSchema] = Field(  # ty: ignore[incompatible-mutable-override]
         default_factory=lambda: NodeTable._empty_df(), exclude=True, repr=False
     )
     _used_node_ids: UsedIDs = PrivateAttr(default_factory=UsedIDs)

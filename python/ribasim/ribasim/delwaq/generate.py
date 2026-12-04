@@ -842,8 +842,10 @@ def generate(
     # Override default concentrations with the user defined values
     if model.basin.concentration_state.df is not None:
         initial = model.basin.concentration_state.df
-        for _, row in initial.iterrows():
-            icdf.loc[basin_mapping[row.node_id], row.substance] = row.concentration
+        for row in initial.itertuples():
+            icdf.loc[basin_mapping[row.node_id], row.substance] = cast(
+                float, row.concentration
+            )
 
     # Add comment with original Basin ID
     reverse_node_mapping = {v: k for k, v in node_mapping.items()}

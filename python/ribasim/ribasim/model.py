@@ -768,10 +768,10 @@ class Model(FileModel, ParentModel):
                 lambda t: link_amount[cast(str, t)][2]
             )
             violations = from_node_info[from_node_info["from_node_count"] < min_out]
-            for _, row in violations.iterrows():
+            for row in violations.itertuples():
                 is_valid = False
                 logger.error(
-                    f"Node {row['from_node_id']} must have at least {link_amount[row['from_node_type']][2]} outneighbor(s) (got {row['from_node_count']})"
+                    f"Node {row.from_node_id} must have at least {link_amount[cast(str, row.from_node_type)][2]} outneighbor(s) (got {row.from_node_count})"
                 )
 
         # count occurrence of "to_node" which reflects the number of inneighbors
@@ -796,10 +796,10 @@ class Model(FileModel, ParentModel):
                 lambda t: link_amount[cast(str, t)][0]
             )
             violations = to_node_info[to_node_info["to_node_count"] < min_in]
-            for _, row in violations.iterrows():
+            for row in violations.itertuples():
                 is_valid = False
                 logger.error(
-                    f"Node {row['to_node_id']} must have at least {link_amount[row['to_node_type']][0]} inneighbor(s) (got {row['to_node_count']})"
+                    f"Node {row.to_node_id} must have at least {link_amount[cast(str, row.to_node_type)][0]} inneighbor(s) (got {row.to_node_count})"
                 )
 
         return is_valid

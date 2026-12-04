@@ -417,7 +417,7 @@ def test_add_keeps_string_columns_contiguous():
         model.link.df["name"],
         model.pump.static.df["control_state"],
     ):
-        assert column.array.__arrow_array__().num_chunks <= 64  # ty: ignore[unresolved-attribute]
+        assert column.array.__arrow_array__().num_chunks <= 64  # ty: ignore[missing-attribute]
 
     assert model.node.df["name"].tolist()[1:] == [f"pump {i}" for i in range(n)]
     assert model.link.df["name"].tolist() == [f"link {i}" for i in range(n)]
