@@ -156,7 +156,7 @@ Ruff checks the Bandit rules on the plugin code, except for B101: we use `assert
 
 ## Update version numbers in docs
 
-When the new release is published, we can update the version numbers in `install.qmd` as well, in a pull request to main,
+When the new release is published, we can update the version numbers in `docs/getting-started/install.qmd` as well, in a pull request to main,
 so users are directed to the new release when installing.
 The documentation on [ribasim.org](https://ribasim.org/) is built from main.
 
