@@ -25,6 +25,13 @@ object Ribasim_MakeQgisPlugin : BuildType({
                 module load pixi
                 pixi run install-ribasim-qgis
 
+                # plugins.qgis.org offers experimental versions only to users who opt in,
+                # and would otherwise rank a stable 2026.2.0-rc1 above 2026.2.0
+                if grep --quiet '^version=.*-rc[0-9]' ribasim_qgis/metadata.txt; then
+                    sed --in-place 's/^experimental=.*/experimental=True/' ribasim_qgis/metadata.txt
+                fi
+                grep '^version=\|^experimental=' ribasim_qgis/metadata.txt
+
                 rm --recursive ribasim_qgis/scripts
                 rm --recursive ribasim_qgis/tests
                 rm ribasim_qgis/.coveragerc
