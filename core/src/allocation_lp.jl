@@ -120,48 +120,41 @@ the sign of a flow change constraint or the index of a stage. One concrete type 
 keeps the containers of identifiers type stable. Constructed from the natural identifier, like
 `AllocationLPKey((node_id, demand_priority))`.
 """
-struct AllocationLPKey
+@kwdef struct AllocationLPKey
     kind::AllocationLPKeyKind.T
-    node::NodeID
-    other_node::NodeID
-    demand_priority::Int32
-    index::Int
+    node::NodeID = ALLOCATION_LP_NO_NODE
+    other_node::NodeID = ALLOCATION_LP_NO_NODE
+    demand_priority::Int32 = 0
+    index::Int = 0
 end
 
 allocation_lp_side_index(side::Symbol)::Int =
     side == :lower ? 1 : side == :upper ? 2 : error("Unknown side $side of a level demand.")
 
 AllocationLPKey(key::AllocationLPKey) = key
-AllocationLPKey(node::NodeID) =
-    AllocationLPKey(AllocationLPKeyKind.node, node, ALLOCATION_LP_NO_NODE, 0, 0)
-AllocationLPKey((from, to)::Tuple{NodeID, NodeID}) =
-    AllocationLPKey(AllocationLPKeyKind.link, from, to, 0, 0)
+AllocationLPKey(node::NodeID) = AllocationLPKey(; kind = AllocationLPKeyKind.node, node)
+AllocationLPKey((node, other_node)::Tuple{NodeID, NodeID}) =
+    AllocationLPKey(; kind = AllocationLPKeyKind.link, node, other_node)
 AllocationLPKey((node, demand_priority)::Tuple{NodeID, Int32}) =
-    AllocationLPKey(AllocationLPKeyKind.node_priority, node, ALLOCATION_LP_NO_NODE, demand_priority, 0)
-AllocationLPKey(((from, to), demand_priority)::Tuple{Tuple{NodeID, NodeID}, Int32}) =
-    AllocationLPKey(AllocationLPKeyKind.link_priority, from, to, demand_priority, 0)
-AllocationLPKey(demand_priority::Int32) = AllocationLPKey(
-    AllocationLPKeyKind.priority, ALLOCATION_LP_NO_NODE, ALLOCATION_LP_NO_NODE, demand_priority, 0
-)
-AllocationLPKey((demand_priority, side)::Tuple{Int32, Symbol}) = AllocationLPKey(
-    AllocationLPKeyKind.priority_side,
-    ALLOCATION_LP_NO_NODE,
-    ALLOCATION_LP_NO_NODE,
+    AllocationLPKey(; kind = AllocationLPKeyKind.node_priority, node, demand_priority)
+AllocationLPKey(((node, other_node), demand_priority)::Tuple{Tuple{NodeID, NodeID}, Int32}) =
+    AllocationLPKey(; kind = AllocationLPKeyKind.link_priority, node, other_node, demand_priority)
+AllocationLPKey(demand_priority::Int32) =
+    AllocationLPKey(; kind = AllocationLPKeyKind.priority, demand_priority)
+AllocationLPKey((demand_priority, side)::Tuple{Int32, Symbol}) = AllocationLPKey(;
+    kind = AllocationLPKeyKind.priority_side,
     demand_priority,
-    allocation_lp_side_index(side),
+    index = allocation_lp_side_index(side),
 )
-AllocationLPKey((node, demand_priority, side)::Tuple{NodeID, Int32, Symbol}) = AllocationLPKey(
-    AllocationLPKeyKind.node_priority_side,
+AllocationLPKey((node, demand_priority, side)::Tuple{NodeID, Int32, Symbol}) = AllocationLPKey(;
+    kind = AllocationLPKeyKind.node_priority_side,
     node,
-    ALLOCATION_LP_NO_NODE,
     demand_priority,
-    allocation_lp_side_index(side),
+    index = allocation_lp_side_index(side),
 )
-AllocationLPKey((node, sign)::Tuple{NodeID, Int}) =
-    AllocationLPKey(AllocationLPKeyKind.node_sign, node, ALLOCATION_LP_NO_NODE, 0, sign)
-AllocationLPKey(index::Int) = AllocationLPKey(
-    AllocationLPKeyKind.index, ALLOCATION_LP_NO_NODE, ALLOCATION_LP_NO_NODE, 0, index
-)
+AllocationLPKey((node, index)::Tuple{NodeID, Int}) =
+    AllocationLPKey(; kind = AllocationLPKeyKind.node_sign, node, index)
+AllocationLPKey(index::Int) = AllocationLPKey(; kind = AllocationLPKeyKind.index, index)
 
 "The link of an identifier which has one"
 allocation_lp_link(key::AllocationLPKey)::Tuple{NodeID, NodeID} = (key.node, key.other_node)
