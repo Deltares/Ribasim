@@ -524,11 +524,10 @@ end
 
 @testitem "Row checks match the Python schemas" begin
     using Dates: DateTime, @dateformat_str
-    using InteractiveUtils: subtypes
     using Logging: NullLogger, with_logger
     using DataStructures: OrderedDict
     using StructArrays: StructVector
-    using Ribasim: Table, sql_table_name, typed_columntable, valid_rows
+    using Ribasim: table_types, sql_table_name, typed_columntable, valid_rows
     import TOML
 
     # The same cases are tested in python/ribasim/tests/test_validation.py
@@ -536,7 +535,7 @@ end
     @test !isempty(cases)
 
     for case in cases
-        T = only(filter(T -> sql_table_name(T) == case["table"], subtypes(Table)))
+        T = only(filter(T -> sql_table_name(T) == case["table"], table_types))
         columns = OrderedDict{Symbol, AbstractVector}()
         for name in unique(reduce(vcat, collect.(keys.(case["rows"]))))
             columns[Symbol(name)] = map(case["rows"]) do row
