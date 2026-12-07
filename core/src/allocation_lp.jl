@@ -178,6 +178,9 @@ The LP of one subnetwork: the sparse matrix `A` and where the blocks of columns 
 
 `A` is the source of truth. Only `A.nzval` changes after assembly. HiGHS wants 0-based start and
 index vectors, which are copied once in `a_start0` and `a_index0`.
+
+All rows are equalities, with slack columns for inequalities, so `row_lower` and `row_upper` are
+equal. They are two vectors since that is what HiGHS takes.
 """
 struct AllocationLP
     A::SparseMatrixCSC{Float64, HiGHS.HighsInt}
@@ -189,6 +192,10 @@ struct AllocationLP
     row_keys::AllocationLPRowKeys
     column_position::AllocationLPColumnPositions
     row_position::AllocationLPRowPositions
+    col_lower::AllocationLPColumnVector{Float64}
+    col_upper::AllocationLPColumnVector{Float64}
+    row_lower::AllocationLPRowVector{Float64}
+    row_upper::AllocationLPRowVector{Float64}
 end
 
 "The index of a column in the whole LP"
@@ -226,6 +233,10 @@ function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
     length(nonzeros(A)) == length(entries) ||
         error("The allocation LP has an entry which is defined more than once.")
 
+    col_lower = cvector_from_axes(column_axes)
+    col_upper = cvector_from_axes(column_axes)
+    set_allocation_lp_static_bounds!(col_lower, col_upper)
+
     return AllocationLP(
         A,
         A.colptr[1:n_column] .- HiGHS.HighsInt(1),
@@ -236,7 +247,43 @@ function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
         row_keys,
         column_position,
         row_position,
+        col_lower,
+        col_upper,
+        zero(cvector_from_axes(row_axes)),
+        zero(cvector_from_axes(row_axes)),
     )
+end
+
+"""
+Set the bounds of the columns to what they are by definition. The bounds which depend on the
+simulation, like the upper bound of the allocation to a demand, are set per allocation step.
+"""
+function set_allocation_lp_static_bounds!(
+        col_lower::AllocationLPColumnVector{Float64},
+        col_upper::AllocationLPColumnVector{Float64},
+    )::Nothing
+    col_lower .= 0.0
+    col_upper .= Inf
+
+    # Flows can be negative, and so can the storage change, which is bounded by the storage
+    col_lower.flow .= -Inf
+    col_upper.flow .= Inf
+    col_lower.basin_storage_change .= -Inf
+
+    # Errors are fractions of the demand
+    col_upper.low_storage_factor .= 1.0
+    for block in (
+            :user_demand_error_first,
+            :user_demand_error_second,
+            :flow_demand_error_first,
+            :flow_demand_error_second,
+            :secondary_network_error_first,
+            :secondary_network_error_second,
+            :average_flow_unit_error,
+        )
+        getproperty(col_upper, block) .= 1.0
+    end
+    return nothing
 end
 
 """
