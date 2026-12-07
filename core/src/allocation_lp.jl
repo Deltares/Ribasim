@@ -177,25 +177,34 @@ end
 The LP of one subnetwork: the sparse matrix `A` and where the blocks of columns and rows are.
 
 `A` is the source of truth. Only `A.nzval` changes after assembly. HiGHS wants 0-based start and
-index vectors, which are copied once in `a_start0` and `a_index0`.
+index vectors, which are copied once in `a_start0` and `a_index0`. Everything else follows from
+`A` and the identifiers of the columns and rows, which are in the builder, see `AllocationLPBuilder`.
 
 All rows are equalities, with slack columns for inequalities, so `row_lower` and `row_upper` are
 equal. They are two vectors since that is what HiGHS takes.
 """
-struct AllocationLP
+@kwdef struct AllocationLP
     A::SparseMatrixCSC{Float64, HiGHS.HighsInt}
-    a_start0::Vector{HiGHS.HighsInt}
-    a_index0::Vector{HiGHS.HighsInt}
-    column_axes::AllocationLPColumnAxes
-    row_axes::AllocationLPRowAxes
     column_keys::AllocationLPColumnKeys
     row_keys::AllocationLPRowKeys
+    # The position of an identifier in its block, for the set up and diagnostics, not for the simulation
     column_position::AllocationLPColumnPositions
     row_position::AllocationLPRowPositions
-    col_lower::AllocationLPColumnVector{Float64}
-    col_upper::AllocationLPColumnVector{Float64}
-    row_lower::AllocationLPRowVector{Float64}
-    row_upper::AllocationLPRowVector{Float64}
+    a_start0::Vector{HiGHS.HighsInt} = A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
+    a_index0::Vector{HiGHS.HighsInt} = rowvals(A) .- HiGHS.HighsInt(1)
+    column_axes::AllocationLPColumnAxes = allocation_lp_axes(column_keys)
+    row_axes::AllocationLPRowAxes = allocation_lp_axes(row_keys)
+    col_lower::AllocationLPColumnVector{Float64} = allocation_lp_static_col_lower(column_axes)
+    col_upper::AllocationLPColumnVector{Float64} = allocation_lp_static_col_upper(column_axes)
+    row_lower::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
+    row_upper::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
+    col_cost::AllocationLPColumnVector{Float64} = zero(cvector_from_axes(column_axes))
+    # The solution, see `solve_allocation_lp!`
+    col_value::AllocationLPColumnVector{Float64} = zero(cvector_from_axes(column_axes))
+    col_dual::AllocationLPColumnVector{Float64} = zero(cvector_from_axes(column_axes))
+    row_value::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
+    row_dual::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
+    highs::AllocationLPHighs = AllocationLPHighs()
 end
 
 "The index of a column in the whole LP"
@@ -208,70 +217,65 @@ function allocation_lp_row(lp::AllocationLP, block::Symbol, key)::Int
     return first(getfield(lp.row_axes, block)) - 1 + getfield(lp.row_position, block)[key]
 end
 
-function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
-    (; column_keys, row_keys, column_position, row_position, entries) = builder
-    column_axes = cvector_axes_from_lengths(keys(column_keys), collect(map(length, column_keys)))
-    row_axes = cvector_axes_from_lengths(keys(row_keys), collect(map(length, row_keys)))
+"The ranges of the blocks of columns or rows, which follow each other in the order of the blocks"
+function allocation_lp_axes(block_keys::NamedTuple)
+    return cvector_axes_from_lengths(keys(block_keys), collect(map(length, block_keys)))
+end
+
+"The sparse matrix of the entries of the builder"
+function allocation_lp_matrix(builder::AllocationLPBuilder)::SparseMatrixCSC{Float64, HiGHS.HighsInt}
+    (; column_keys, row_keys, entries) = builder
 
     # The number of columns and rows before each block
-    column_offsets = [first(block_axis) - 1 for block_axis in values(column_axes)]
-    row_offsets = [first(block_axis) - 1 for block_axis in values(row_axes)]
+    column_offsets = [first(block_axis) - 1 for block_axis in values(allocation_lp_axes(column_keys))]
+    row_offsets = [first(block_axis) - 1 for block_axis in values(allocation_lp_axes(row_keys))]
 
-    n_column = sum(length, column_keys)
-    n_row = sum(length, row_keys)
-    I = HiGHS.HighsInt[]
-    J = HiGHS.HighsInt[]
-    V = Float64[]
-    for (row_block, row_in_block, column_block, column_in_block, value) in entries
-        push!(I, row_offsets[row_block] + row_in_block)
-        push!(J, column_offsets[column_block] + column_in_block)
-        push!(V, value)
+    # The number of entries is known, so the vectors are allocated once
+    n_entries = length(entries)
+    I = Vector{HiGHS.HighsInt}(undef, n_entries)
+    J = Vector{HiGHS.HighsInt}(undef, n_entries)
+    V = Vector{Float64}(undef, n_entries)
+    for (k, (row_block, row_in_block, column_block, column_in_block, value)) in enumerate(entries)
+        I[k] = row_offsets[row_block] + row_in_block
+        J[k] = column_offsets[column_block] + column_in_block
+        V[k] = value
     end
 
-    # `sparse` keeps explicit zeros, the entries that are only set later
-    A = sparse(I, J, V, n_row, n_column)
-    length(nonzeros(A)) == length(entries) ||
-        error("The allocation LP has an entry which is defined more than once.")
+    # `sparse` keeps explicit zeros, the entries that are only set later. It would sum an entry
+    # which is defined twice, which would silently change the LP.
+    return sparse(
+        I, J, V, sum(length, row_keys), sum(length, column_keys), allocation_lp_duplicate_entry
+    )
+end
 
-    col_lower = cvector_from_axes(column_axes)
-    col_upper = cvector_from_axes(column_axes)
-    set_allocation_lp_static_bounds!(col_lower, col_upper)
+allocation_lp_duplicate_entry(a, b) =
+    error("The allocation LP has an entry which is defined more than once.")
 
-    return AllocationLP(
-        A,
-        A.colptr[1:n_column] .- HiGHS.HighsInt(1),
-        A.rowval .- HiGHS.HighsInt(1),
-        column_axes,
-        row_axes,
-        column_keys,
-        row_keys,
-        column_position,
-        row_position,
-        col_lower,
-        col_upper,
-        zero(cvector_from_axes(row_axes)),
-        zero(cvector_from_axes(row_axes)),
+function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
+    (; column_keys, row_keys, column_position, row_position) = builder
+    return AllocationLP(;
+        A = allocation_lp_matrix(builder), column_keys, row_keys, column_position, row_position
     )
 end
 
 """
-Set the bounds of the columns to what they are by definition. The bounds which depend on the
-simulation, like the upper bound of the allocation to a demand, are set per allocation step.
+The lower bounds of the columns by definition. The bounds which depend on the simulation, like the
+upper bound of the allocation to a demand, are set per allocation step.
 """
-function set_allocation_lp_static_bounds!(
-        col_lower::AllocationLPColumnVector{Float64},
-        col_upper::AllocationLPColumnVector{Float64},
-    )::Nothing
-    col_lower .= 0.0
-    col_upper .= Inf
-
+function allocation_lp_static_col_lower(column_axes)::AllocationLPColumnVector{Float64}
+    col_lower = zero(cvector_from_axes(column_axes))
     # Flows can be negative, and so can the storage change, which is bounded by the storage
     col_lower.flow .= -Inf
-    col_upper.flow .= Inf
     col_lower.basin_storage_change .= -Inf
+    return col_lower
+end
 
-    # Errors are fractions of the demand
+"The upper bounds of the columns by definition, see `allocation_lp_static_col_lower`"
+function allocation_lp_static_col_upper(column_axes)::AllocationLPColumnVector{Float64}
+    col_upper = cvector_from_axes(column_axes)
+    col_upper .= Inf
     col_upper.low_storage_factor .= 1.0
+    # Errors are fractions of the demand
     for block in (
             :user_demand_error_first,
             :user_demand_error_second,
@@ -283,7 +287,7 @@ function set_allocation_lp_static_bounds!(
         )
         getproperty(col_upper, block) .= 1.0
     end
-    return nothing
+    return col_upper
 end
 
 """
@@ -308,9 +312,18 @@ function AllocationLP(
     return AllocationLP(builder)
 end
 
-"The block of columns or rows of the level demand errors or constraints of one side"
-allocation_lp_level_block(name::String, side::Symbol, suffix::String = "") =
-    Symbol("$(name)_$side$suffix")
+"""
+The blocks of columns and rows of one side (`:lower` or `:upper`) of the level demands. The names
+of these blocks are the names of the JuMP variables and constraints with the side in them.
+"""
+allocation_lp_level_blocks(side::Symbol) = (
+    error_first = Symbol("level_demand_error_$(side)_first"),
+    error_second = Symbol("level_demand_error_$(side)_second"),
+    storage_slack = Symbol("storage_slack_$side"),
+    storage_constraint = Symbol("storage_constraint_$side"),
+    fairness_slack = Symbol("level_demand_fairness_error_slack_$side"),
+    average = Symbol("average_storage_unit_error_$side"),
+)
 
 function add_allocation_lp_basin!(
         builder::AllocationLPBuilder,
@@ -622,22 +635,19 @@ function add_allocation_lp_level_demand!(
     (; basin_ids_subnetwork_with_level_demand) = allocation_model.node_ids_in_subnetwork
 
     keys = allocation_lp_demand_keys(basin_ids_subnetwork_with_level_demand, p_independent)
-    for side in (:lower, :upper)
-        add_allocation_lp_columns!(builder, allocation_lp_level_block("level_demand_error", side, "_first"), keys)
-        add_allocation_lp_columns!(builder, allocation_lp_level_block("level_demand_error", side, "_second"), keys)
-        add_allocation_lp_columns!(builder, allocation_lp_level_block("storage_slack", side), keys)
-    end
-
     # error - slack ± ΔS = ..., with the sign of ΔS positive for the lower storage
     for (side, sign) in ((:lower, 1.0), (:upper, -1.0))
-        block = allocation_lp_level_block("storage_constraint", side)
-        add_allocation_lp_rows!(builder, block, keys)
+        (; error_first, error_second, storage_slack, storage_constraint) =
+            allocation_lp_level_blocks(side)
+        for block in (error_first, error_second, storage_slack)
+            add_allocation_lp_columns!(builder, block, keys)
+        end
+
+        add_allocation_lp_rows!(builder, storage_constraint, keys)
         for key in keys
-            row = (block, key)
-            add_allocation_lp_entry!(
-                builder, row, (allocation_lp_level_block("level_demand_error", side, "_first"), key), 1.0
-            )
-            add_allocation_lp_entry!(builder, row, (allocation_lp_level_block("storage_slack", side), key), -1.0)
+            row = (storage_constraint, key)
+            add_allocation_lp_entry!(builder, row, (error_first, key), 1.0)
+            add_allocation_lp_entry!(builder, row, (storage_slack, key), -1.0)
             add_allocation_lp_entry!(builder, row, (:basin_storage_change, first(key)), sign)
         end
     end
@@ -758,53 +768,40 @@ function add_allocation_lp_demand_objectives!(
         end
     end
 
-    for side in (:lower, :upper)
-        add_allocation_lp_columns!(
-            builder, allocation_lp_level_block("average_storage_unit_error", side), priorities_storage_unit
-        )
-    end
-    # n average - Σ error_first = 0, per priority and side
-    rows = [(demand_priority, side) for demand_priority in priorities_storage_unit for side in (:upper, :lower)]
-    add_allocation_lp_rows!(builder, :average_storage_unit_error_constraint, rows)
-    for (demand_priority, side) in rows
-        row = (:average_storage_unit_error_constraint, (demand_priority, side))
-        add_allocation_lp_entry!(
-            builder, row, (allocation_lp_level_block("average_storage_unit_error", side), demand_priority)
-        )
-        error_block = allocation_lp_level_block("level_demand_error", side, "_first")
-        for key in getfield(column_keys, error_block)
-            key[2] == demand_priority && add_allocation_lp_entry!(builder, row, (error_block, key), -1.0)
-        end
-    end
+    # The keys of the level demands, as in the blocks of the errors
+    level_keys = allocation_lp_demand_keys(basin_ids_subnetwork_with_level_demand, p_independent)
 
-    # error_second - slack - ratio error_first + average = 0
-    keys = [
-        (node_id, demand_priority, side) for node_id in basin_ids_subnetwork_with_level_demand for
-            demand_priority in DemandPriorityIterator(node_id, p_independent) for side in (:lower, :upper)
-    ]
     for side in (:lower, :upper)
-        add_allocation_lp_columns!(
-            builder,
-            allocation_lp_level_block("level_demand_fairness_error_slack", side),
-            [(node_id, demand_priority) for (node_id, demand_priority, side_) in keys if side_ == side],
-        )
-    end
-    add_allocation_lp_rows!(builder, :level_demand_fairness_error_constraint, keys)
-    for (node_id, demand_priority, side) in keys
-        row = (:level_demand_fairness_error_constraint, (node_id, demand_priority, side))
-        key = (node_id, demand_priority)
-        add_allocation_lp_entry!(
-            builder, row, (allocation_lp_level_block("level_demand_error", side, "_second"), key), 1.0
-        )
-        add_allocation_lp_entry!(
-            builder, row, (allocation_lp_level_block("level_demand_fairness_error_slack", side), key), -1.0
-        )
-        add_allocation_lp_entry!(
-            builder, row, (allocation_lp_level_block("level_demand_error", side, "_first"), key)
-        )
-        add_allocation_lp_entry!(
-            builder, row, (allocation_lp_level_block("average_storage_unit_error", side), demand_priority), 1.0
-        )
+        (; error_first, error_second, fairness_slack, average) = allocation_lp_level_blocks(side)
+        add_allocation_lp_columns!(builder, average, priorities_storage_unit)
+        add_allocation_lp_columns!(builder, fairness_slack, level_keys)
+
+        # n average - Σ error_first = 0, per priority
+        for demand_priority in priorities_storage_unit
+            row = (:average_storage_unit_error_constraint, (demand_priority, side))
+            add_allocation_lp_rows!(builder, :average_storage_unit_error_constraint, [row[2]])
+            add_allocation_lp_entry!(builder, row, (average, demand_priority))
+            for key in getfield(column_keys, error_first)
+                key[2] == demand_priority &&
+                    add_allocation_lp_entry!(builder, row, (error_first, key), -1.0)
+            end
+        end
+
+        # error_second - slack - ratio error_first + average = 0
+        fairness_keys = [(node_id, demand_priority, side) for (node_id, demand_priority) in level_keys]
+        add_allocation_lp_rows!(builder, :level_demand_fairness_error_constraint, fairness_keys)
+        for (node_id, demand_priority, _) in fairness_keys
+            row = (:level_demand_fairness_error_constraint, (node_id, demand_priority, side))
+            key = (node_id, demand_priority)
+            for (column, value) in (
+                    ((error_second, key), 1.0),
+                    ((fairness_slack, key), -1.0),
+                    ((error_first, key), 0.0),
+                    ((average, demand_priority), 1.0),
+                )
+                add_allocation_lp_entry!(builder, row, column, value)
+            end
+        end
     end
     return nothing
 end
