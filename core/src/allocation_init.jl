@@ -232,7 +232,8 @@ function add_user_demand!(
             node_id = user_demand_ids_subnetwork,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        d * user_demand_error[node_id, demand_priority, :first] ≥
+        d * user_demand_error[node_id, demand_priority, :first] -
+            add_slack!(problem, "user_demand_relative_error_slack[$node_id,$demand_priority]") ==
             d - user_demand_allocated[node_id, demand_priority],
         base_name = "user_demand_relative_error_constraint"
     )
@@ -352,7 +353,8 @@ function add_flow_demand!(
             node_id = node_ids_subnetwork_with_flow_demand,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        d * flow_demand_error[node_id, demand_priority, :first] ≥
+        d * flow_demand_error[node_id, demand_priority, :first] -
+            add_slack!(problem, "flow_demand_relative_error_slack[$node_id,$demand_priority]") ==
             d - flow_demand_allocated[node_id, demand_priority],
         base_name = "flow_demand_relative_error_constraint"
     )
@@ -392,6 +394,26 @@ function add_level_demand!(
         Tuple{NodeID, Int32, Symbol, Symbol},
     )
 
+    # Define variables: the slacks of the storage error constraints, kept to free them for a
+    # side without a level, see `set_storage_error_rhs!`
+    for side in (:lower, :upper)
+        name = Symbol("storage_slack_$side")
+        problem[name] = typed_variables(
+            JuMP.@variable(
+                problem,
+                [
+                    node_id = basin_ids_subnetwork_with_level_demand,
+                    demand_priority = DemandPriorityIterator(node_id, p_independent),
+                ],
+                lower_bound = 0.0,
+                base_name = "storage_slack_$side"
+            ),
+            Tuple{NodeID, Int32},
+        )
+    end
+    storage_slack_lower = problem[:storage_slack_lower]
+    storage_slack_upper = problem[:storage_slack_upper]
+
     # Define constraints: error terms below minimum storage
     starting_storage = 1250.0 # Example starting storage (m^3 * scaling.storage, to be filled in before optimizing)
     minimum_storage = 1000.0 # Example minimum storage (m^3 * scaling.storage, to be filled in before optimizing)
@@ -401,7 +423,8 @@ function add_level_demand!(
             node_id = basin_ids_subnetwork_with_level_demand,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        level_demand_error[node_id, demand_priority, :lower, :first] ≥
+        level_demand_error[node_id, demand_priority, :lower, :first] -
+            storage_slack_lower[node_id, demand_priority] ==
             minimum_storage - (starting_storage + storage_change[node_id]),
         base_name = "storage_constraint_lower"
     )
@@ -414,7 +437,8 @@ function add_level_demand!(
             node_id = basin_ids_subnetwork_with_level_demand,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        level_demand_error[node_id, demand_priority, :upper, :first] ≥
+        level_demand_error[node_id, demand_priority, :upper, :first] -
+            storage_slack_upper[node_id, demand_priority] ==
             (starting_storage + storage_change[node_id]) - maximum_storage,
         base_name = "storage_constraint_upper"
     )
@@ -500,10 +524,18 @@ function add_tabulated_rating_curve!(
     flow = problem[:flow]
     node_ids_allocation_controlled =
         filter(id -> tabulated_rating_curve.allocation_controlled[id.idx], tabulated_rating_curve_ids_subnetwork)
+    capacity_slack =
+        problem[:tabulated_rating_curve_capacity_slack] = JuMP.@variable(
+        problem,
+        [node_id = node_ids_allocation_controlled],
+        lower_bound = 0.0,
+        base_name = "tabulated_rating_curve_capacity_slack"
+    )
     problem[:tabulated_rating_curve_capacity_constraint] = JuMP.@constraint(
         problem,
         [node_id = node_ids_allocation_controlled],
-        flow[tabulated_rating_curve.inflow_link[node_id.idx].link] ≤ 0.0,
+        flow[tabulated_rating_curve.inflow_link[node_id.idx].link] +
+            capacity_slack[node_id] == 0.0,
         base_name = "tabulated_rating_curve_capacity_constraint"
     )
     return nothing
@@ -690,7 +722,8 @@ function add_secondary_network_demand!(
             link = connecting_links,
             demand_priority = DemandPriorityIterator(link, p_independent),
         ],
-        d * secondary_network_error[link, demand_priority, :first] ≥
+        d * secondary_network_error[link, demand_priority, :first] -
+            add_slack!(problem, "secondary_network_relative_error_slack[$link,$demand_priority]") ==
             d - secondary_network_allocated[link, demand_priority];
         base_name = "secondary_network_relative_error_constraint"
     )
@@ -844,7 +877,8 @@ function add_demand_objectives!(
             node_id = user_demand_ids_subnetwork,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        user_demand_error[node_id, demand_priority, :second] ≥
+        user_demand_error[node_id, demand_priority, :second] -
+            add_slack!(problem, "user_demand_fairness_error_slack[$node_id,$demand_priority]") ==
             user_demand_error[node_id, demand_priority, :first] -
             average_flow_unit_error[demand_priority],
         base_name = "user_demand_fairness_error_constraint"
@@ -856,7 +890,8 @@ function add_demand_objectives!(
             node_id = node_ids_subnetwork_with_flow_demand,
             demand_priority = DemandPriorityIterator(node_id, p_independent),
         ],
-        flow_demand_error[node_id, demand_priority, :second] ≥
+        flow_demand_error[node_id, demand_priority, :second] -
+            add_slack!(problem, "flow_demand_fairness_error_slack[$node_id,$demand_priority]") ==
             flow_demand_error[node_id, demand_priority, :first] -
             average_flow_unit_error[demand_priority],
         base_name = "flow_demand_fairness_error_constraint"
@@ -875,7 +910,8 @@ function add_demand_objectives!(
                 link = connecting_links,
                 demand_priority = DemandPriorityIterator(link, p_independent),
             ],
-            secondary_demand_error[link, demand_priority, :second] ≥
+            secondary_demand_error[link, demand_priority, :second] -
+                add_slack!(problem, "secondary_network_demand_fairness_error_slack[$link,$demand_priority]") ==
                 secondary_demand_error[link, demand_priority, :first] -
                 average_flow_unit_error[demand_priority],
             base_name = "secondary_network_demand_fairness_error_constraint"
@@ -913,7 +949,8 @@ function add_demand_objectives!(
             demand_priority = DemandPriorityIterator(node_id, p_independent),
             side = [:lower, :upper],
         ],
-        level_demand_error[node_id, demand_priority, side, :second] ≥
+        level_demand_error[node_id, demand_priority, side, :second] -
+            add_slack!(problem, "level_demand_fairness_error_slack[$node_id,$demand_priority,$side]") ==
             level_error_ratio * level_demand_error[node_id, demand_priority, side, :first] -
             average_storage_unit_error[demand_priority, side],
         base_name = "level_demand_fairness_error_constraint"
@@ -1050,10 +1087,18 @@ function add_flow_change!(
         lower_bound = 0.0,
         base_name = "flow_change"
     )
+    flow_change_slack =
+        problem[:flow_change_slack] = JuMP.@variable(
+        problem,
+        [node_ids, (-1, 1)],
+        lower_bound = 0.0,
+        base_name = "flow_change_slack"
+    )
     problem[:flow_change_constraint] = JuMP.@constraint(
         problem,
         [node_id = node_ids, sign = (-1, 1)],
-        flow_change[node_id] ≥ sign * allocation_controlled_flows[node_id],
+        flow_change[node_id] - flow_change_slack[node_id, sign] ==
+            sign * allocation_controlled_flows[node_id],
         base_name = "flow_change_constraint"
     )
 

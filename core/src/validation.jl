@@ -275,8 +275,11 @@ Note that Ribasim-Python also sorts tables in the required order on write.
 function sorted_table!(table::StructVector{T})::StructVector{T} where {T <: Table}
     by = sort_by(table)
     # Sort a permutation of the keys and apply it to each column, rather than sorting the
-    # rows, so the sorting code is compiled per key type instead of per table type
-    perm = sortperm(map(by, LazyRows(table)))
+    # rows, so the sorting code is compiled per key type instead of per table type.
+    # The key type comes from the schema, since `map` would narrow it to the values: an
+    # optional column without missing values would then compile `sortperm` again.
+    K = Tuple{map(k -> fieldtype(T, k), sort_key(T))...}
+    perm = sortperm(K[by(row) for row in LazyRows(table)])
     foreachfield(column -> permute!(column, perm), table)
     return table
 end

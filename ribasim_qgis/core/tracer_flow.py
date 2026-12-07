@@ -433,8 +433,9 @@ def read_input_concentrations(gpkg_path: Path) -> InputConcentrations:
         tables = [row[0] for row in cursor.fetchall()]
         for table in tables:
             # The table names are module constants, not user input.
+            # The plugins.qgis.org upload checks run Bandit, which ignores noqa: needs nosec.
             cursor.execute(
-                f'SELECT node_id, time, substance, concentration FROM "{table}" '  # noqa: S608
+                f'SELECT node_id, time, substance, concentration FROM "{table}" '  # noqa: S608  # nosec B608
                 "WHERE concentration IS NOT NULL"
             )
             frames.append(

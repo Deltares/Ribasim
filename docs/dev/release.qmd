@@ -12,6 +12,8 @@ For maximum interoperability it is suggested to only release all components toge
 # Release steps
 
 This section provides a guide for developers to follow when preparing a new release.
+We tag releases on a release branch per `YYYY.MINOR`, like `release/v2023.1` for `v2023.1.0-rc1`, `v2023.1.0` and `v2023.1.1`, not on main.
+That way we can still release fixes from it after main has moved on, see [Hotfix releases](#hotfix-releases).
 
 ## Pre release checks
 
@@ -73,24 +75,46 @@ Change the "Unreleased" section to the new version number and date, and create a
 
 ## Submit a pull request
 
-Now submit a pull request with the updated the version numbers and changelog.
+Now submit a pull request to main with the updated version numbers and changelog.
+
+## Update the release branch
+
+When the pull request is merged, bring main into the release branch.
+For the first release candidate of a new `MINOR` version, create the release branch from main:
+
+```sh
+git fetch origin
+git switch --create release/v2023.1 origin/main
+git push --set-upstream origin release/v2023.1
+```
+
+For later release candidates and the release itself, merge main into the release branch:
+
+```sh
+git fetch origin
+git switch release/v2023.1
+git pull
+git merge origin/main
+git push
+```
+
+To leave out what was merged to main after the version numbers were updated, use that commit instead of `origin/main`.
+Merge locally and push, rather than through a pull request: GitHub squash merges pull requests, which would leave the commits of main out of the history of the release branch, and cause conflicts in the next merge.
+Release branches are not protected, so you can push to them directly.
 
 ## Create a new release
 
-When the pull request is merged to main, checkout the commit that updates the version numbers.
+Tag the head of the release branch with the letter `v` followed by the version, like `v2023.1.0`, and push only that tag:
 
-Create a new tag, which is the letter `v` followed by the version, like, `v2023.8.0`.
-
-This can be done by executing:
-```bash
-git tag <tagname>
-```
-Then push the tags:
-```bash
-git push --tags
+```sh
+git switch release/v2023.1
+git pull
+git tag v2023.1.0
+git push origin v2023.1.0
 ```
 
 This will trigger a workflow on TeamCity that will publish a new release on GitHub as soon as it is finished.
+TeamCity picks up every tag that starts with `v20`, whichever branch it is on.
 You can follow the progress [here](https://dpcbuild.deltares.nl/buildConfiguration/Ribasim_Ribasim_MakeGitHubRelease?mode=builds).
 It also auto-generates a changelog.
 You need to edit that by moving the auto-generated contents, except the "Full Changelog" link, in a collapsed details block as shown below.
@@ -112,6 +136,7 @@ Now copy the manually edited changelog entry from changelog.qmd above the detail
 ## Publish the Ribasim Python packages to PyPI
 
 To be able to install packages with `pip`, they need to be released on the Python Package Index (PyPI).
+The packages are built from your local checkout, so first check out the tag, with `git switch --detach v2023.1.0`.
 In order to publish Ribasim Python or Ribasim API follow the following steps:
 
 1) Open a terminal and run `pixi run publish-ribasim-python`
@@ -131,8 +156,9 @@ Ruff checks the Bandit rules on the plugin code, except for B101: we use `assert
 
 ## Update version numbers in docs
 
-When the new release is published, we can update the version numbers in `install.qmd` as well,
+When the new release is published, we can update the version numbers in `docs/getting-started/install.qmd` as well, in a pull request to main,
 so users are directed to the new release when installing.
+The documentation on [ribasim.org](https://ribasim.org/) is built from main.
 
 ## Announce release
 
@@ -140,15 +166,21 @@ Announce the release in appropriate channels.
 Include a link to the release notes and assets, which is whatever [this](https://github.com/Deltares/Ribasim/releases/latest) resolves to at that time.
 Also include a link to the [documentation](https://ribasim.org/).
 
-## Create a release branch
+# Hotfix releases
 
-If it is a new stable non-hotfix release (`MICRO` is equal to 0, and not a pre-release), we need to create and push a release branch.
-For example, if the release is `v2023.1.0`, follow these steps:
+A hotfix release, like `v2023.1.1`, is tagged on the existing release branch.
+If everything on main can be released, follow the release steps above.
+Otherwise, don't merge main into the release branch, but backport the fixes in pull requests to the release branch, which run the same checks as pull requests to main:
 
+```sh
+git fetch origin
+git switch --create backport-fix origin/release/v2023.1
+git cherry-pick <commit on main>
+git push --set-upstream origin backport-fix
+gh pr create --base release/v2023.1
 ```
-git checkout v2023.1.0
-git switch -c release/v2023.1
-git push
-```
 
-The release branch will be the target for (backport of) bugfixes.
+Submit the version numbers and changelog in a pull request to the release branch as well, and tag the release branch when it is merged.
+Afterwards, add the new changelog section to main in a pull request, but leave the version numbers on main as they are.
+
+When a newer release exists, like a `v2023.1.2` after `v2023.2.0`, the GitHub release is not marked as the latest release, so [the latest release](https://github.com/Deltares/Ribasim/releases/latest) keeps pointing to the newest version.

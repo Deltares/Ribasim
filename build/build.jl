@@ -11,6 +11,13 @@ function (@main)(_)::Cint
 
     rm(output_dir; force = true, recursive = true)
 
+    # JuliaC instantiates a copy of the project directory. `core` is a workspace member
+    # without its own Manifest.toml, so without this the copy resolves the latest
+    # compatible versions instead of the ones in our workspace Manifest.toml.
+    app_project = mktempdir()
+    cp(project_dir, app_project; force = true)
+    cp("Manifest.toml", joinpath(app_project, "Manifest.toml"))
+
     ld_flags = String[]
     # Workaround for `lib/julia/libgcc.a: error adding symbols: File format not recognized`
     # Use Julia's bundled lld, to avoid old host ld not being able to read the compressed file
@@ -26,7 +33,7 @@ function (@main)(_)::Cint
     image_recipe = ImageRecipe(;
         output_type = "--output-lib",
         file = "build/libribasim.jl",
-        project = project_dir,
+        project = app_project,
         add_ccallables = true,
         c_sources = ["build/set_julia_threads.c"],
         verbose = true,
@@ -42,6 +49,7 @@ function (@main)(_)::Cint
     withenv("RIBASIM_PRECOMPILE_WORKLOAD" => abspath("generated_testmodels")) do
         compile_products(image_recipe)
     end
+    check_versions("Manifest.toml", joinpath(image_recipe.instantiated_project, "Manifest.toml"))
     link_products(link_recipe)
     bundle_products(bundle_recipe)
 
@@ -78,6 +86,22 @@ based on a set of control rules and a prioritized water allocation strategy.
 Usage: `ribasim path/to/model/ribasim.toml`
 Documentation: https://ribasim.org/
 """
+
+"Error if a package was built with another version than the one in our Manifest.toml"
+function check_versions(expected_manifest::String, built_manifest::String)::Nothing
+    expected = TOML.parsefile(expected_manifest)["deps"]
+    built = TOML.parsefile(built_manifest)["deps"]
+    mismatches = String[]
+    for (name, entries) in built
+        version = get(only(entries), "version", nothing)
+        expected_version = haskey(expected, name) ?
+            get(only(expected[name]), "version", nothing) : "none"
+        version == expected_version ||
+            push!(mismatches, "$name built $version, expected $expected_version")
+    end
+    isempty(mismatches) || error("Built package versions differ:\n" * join(mismatches, "\n"))
+    return nothing
+end
 
 "Use the git tag for `ribasim --version`,
 so dev builds can be identified by <tag>-g<short-commit>"

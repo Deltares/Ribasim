@@ -1,6 +1,6 @@
 [workspace]
 name = "Ribasim"
-version = "2026.2.0-rc1"
+version = "2026.2.0"
 description = "Water resources modeling"
 authors = ["Deltares and contributors <ribasim.info@deltares.nl>"]
 channels = ["conda-forge", "https://prefix.dev/julia-forge"]
@@ -8,7 +8,7 @@ platforms = [
     "win-64",
     "linux-64",
     # The macOS version also sets the PyPI wheel tags, the netCDF4 wheels need 15.0
-    { name = "osx-arm64-15", subdir = "osx-arm64", macos = "15.0" },
+    { name = "osx-arm64-15", platform = "osx-arm64", macos = "15.0" },
     "linux-aarch64",
 ]
 readme = "README.md"
@@ -336,6 +336,9 @@ platforms = ["win-64", "linux-64"]
 [feature.qgis.dependencies]
 python = "3.13.*"
 qgis = ">=3.40,<4"
+# QGIS 3.44.14 only loads with a protobuf built against the same abseil, but doesn't pin abseil.
+# Remove when conda-forge has a QGIS build for a newer abseil: https://github.com/Deltares/Ribasim/issues/3539
+libabseil = "20260526.*"
 
 [feature.qgis.pypi-dependencies]
 # For the QGIS DevTools plugin
