@@ -151,6 +151,10 @@ In order to publish Ribasim Python or Ribasim API follow the following steps:
    In the Security Rules panel below it, turn off B101 (Assert used), then upload.
 4) The plugin will be available after manual approval from a QGIS plugin repository maintainer.
 
+The plugin build marks release candidates as experimental, so QGIS only offers them to users who tick "Show also experimental plugins".
+The plugin repository picks the latest version by comparing version strings, so a stable `2023.1.0-rc1` would rank above `2023.1.0`.
+After the release, delete its release candidates from the plugin repository, so Ribasim is no longer listed among the experimental plugins.
+
 The QGIS plugin repository [scans each upload](https://plugins.qgis.org/docs/security-scanning) and blocks it on any finding of Bandit or detect-secrets.
 Ruff checks the Bandit rules on the plugin code, except for B101: we use `assert` to narrow types.
 
