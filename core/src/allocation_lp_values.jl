@@ -23,14 +23,15 @@ function set_allocation_lp_values!(
         t::Float64,
         Δt_allocation::Float64,
         linearization::FlowLinearization,
-        t_known::Float64,
+        t_known::Float64;
+        secondary_networks = AllocationModel[],
     )::Nothing
     # The flow bounds come before the simulation data, which fixes the flows of the FlowBoundaries
     update_allocation_lp_flow_bounds!(lp, allocation_model, p, t, Δt_allocation)
     set_allocation_lp_simulation_data!(
         lp, allocation_model, p, t, Δt_allocation, linearization, t_known
     )
-    set_allocation_lp_demands!(lp, allocation_model, p, t, Δt_allocation)
+    set_allocation_lp_demands!(lp, allocation_model, p, t, Δt_allocation, secondary_networks)
     update_allocation_lp_user_demand_flow_bounds!(lp, allocation_model, p, t)
     update_allocation_lp_flow_demand_bounds!(lp, allocation_model, p.p_independent)
     normalize_allocation_lp_flow_demand!(lp, allocation_model)
@@ -443,6 +444,7 @@ function set_allocation_lp_demands!(
         p::Parameters,
         t::Float64,
         Δt_allocation::Float64,
+        secondary_networks,
     )::Nothing
     (; node_ids_in_subnetwork, objectives) = allocation_model
     (; user_demand, flow_demand, level_demand) = p.p_independent
@@ -488,6 +490,13 @@ function set_allocation_lp_demands!(
         t,
     )
     set_allocation_lp_demands!(lp, allocation_model, level_demand, p, t, Δt_allocation)
+
+    # The primary network allocates to the demands that the secondary networks reported
+    for secondary_network in secondary_networks
+        set_allocation_lp_secondary_network_demands!(
+            lp, allocation_model, secondary_network, p.p_independent.allocation.demand_priorities_all
+        )
+    end
     return nothing
 end
 
@@ -832,7 +841,7 @@ function normalize_allocation_lp_flow_demand!(
         end
 
         # The coefficients of the errors in this row are minus the demands
-        for error_block in (AllocationLPColumn.user_demand_error_first, AllocationLPColumn.flow_demand_error_first)
+        for error_block in ALLOCATION_LP_FLOW_ERROR_BLOCKS
             for key in allocation_lp_keys(lp, error_block)
                 key.demand_priority == demand_priority || continue
                 minus_demand = get_allocation_lp_coefficient(lp, row, (error_block, key))
