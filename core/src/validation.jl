@@ -311,8 +311,8 @@ fill in the schema defaults, see `defaults`.
     bounds::Vector{Pair{Symbol, Tuple{Float64, Float64}}} = []
     "Allowed values per column."
     allowed::Vector{Pair{Symbol, Vector{String}}} = []
-    "Regular expressions per column that the whole value must match, which are shared with Python as is."
-    pattern::Vector{Pair{Symbol, Regex}} = []
+    "Per column a regular expression that the value must match, which is shared with Python as is, and a description of it for the docs."
+    pattern::Vector{Pair{Symbol, Tuple{Regex, String}}} = []
     "Groups of columns that cannot all be zero in a row."
     not_all_zero::Vector{Vector{Symbol}} = []
     """
@@ -331,8 +331,10 @@ const NON_NEGATIVE = (0.0, Inf)
 
 # The shape of a listen variable, see `listen_variable_type`. The substance or the compound
 # variable after the dot is checked against the model when parsing the variables.
-const LISTEN_VARIABLE_PATTERN =
-    r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$"
+const LISTEN_VARIABLE_PATTERN = (
+    r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$",
+    "one of `level`, `storage`, `flow_rate`, `one`, `concentration.<substance>`, `concentration_external.<substance>` or `compound_variable.<id>`",
+)
 
 # Precipitation, surface runoff and drainage are integrated exactly, regardless of the storage,
 # so a negative value can remove more water than the Basin holds. A negative potential
@@ -424,7 +426,7 @@ function valid_rows(table::StructVector{T})::Bool where {T <: Table}
         end
     end
 
-    for (column, regex) in checks.pattern
+    for (column, (regex, _)) in checks.pattern
         values = getproperty(table, column)
         for i in eachindex(values)
             v = values[i]

@@ -68,7 +68,7 @@ function field_options(T, name::Symbol)::String
         column == name || continue
         push!(options, "isin=[$(join(python_literal.(allowed), ", "))]")
     end
-    for (column, regex) in checks.pattern
+    for (column, (regex, _)) in checks.pattern
         column == name || continue
         push!(options, "str_matches=r\"$(regex.pattern)\"")
     end
@@ -141,6 +141,62 @@ function dataframe_checks(T)::String
     return join(checks_python)
 end
 
+function get_row_checks()
+    """
+    The human readable rules of `Ribasim.table_checks` per table, for the docs.
+    """
+    tables = Dict{Vector{String}, Vector{String}}()
+    for T in sort!(subtypes(Ribasim.Table); by = Ribasim.sql_table_name)
+        rules = describe_checks(T)
+        isempty(rules) || push!(get!(tables, rules, String[]), Ribasim.sql_table_name(T))
+    end
+    # Tables with the same rules are listed together
+    return sort!(
+        [(name = join(names, ", "), rules) for (rules, names) in tables];
+        by = t -> t.name,
+    )
+end
+
+"Format a number for the docs, e.g. `0` instead of `0.0`."
+format_number(x) = isinteger(x) && isfinite(x) ? string(Int(x)) : string(x)
+
+function describe_checks(T)::Vector{String}
+    checks = Ribasim.table_checks(T)
+    rules = String[]
+    for (column, (lo, hi)) in checks.bounds
+        push!(
+            rules,
+            if isfinite(lo) && isfinite(hi)
+                "`$column` is between $(format_number(lo)) and $(format_number(hi))"
+            elseif isfinite(lo)
+                "`$column` is at least $(format_number(lo))"
+            else
+                "`$column` is at most $(format_number(hi))"
+            end,
+        )
+    end
+    for (column, allowed) in checks.allowed
+        push!(rules, "`$column` is one of $(join(("`$a`" for a in allowed), ", "))")
+    end
+    for (column, (_, description)) in checks.pattern
+        push!(rules, "`$column` is $description")
+    end
+    for columns in checks.not_all_zero
+        push!(rules, "$(join(("`$c`" for c in columns), " and ")) are not all 0")
+    end
+    for (low, high) in checks.ordered
+        rule = "`$low` is at most `$high`"
+        if :control_state in fieldnames(T)
+            rule *= ", unless a control state leaves one of them empty"
+        end
+        push!(rules, rule)
+    end
+    for (column, flag) in checks.finite_if
+        push!(rules, "`$column` is finite if `$flag` is true")
+    end
+    return rules
+end
+
 function get_connectivity()
     """
     Set up a vector containing all possible downstream node types per node type.
@@ -170,7 +226,11 @@ function get_connectivity()
         ) for (lt, fn) in bound_fns
     ]
 
-    return Dict(:nodes => nodes, :link_types => link_types)
+    return Dict(
+        :nodes => nodes,
+        :link_types => link_types,
+        :row_checks => get_row_checks(),
+    )
 end
 
 # Don't automatically escape expression blocks
