@@ -159,7 +159,7 @@ def flow_condition_model() -> Model:
             discrete_control.Variable(
                 listen_node_id=[1],
                 variable="flow_rate",
-                look_ahead=60 * 86400,
+                time_shift=60 * 86400,
                 compound_variable_id=1,
             ),
             discrete_control.Condition(
@@ -227,7 +227,7 @@ def level_boundary_condition_model() -> Model:
             discrete_control.Variable(
                 listen_node_id=[1],
                 variable="level",
-                look_ahead=60 * 86400,
+                time_shift=60 * 86400,
                 compound_variable_id=1,
             ),
             discrete_control.Condition(

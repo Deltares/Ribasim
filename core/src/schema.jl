@@ -307,7 +307,7 @@ module Schema
             listen_node_id::Union{Missing, Int32}
             variable::String
             weight::Union{Missing, Float64} = 1.0
-            look_ahead::Union{Missing, Float64} = 0.0
+            time_shift::Union{Missing, Float64} = 0.0
             var"function"::Union{Missing, String} = "identity"
             coefficient::Union{Missing, Float64} = 1.0
             offset::Union{Missing, Float64} = 0.0
@@ -340,7 +340,7 @@ module Schema
             listen_node_id::Union{Missing, Int32}
             variable::String
             weight::Union{Missing, Float64} = 1.0
-            look_ahead::Union{Missing, Float64} = 0.0
+            time_shift::Union{Missing, Float64} = 0.0
             var"function"::Union{Missing, String} = "identity"
             coefficient::Union{Missing, Float64} = 1.0
             offset::Union{Missing, Float64} = 0.0

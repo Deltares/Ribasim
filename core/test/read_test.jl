@@ -745,13 +745,9 @@ end
         @test any(occursin(message, m) for m in messages)
     end
 
-    # The checks on the parsed DiscreteControl nodes fail the model construction. A negative
-    # look ahead is already rejected when reading the table.
+    # The checks on the parsed DiscreteControl nodes fail the model construction
     messages = error_messages(
-        edited_model(
-            "invalid_discrete_control",
-            """UPDATE "DiscreteControl / variable" SET look_ahead = 0.0 WHERE look_ahead < 0""",
-        ),
+        edited_model("invalid_discrete_control"),
         "Invalid discrete control state definition(s).",
     )
     @test length(messages) == 4
@@ -793,12 +789,6 @@ end
                 """UPDATE "DiscreteControl / condition" SET threshold_low = 1.0""",
                 "Invalid DiscreteControl / condition table.",
                 "`threshold_low` (1.0) is larger than `threshold_high`",
-            ),
-            (
-                "flow_condition",
-                """UPDATE "DiscreteControl / variable" SET look_ahead = -1.0""",
-                "Invalid DiscreteControl / variable table.",
-                "Invalid row in `DiscreteControl / variable`: `look_ahead` must be in [0.0, Inf].",
             ),
             (
                 "small_primary_secondary_network",

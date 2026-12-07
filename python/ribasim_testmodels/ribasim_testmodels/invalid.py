@@ -118,10 +118,10 @@ def invalid_discrete_control_model() -> Model:
             discrete_control.Variable(
                 listen_node_id=[1, 4, 4],
                 variable=["level", "flow_rate", "flow_rate"],
-                # Invalid: look_ahead can only be specified for timeseries variables.
-                # Invalid: this look_ahead will go past the provided timeseries during simulation.
-                # Invalid: look_ahead must be non-negative.
-                look_ahead=[100.0, 40 * 24 * 60 * 60, -10.0],
+                # Invalid: time_shift can only be specified for timeseries variables.
+                # Invalid: this time_shift will go past the provided timeseries during simulation.
+                # Valid: a negative time_shift that stays within the timeseries.
+                time_shift=[100.0, 40 * 24 * 60 * 60, -100 * 24 * 60 * 60.0],
                 compound_variable_id=[1, 2, 3],
             ),
             discrete_control.Condition(

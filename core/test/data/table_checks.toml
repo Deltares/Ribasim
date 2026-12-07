@@ -53,10 +53,6 @@ check = "bounds"
 table = "Junction / static"
 rows = [{ node_id = 1, to_node_id = 2, fraction = 1.5 }]
 
-[[case]]
-check = "bounds"
-table = "DiscreteControl / variable"
-rows = [{ node_id = 1, compound_variable_id = 1, listen_node_id = 2, variable = "level", look_ahead = -1.0 }]
 
 [[case]]
 check = "allowed"

@@ -229,12 +229,7 @@ end
     using Logging
     using .ModelEdit: edited_model
 
-    # A negative look ahead is already rejected when reading the table, so it is not
-    # part of this validation
-    toml_path = edited_model(
-        "invalid_discrete_control",
-        """UPDATE "DiscreteControl / variable" SET look_ahead = 0.0 WHERE look_ahead < 0""",
-    )
+    toml_path = edited_model("invalid_discrete_control")
     @test ispath(toml_path)
 
     cfg = Ribasim.Config(toml_path)
@@ -257,10 +252,10 @@ end
         "These control states from DiscreteControl #5 are not defined for controlled Pump #2: [\"foo\"]."
     @test logger.logs[3].level == Error
     @test logger.logs[3].message ==
-        "Look ahead supplied for non-timeseries listen variable 'level' from listen node Basin #1."
+        "Time shift supplied for non-timeseries listen variable 'level' from listen node Basin #1."
     @test logger.logs[4].level == Error
     @test logger.logs[4].message ==
-        "Look ahead for listen variable 'flow_rate' from listen node FlowBoundary #4 goes past timeseries end during simulation."
+        "Time shift for listen variable 'flow_rate' from listen node FlowBoundary #4 goes past timeseries end during simulation."
 end
 
 @testitem "Link type validation" begin

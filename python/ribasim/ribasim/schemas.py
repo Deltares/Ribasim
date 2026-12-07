@@ -150,7 +150,7 @@ class ContinuousControlVariableSchema(_BaseSchema):
         str_matches=r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$",
     )
     weight: float = pa.Field(nullable=True)
-    look_ahead: float = pa.Field(nullable=True)
+    time_shift: float = pa.Field(nullable=True)
     function: pd.StringDtype = pa.Field(nullable=True)
     coefficient: float = pa.Field(nullable=True)
     offset: float = pa.Field(nullable=True)
@@ -195,7 +195,7 @@ class DiscreteControlVariableSchema(_BaseSchema):
         str_matches=r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$",
     )
     weight: float = pa.Field(nullable=True)
-    look_ahead: float = pa.Field(nullable=True, ge=0.0)
+    time_shift: float = pa.Field(nullable=True)
     function: pd.StringDtype = pa.Field(nullable=True)
     coefficient: float = pa.Field(nullable=True)
     offset: float = pa.Field(nullable=True)

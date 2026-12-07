@@ -209,7 +209,7 @@ $$
     \text{coefficient}_1 * f_1(\text{weight}_1 * \text{variable}_1 + \text{offset}_1) + \text{coefficient}_2 * f_2(\text{weight}_2 * \text{variable}_2 + \text{offset}_2) + \ldots,
 $$
 
-which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a time-series, a look ahead $\Delta t$ can be supplied.
+which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a time-series, a time shift $\Delta t$ can be supplied.
 
 The function $f$ is set per row with `function`, and can be one of
 
@@ -236,7 +236,7 @@ table_from_schema(
         :compound_variable_id => "groups the rows of one compound variable, which the conditions refer to",
         :listen_node_id => "a Junction only with variable `flow_rate`, required unless `variable` is `one` or `compound_variable.<id>`, then it must be empty",
         :variable => "must be `level`, `storage`, `flow_rate`, `concentration.<substance>`, `concentration_external.<substance>`, `one` or `compound_variable.<id>` with the `compound_variable_id` of another compound variable of this node, not creating a cycle",
-        :look_ahead => "only on transient boundary conditions, non-negative",
+        :time_shift => "only on transient boundary conditions",
         :function => "must be `identity`, `exponential`, `inverse` or `power(n)` with `n` a number; the argument must be in the domain of the function",
     ),
 )
@@ -246,10 +246,10 @@ These variables can be listened to:
 
 - The storage of a Basin
 - The level of a Basin
-- The level of a LevelBoundary (supports look ahead)
+- The level of a LevelBoundary (supports time shift)
 - The flow rate through one of these node types: Pump, Outlet, TabulatedRatingCurve, LinearResistance, ManningResistance
 - The inflow rate of a UserDemand
-- The flow rate of a FlowBoundary (supports look ahead)
+- The flow rate of a FlowBoundary (supports time shift)
 - The flow rate of a [Junction](/reference/node/junction.qmd#equations)
 - The concentration of a substance in a Basin, with variable `concentration.<substance>`, e.g. `concentration.Cl`
 - The external concentration of a substance in a Basin, with variable `concentration_external.<substance>`, as given in the [`Basin / concentration_external`](/reference/node/basin.qmd#concentration-external) table
@@ -425,9 +425,9 @@ discrete_control.Condition(
 discrete_control.Logic(node_id=10, truth_state=["F", "T"], control_state=["Off", "On"])
 ```
 
-## 5. Look ahead on a boundary condition
+## 5. Time shift on a boundary condition
 
-Pump 20 is switched on when the discharge of FlowBoundary 3 in 6 hours (`look_ahead` is in seconds) is forecasted to exceed $200$ m³/s, so that Basin 1 is lowered in advance of a peak.
+Pump 20 is switched on when the discharge of FlowBoundary 3 in 6 hours (`time_shift` is in seconds) is forecasted to exceed $200$ m³/s, so that Basin 1 is lowered in advance of a peak.
 It is switched off again when the forecast drops below that.
 
 ```python
@@ -436,7 +436,7 @@ discrete_control.Variable(
     compound_variable_id=1,
     listen_node_id=[3],
     variable="flow_rate",
-    look_ahead=6 * 3600.0,
+    time_shift=6 * 3600.0,
 )
 discrete_control.Condition(
     node_id=10, compound_variable_id=1, condition_id=1, threshold_high=[200.0]

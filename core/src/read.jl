@@ -1149,10 +1149,10 @@ function CompoundVariable(
             error("Invalid `listen_node_id`.")
         end
         weight = coalesce(row.weight, schema_default(typeof(row), Val(:weight)))
-        look_ahead = coalesce(row.look_ahead, schema_default(typeof(row), Val(:look_ahead)))
-        if !has_listen_node && !iszero(look_ahead)
-            @error "The variable `$variable` cannot have a `look_ahead`. For a reference to a compound variable, set it on the variables of that compound variable." node_id
-            error("Invalid `look_ahead`.")
+        time_shift = coalesce(row.time_shift, schema_default(typeof(row), Val(:time_shift)))
+        if !has_listen_node && !iszero(time_shift)
+            @error "The variable `$variable` cannot have a `time_shift`. For a reference to a compound variable, set it on the variables of that compound variable." node_id
+            error("Invalid `time_shift`.")
         end
         coefficient =
             coalesce(row.coefficient, schema_default(typeof(row), Val(:coefficient)))
@@ -1191,7 +1191,7 @@ function CompoundVariable(
         end
 
         subvariable = SubVariable(;
-            listen_node_id, variable, weight, look_ahead, type, func, power, coefficient, offset,
+            listen_node_id, variable, weight, time_shift, type, func, power, coefficient, offset,
             nested = nested_idx,
         )
         push!(subvariables, subvariable)

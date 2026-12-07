@@ -258,7 +258,7 @@ sort_by(::StructVector{T}) where {T <: Table} =
 Whether the rows of a table must be unique by their `sort_key`.
 
 The control variable tables are exempt, since the same variable can be listened to
-multiple times, for instance with a different `look_ahead`.
+multiple times, for instance with a different `time_shift`.
 """
 unique_rows(::Type{<:Table}) = true
 unique_rows(::Type{Schema.ContinuousControl.Variable}) = false
@@ -377,7 +377,6 @@ table_checks(::Type{<:Union{Schema.UserDemand.Static, Schema.UserDemand.Time}}) 
 table_checks(::Type{Schema.Junction.Static}) =
     TableChecks(; bounds = [:fraction => (0.0, 1.0)])
 table_checks(::Type{Schema.DiscreteControl.Variable}) = TableChecks(;
-    bounds = [:look_ahead => NON_NEGATIVE],
     pattern = [:variable => LISTEN_VARIABLE_PATTERN],
 )
 table_checks(::Type{Schema.ContinuousControl.Variable}) =
@@ -1129,7 +1128,7 @@ end
 Check:
 - whether control states are defined for discrete controlled nodes;
 - Whether the supplied truth states have the proper length;
-- Whether look_ahead is only supplied for condition variables given by a time-series.
+- Whether time_shift is only supplied for condition variables given by a time-series.
 
 Warns about truth states without a control state.
 """
@@ -1197,21 +1196,21 @@ function valid_discrete_control(p::ParametersIndependent, config::Config)::Bool
             end
         end
 
-        # Validate look_ahead
+        # Validate time_shift
         for compound_variable in flatten_compound_variables(compound_variables)
             for subvariable in compound_variable.subvariables
-                if !iszero(subvariable.look_ahead)
+                if !iszero(subvariable.time_shift)
                     node_type = subvariable.listen_node_id.type
                     if node_type ∉ [NodeType.FlowBoundary, NodeType.LevelBoundary]
                         errors = true
-                        @error "Look ahead supplied for non-timeseries listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id)."
+                        @error "Time shift supplied for non-timeseries listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id)."
                     else
                         node = getfield(p, graph[subvariable.listen_node_id].type)
                         interpolation =
                             getfield(node, Symbol(subvariable.variable))[subvariable.listen_node_id.idx]
-                        if t_end + subvariable.look_ahead > interpolation.t[end]
+                        if t_end + subvariable.time_shift > interpolation.t[end]
                             errors = true
-                            @error "Look ahead for listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id) goes past timeseries end during simulation."
+                            @error "Time shift for listen variable '$(subvariable.variable)' from listen node $(subvariable.listen_node_id) goes past timeseries end during simulation."
                         end
                     end
                 end
