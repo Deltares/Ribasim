@@ -43,8 +43,9 @@ end
 "The index in `A.nzval` of the entry in a row and column, or 0 if it isn't stored in the matrix"
 function allocation_lp_slot(A::SparseMatrixCSC, row::Int, column::Int)::Int
     range = nzrange(A, column)
-    slot = searchsortedfirst(rowvals(A), row, first(range), last(range), Base.Order.Forward)
-    return slot ≤ last(range) && rowvals(A)[slot] == row ? slot : 0
+    # The row indices within a column are sorted
+    i = searchsortedfirst(view(rowvals(A), range), row)
+    return i ≤ length(range) && rowvals(A)[range[i]] == row ? range[i] : 0
 end
 
 Base.@constprop :aggressive function allocation_lp_slot(
@@ -69,7 +70,7 @@ Base.@constprop :aggressive function set_allocation_lp_coefficient!(
         column,
         value::Float64,
     )::Nothing
-    lp.A.nzval[allocation_lp_slot(lp, row, column)] = value
+    nonzeros(lp.A)[allocation_lp_slot(lp, row, column)] = value
     return nothing
 end
 
@@ -78,7 +79,7 @@ Base.@constprop :aggressive function get_allocation_lp_coefficient(
         row,
         column,
     )::Float64
-    return lp.A.nzval[allocation_lp_slot(lp, row, column)]
+    return nonzeros(lp.A)[allocation_lp_slot(lp, row, column)]
 end
 
 Base.@constprop :aggressive function add_to_allocation_lp_coefficient!(
@@ -87,7 +88,7 @@ Base.@constprop :aggressive function add_to_allocation_lp_coefficient!(
         column,
         addition::Float64,
     )::Nothing
-    lp.A.nzval[allocation_lp_slot(lp, row, column)] += addition
+    nonzeros(lp.A)[allocation_lp_slot(lp, row, column)] += addition
     return nothing
 end
 
@@ -434,7 +435,7 @@ function set_allocation_lp_demands!(
                 set_allocation_lp_coefficient!(
                     lp,
                     (:average_storage_unit_error_constraint, (demand_priority, side)),
-                    (allocation_lp_level_block("average_storage_unit_error", side), demand_priority),
+                    (allocation_lp_level_blocks(side).average, demand_priority),
                     0.0,
                 )
             end
@@ -597,7 +598,7 @@ function set_allocation_lp_demands!(
             set_allocation_lp_coefficient!(
                 lp,
                 (:average_storage_unit_error_constraint, (demand_priority, side)),
-                (allocation_lp_level_block("average_storage_unit_error", side), demand_priority),
+                (allocation_lp_level_blocks(side).average, demand_priority),
                 Float64(count),
             )
         end
@@ -663,7 +664,7 @@ function set_allocation_lp_demands!(
                 set_allocation_lp_coefficient!(
                     lp,
                     (:level_demand_fairness_error_constraint, (basin_id, demand_priority, side)),
-                    (allocation_lp_level_block("level_demand_error", side, "_first"), key),
+                    (allocation_lp_level_blocks(side).error_first, key),
                     -A_scale / A,
                 )
             end
