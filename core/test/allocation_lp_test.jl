@@ -75,14 +75,35 @@
         row_of_constraint = Dict(c => i for (i, c) in enumerate(data.affine_constraints))
         column_map = Dict{Int, Int}()
         row_map = Dict{Int, Int}()
+        # The LP has the rows and columns of both control states of a node, the JuMP problem
+        # only those of the current state
+        control_columns = (
+            :tabulated_rating_curve_capacity_slack, :flow_change,
+            :flow_change_slack_negative, :flow_change_slack_positive,
+        )
+        control_rows = (
+            :tabulated_rating_curve_constraint, :pump_constraint, :outlet_constraint,
+            :tabulated_rating_curve_capacity_constraint, :flow_change_constraint,
+        )
         for block in instances(Ribasim.AllocationLPColumn.T), key in Ribasim.allocation_lp_keys(lp, block)
-            variable = jump_variable(problem, Symbol(block), Ribasim.allocation_lp_key_value(key))
+            name = Symbol(block)
+            variable = try
+                jump_variable(problem, name, Ribasim.allocation_lp_key_value(key))
+            catch
+                name in control_columns ? nothing : rethrow()
+            end
+            isnothing(variable) && continue
             column_map[Ribasim.allocation_lp_column(lp, block, key)] = column_of_variable[variable]
         end
         for block in instances(Ribasim.AllocationLPRow.T), key in Ribasim.allocation_lp_keys(lp, block)
             block == Ribasim.AllocationLPRow.objective_constraint && continue
             name = Symbol(block)
-            constraint = access(problem[name], name, Ribasim.allocation_lp_key_value(key))
+            constraint = try
+                access(problem[name], name, Ribasim.allocation_lp_key_value(key))
+            catch
+                name in control_rows ? nothing : rethrow()
+            end
+            isnothing(constraint) && continue
             row_map[Ribasim.allocation_lp_row(lp, block, key)] = row_of_constraint[constraint]
         end
         if length(unique(values(column_map))) != length(data.variables) ||
@@ -712,4 +733,54 @@ end
     @test n_compared[] > 100
     # The models with secondary networks are compared too
     @test n_secondary_networks[] > 0
+end
+
+@testitem "Allocation LP follows a switch of allocation control without a new pattern" setup = [AllocationLPOracle] begin
+    import BasicModelInterface as BMI
+    using Ribasim: NodeID, AllocationLPRow, AllocationLPColumn, allocation_lp_row, allocation_lp_column
+
+    toml_path = normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
+    config = Ribasim.Config(toml_path; results_dir = mktempdir())
+    model = Ribasim.Model(config)
+    BMI.update_until(model, 86400.0)
+    (; p, u, t) = model.integrator
+    (; p_independent) = p
+    (; allocation_models, config) = p_independent.allocation
+    allocation_model = only(allocation_models)
+    pump_id = NodeID(:Pump, 3, p_independent)
+    Δt = 86400.0
+
+    # The LP is set up once, with the Pump not controlled by allocation
+    @test !p_independent.pump.allocation_controlled[pump_id.idx]
+    lp = Ribasim.AllocationLP(allocation_model, p_independent)
+    pattern = (copy(lp.a_start0), copy(lp.a_index0))
+
+    for controlled in (true, false)
+        p_independent.pump.allocation_controlled[pump_id.idx] = controlled
+        # The JuMP problem rebuilds its control constraints here
+        linearization = AllocationLPOracle.replay_jump_values!(p, u, t, Δt, allocation_models)
+        @test (pump_id in only(axes(allocation_model.problem[:pump_constraint]))) == !controlled
+        Ribasim.release_allocation_lp_stages!(lp)
+        Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
+
+        # The law row of the Pump is free with control by allocation, its flow change rows without
+        law_row = allocation_lp_row(lp, AllocationLPRow.pump_constraint, pump_id)
+        @test (lp.row_lower[law_row] == -Inf) == controlled
+        flow_change = allocation_lp_column(lp, AllocationLPColumn.flow_change, pump_id)
+        @test (lp.col_upper[flow_change] == 0.0) == !controlled
+
+        # The optimal value of every retained stage equals the one of the rebuilt JuMP problem
+        Ribasim.optimize_multi_objective!(allocation_model, config, t)
+        jump_values = [value for (_, value) in allocation_model.retained_objectives]
+        status, _ = Ribasim.optimize_allocation_lp!(lp, allocation_model)
+        @test Ribasim.allocation_lp_is_optimal(status)
+        lp_values = [lp.stage_values[stage_idx] for stage_idx in lp.retained_stages]
+        @test length(lp_values) == length(jump_values)
+        @test all(
+            isapprox(a, b; atol = 1.0e-6 * max(1.0, abs(b))) for (a, b) in zip(lp_values, jump_values)
+        )
+
+        # The pattern of the LP didn't change
+        @test (lp.a_start0, lp.a_index0) == pattern
+    end
 end

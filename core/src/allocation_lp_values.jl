@@ -35,7 +35,128 @@ function set_allocation_lp_values!(
     update_allocation_lp_user_demand_flow_bounds!(lp, allocation_model, p, t)
     update_allocation_lp_flow_demand_bounds!(lp, allocation_model, p.p_independent)
     normalize_allocation_lp_flow_demand!(lp, allocation_model)
+    set_allocation_lp_control_states!(lp, p.p_independent)
     update_allocation_lp_stage_costs!(lp)
+    return nothing
+end
+
+"Whether a Pump, Outlet or TabulatedRatingCurve is controlled by allocation in its control state"
+function is_allocation_controlled(p_independent::ParametersIndependent, node_id::NodeID)::Bool
+    (; pump, outlet, tabulated_rating_curve) = p_independent
+    return if node_id.type == NodeType.Pump
+        pump.allocation_controlled[node_id.idx]
+    elseif node_id.type == NodeType.Outlet
+        outlet.allocation_controlled[node_id.idx]
+    elseif node_id.type == NodeType.TabulatedRatingCurve
+        tabulated_rating_curve.allocation_controlled[node_id.idx]
+    else
+        error("$node_id can't be controlled by allocation.")
+    end
+end
+
+"""
+A node on the edge of a subnetwork has no linearized flow-level relation in the LP, and a
+TabulatedRatingCurve flowing from a Basin in another subnetwork no capacity bound, see
+`allocation_lp_has_basins`. Their control state must not need these.
+"""
+function check_allocation_lp_control_state(
+        lp::AllocationLP,
+        p_independent::ParametersIndependent,
+        key::AllocationLPKey,
+    )::Nothing
+    node_id = key.node
+    controlled = is_allocation_controlled(p_independent, node_id)
+    row_block = if controlled
+        node_id.type == NodeType.TabulatedRatingCurve || return nothing
+        AllocationLPRow.tabulated_rating_curve_capacity_constraint
+    elseif node_id.type == NodeType.Pump
+        AllocationLPRow.pump_constraint
+    elseif node_id.type == NodeType.Outlet
+        AllocationLPRow.outlet_constraint
+    else
+        AllocationLPRow.tabulated_rating_curve_constraint
+    end
+    haskey(lp.row_position[allocation_lp_block_index(row_block)], key) || error(
+        "$node_id is $(controlled ? "" : "not ")controlled by allocation, which needs the storage of a Basin in another subnetwork.",
+    )
+    return nothing
+end
+
+function switch_off_allocation_lp_row!(lp::AllocationLP, row)::Nothing
+    i = allocation_lp_row(lp, row...)
+    lp.row_lower[i] = -Inf
+    lp.row_upper[i] = Inf
+    return nothing
+end
+
+"""
+Switch the rows of the Pumps, Outlets and TabulatedRatingCurves between control by allocation and
+their linearized flow-level relation, as their control states say. The rows of the state that
+doesn't hold are free, and the columns that only these rows use are fixed at 0. This takes the
+place of rebuilding the constraints in the JuMP problem (`rebuild_control_constraints!`), so the
+pattern of the LP stays the same. The rows that hold got their values before.
+
+The weights of the flow change stage increase slightly over the nodes that are controlled by
+allocation, in the order of their node types and IDs, see `add_flow_change!`.
+"""
+function set_allocation_lp_control_states!(
+        lp::AllocationLP,
+        p_independent::ParametersIndependent,
+    )::Nothing
+    # The linearized flow-level relation only holds without control by allocation
+    for block in (
+            AllocationLPRow.tabulated_rating_curve_constraint,
+            AllocationLPRow.pump_constraint,
+            AllocationLPRow.outlet_constraint,
+        )
+        for key in allocation_lp_keys(lp, block)
+            is_allocation_controlled(p_independent, key.node) &&
+                switch_off_allocation_lp_row!(lp, (block, key))
+        end
+    end
+
+    # The capacity of a TabulatedRatingCurve only holds with control by allocation
+    for key in allocation_lp_keys(lp, AllocationLPRow.tabulated_rating_curve_capacity_constraint)
+        slack = (AllocationLPColumn.tabulated_rating_curve_capacity_slack, key)
+        if is_allocation_controlled(p_independent, key.node)
+            set_allocation_lp_bounds!(lp, slack, 0.0, Inf)
+        else
+            switch_off_allocation_lp_row!(lp, (AllocationLPRow.tabulated_rating_curve_capacity_constraint, key))
+            set_allocation_lp_bounds!(lp, slack, 0.0, 0.0)
+        end
+    end
+
+    # The flow change only counts with control by allocation
+    flow_change_ids = allocation_lp_keys(lp, AllocationLPColumn.flow_change)
+    n_controlled = count(key -> is_allocation_controlled(p_independent, key.node), flow_change_ids)
+    # Every LP has a flow change stage, which is the last one
+    flow_change_stage = lp.stages[findlast(stage -> stage.type == AllocationObjectiveType.flow_change, lp.stages)::Int]
+    i_controlled = 0
+    for (k, key) in enumerate(flow_change_ids)
+        node_id = key.node
+        check_allocation_lp_control_state(lp, p_independent, key)
+        columns = (
+            AllocationLPColumn.flow_change,
+            AllocationLPColumn.flow_change_slack_negative,
+            AllocationLPColumn.flow_change_slack_positive,
+        )
+        if is_allocation_controlled(p_independent, node_id)
+            i_controlled += 1
+            for column in columns
+                set_allocation_lp_bounds!(lp, (column, key), 0.0, Inf)
+            end
+            flow_change_stage.coefficients[k] =
+                1.0 + FLOW_CHANGE_WEIGHT_SPREAD * (i_controlled - 1) / max(n_controlled - 1, 1)
+        else
+            for column in columns
+                set_allocation_lp_bounds!(lp, (column, key), 0.0, 0.0)
+            end
+            for sign in (-1, 1)
+                switch_off_allocation_lp_row!(lp, (AllocationLPRow.flow_change_constraint, (node_id, sign)))
+            end
+            flow_change_stage.coefficients[k] = 0.0
+        end
+    end
     return nothing
 end
 
