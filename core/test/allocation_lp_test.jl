@@ -1,8 +1,10 @@
-@testitem "Allocation LP pattern equals the JuMP problem" begin
+@testmodule AllocationLPOracle begin
+    # Compares the allocation LP with the JuMP problem of an allocation model
+
     import JuMP
     import BasicModelInterface as BMI
+    import Ribasim
     using Logging: with_logger, NullLogger
-    using SparseArrays: findnz, nonzeros, rowvals, nzrange
 
     include("../../utils/utils.jl")
 
@@ -63,53 +65,88 @@
         error("No JuMP variable known for the block $block")
     end
 
+    """
+    The index of the column and row in the data of the JuMP problem (`JuMP.lp_matrix_data`) for
+    each column and row of the LP. Throws if the columns or rows of the two differ.
+    """
+    function column_and_row_maps(lp, problem, data)
+        column_of_variable = Dict(v => i for (i, v) in enumerate(data.variables))
+        row_of_constraint = Dict(c => i for (i, c) in enumerate(data.affine_constraints))
+        column_map = Dict{Int, Int}()
+        row_map = Dict{Int, Int}()
+        for block in keys(Ribasim.ALLOCATION_LP_COLUMNS), key in lp.column_keys[block]
+            variable = jump_variable(problem, block, key)
+            column_map[Ribasim.allocation_lp_column(lp, block, key)] = column_of_variable[variable]
+        end
+        for block in keys(Ribasim.ALLOCATION_LP_ROWS), key in lp.row_keys[block]
+            constraint = access(problem[block], block, key)
+            row_map[Ribasim.allocation_lp_row(lp, block, key)] = row_of_constraint[constraint]
+        end
+        if length(unique(values(column_map))) != length(data.variables) ||
+                length(unique(values(row_map))) != length(data.affine_constraints)
+            error("The rows or columns of the LP and the JuMP problem differ in number")
+        end
+        return column_map, row_map
+    end
+
+    "The name of the block of a column or row of the LP"
+    function block_of(axes, index)
+        for (name, range) in pairs(axes)
+            index in range && return name
+        end
+        return error("$index is in no block")
+    end
+
+    "Run `f(model_name, p, u, t, allocation_models)` for each test model with allocation"
+    function foreach_allocation_model(f)
+        for toml_path in get_testmodels()
+            model_name = basename(dirname(toml_path))
+            if startswith(model_name, "invalid_") || startswith(model_name, "precompile_workload")
+                continue
+            end
+            Ribasim.Config(toml_path).experimental.allocation || continue
+
+            model = with_logger(NullLogger()) do
+                model = Ribasim.Model(toml_path)
+                BMI.update_until(model, 86400.0)
+                model
+            end
+            (; p, u, t) = model.integrator
+            f(model_name, p, u, t, p.p_independent.allocation.allocation_models)
+        end
+        return nothing
+    end
+
+    export column_and_row_maps, block_of, foreach_allocation_model
+end
+
+@testitem "Allocation LP pattern equals the JuMP problem" setup = [AllocationLPOracle] begin
+    import JuMP
+    using SparseArrays: findnz, rowvals
+
     failure_reasons = String[]
     n_subnetworks = Ref(0)
     used_column_blocks = Set{Symbol}()
-    used_row_blocks = Set{Symbol}()
 
-    for toml_path in get_testmodels()
-        model_name = basename(dirname(toml_path))
-        if startswith(model_name, "invalid_") || startswith(model_name, "precompile_workload")
-            continue
-        end
-        Ribasim.Config(toml_path).experimental.allocation || continue
-
-        model = with_logger(NullLogger()) do
-            model = Ribasim.Model(toml_path)
-            BMI.update_until(model, 86400.0)
-            model
-        end
-        p_independent = model.integrator.p.p_independent
-
-        for allocation_model in p_independent.allocation.allocation_models
+    AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
+        for allocation_model in allocation_models
             n_subnetworks[] += 1
             label = "$model_name subnetwork $(allocation_model.subnetwork_id)"
             # Compare the problem without what the objectives added to it
             Ribasim.release_objectives!(allocation_model)
             (; problem) = allocation_model
-            lp = Ribasim.AllocationLP(allocation_model, p_independent)
+            lp = Ribasim.AllocationLP(allocation_model, p.p_independent)
             data = JuMP.lp_matrix_data(problem)
 
             # Every row and column of the LP is one of the JuMP problem, and the other way around
-            column_of_variable = Dict(v => i for (i, v) in enumerate(data.variables))
-            row_of_constraint = Dict(c => i for (i, c) in enumerate(data.affine_constraints))
-            column_map = Dict{Int, Int}()
-            row_map = Dict{Int, Int}()
-            for block in keys(Ribasim.ALLOCATION_LP_COLUMNS), key in lp.column_keys[block]
-                variable = jump_variable(problem, block, key)
-                column_map[Ribasim.allocation_lp_column(lp, block, key)] = column_of_variable[variable]
-                push!(used_column_blocks, block)
-            end
-            for block in keys(Ribasim.ALLOCATION_LP_ROWS), key in lp.row_keys[block]
-                constraint = access(problem[block], block, key)
-                row_map[Ribasim.allocation_lp_row(lp, block, key)] = row_of_constraint[constraint]
-                push!(used_row_blocks, block)
-            end
-            if length(unique(values(column_map))) != length(data.variables) ||
-                    length(unique(values(row_map))) != length(data.affine_constraints)
-                push!(failure_reasons, "$label: the rows or columns differ in number")
+            column_map, row_map = try
+                AllocationLPOracle.column_and_row_maps(lp, problem, data)
+            catch e
+                push!(failure_reasons, "$label: $(sprint(showerror, e))")
                 continue
+            end
+            for block in keys(Ribasim.ALLOCATION_LP_COLUMNS)
+                isempty(lp.column_keys[block]) || push!(used_column_blocks, block)
             end
 
             # The LP stores every entry of the JuMP problem. It can store more, since an entry
@@ -129,11 +166,95 @@
         end
     end
 
-    @test isempty(failure_reasons)
     foreach(println, failure_reasons)
+    @test isempty(failure_reasons)
     @test n_subnetworks[] > 30
     # The test models exercise all columns
     @test used_column_blocks == Set(keys(Ribasim.ALLOCATION_LP_COLUMNS))
+end
+
+@testitem "Allocation LP values equal the JuMP problem" setup = [AllocationLPOracle] begin
+    import JuMP
+
+    # The values which follow from the solutions of other subnetworks are not set yet
+    is_secondary_network_block(name) = startswith(string(name), "secondary_network")
+
+    "Whether two values are equal, where infinite bounds are equal if they have the same sign"
+    same(a, b) = a == b || isapprox(a, b; rtol = 1.0e-12, atol = 1.0e-12)
+
+    Δt = 86400.0
+    failure_reasons = String[]
+    n_values = Ref(0)
+
+    AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
+        (; p_independent) = p
+        (; allocation) = p_independent
+        foreach(Ribasim.release_objectives!, allocation_models)
+        Ribasim.update_scaling!(p, t, Δt, t)
+        linearization = allocation.flow_linearization[]
+        storage = p.current_basin_properties.current_storage
+        Ribasim.linearize_flows!(linearization, p, storage, u, zero(u), t + Δt)
+
+        # The data transfer of the JuMP problem, up to the solves
+        for allocation_model in allocation_models
+            Ribasim.update_control_states!(allocation_model, p_independent)
+            Ribasim.set_simulation_data!(allocation_model, p, t, Δt, linearization, t)
+            Ribasim.reset_demand_coefficients(allocation_model)
+            Ribasim.set_demands!(allocation_model, p, t, Δt)
+            Ribasim.update_flow_variable_bounds!(allocation_model, p, t, Δt)
+            Ribasim.update_user_demand_flow_bounds!(allocation_model, p, t)
+            Ribasim.update_flow_demand_variable_bounds!(allocation_model, p_independent)
+            Ribasim.normalize_flow_demand_objectives!(allocation_model)
+        end
+
+        for allocation_model in allocation_models
+            label = "$model_name subnetwork $(allocation_model.subnetwork_id)"
+            (; problem) = allocation_model
+            lp = Ribasim.AllocationLP(allocation_model, p_independent)
+            Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
+            data = JuMP.lp_matrix_data(problem)
+            column_map, row_map = AllocationLPOracle.column_and_row_maps(lp, problem, data)
+            (; column_axes, row_axes) = lp
+
+            function check(what, new, old)
+                n_values[] += 1
+                same(new, old) || push!(failure_reasons, "$label: $what is $new, not $old")
+            end
+
+            for (column, old_column) in column_map
+                block = AllocationLPOracle.block_of(column_axes, column)
+                is_secondary_network_block(block) && continue
+                key = lp.column_keys[block][column - first(column_axes[block]) + 1]
+                check("lower bound of $block $key", lp.col_lower[column], data.x_lower[old_column])
+                check("upper bound of $block $key", lp.col_upper[column], data.x_upper[old_column])
+            end
+            for (row, old_row) in row_map
+                block = AllocationLPOracle.block_of(row_axes, row)
+                is_secondary_network_block(block) && continue
+                key = lp.row_keys[block][row - first(row_axes[block]) + 1]
+                check("lower bound of row $block $key", lp.row_lower[row], data.b_lower[old_row])
+                check("upper bound of row $block $key", lp.row_upper[row], data.b_upper[old_row])
+            end
+
+            # The coefficients, where the JuMP problem has no entry if the coefficient is zero
+            rows, columns, values = Ribasim.findnz(lp.A)
+            for (row, column, value) in zip(rows, columns, values)
+                row_block = AllocationLPOracle.block_of(row_axes, row)
+                column_block = AllocationLPOracle.block_of(column_axes, column)
+                (is_secondary_network_block(row_block) || is_secondary_network_block(column_block)) &&
+                    continue
+                check(
+                    "coefficient of $column_block in row $row_block",
+                    value,
+                    data.A[row_map[row], column_map[column]],
+                )
+            end
+        end
+    end
+
+    foreach(println, first(failure_reasons, 30))
+    @test isempty(failure_reasons)
+    @test n_values[] > 1000
 end
 
 @testitem "Allocation LP has an empty block for what a subnetwork doesn't have" begin
