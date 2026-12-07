@@ -857,10 +857,29 @@ function add_allocation_lp_linearized_connector_node!(
 end
 
 """
-The flow-level relations of the connector nodes, in the state in which the control constraints
-of the JuMP formulation currently are: the nodes which are not controlled by allocation have a
-linearized flow-level relation, those which are controlled have a capacity bound (only
-TabulatedRatingCurve) and a flow change variable.
+Whether the Basins that the flow of a connector node depends on are in the subnetwork. A node on the
+edge of a subnetwork, like an inlet of a secondary network, can only be controlled by allocation,
+since its linearized flow-level relation needs the storage of a Basin in another subnetwork.
+"""
+function allocation_lp_has_basins(
+        builder::AllocationLPBuilder,
+        node::AbstractParameterNode,
+        node_id::NodeID,
+    )::Bool
+    basin_positions =
+        builder.column_position[allocation_lp_block_index(AllocationLPColumn.basin_storage_change)]
+    for basin_id in (node.inflow_link[node_id.idx].link[1], node.downstream_level_id[node_id.idx])
+        basin_id.is_basin && !haskey(basin_positions, AllocationLPKey(basin_id)) && return false
+    end
+    return true
+end
+
+"""
+The flow-level relations of the connector nodes. A Pump, Outlet or TabulatedRatingCurve can be
+switched between control by allocation and its linearized flow-level relation by a control state,
+so it gets the rows of both: the linearized flow-level relation, and for a TabulatedRatingCurve the
+capacity bound. The rows of the state that doesn't hold are free, see
+`set_allocation_lp_control_states!`, so the pattern of the LP doesn't depend on the control states.
 """
 function add_allocation_lp_connectors!(
         builder::AllocationLPBuilder,
@@ -882,8 +901,6 @@ function add_allocation_lp_connectors!(
     # and Manning resistance can't be controlled by allocation.
     connector!(block, node, node_ids) =
         add_allocation_lp_linearized_connector_node!(builder, block, node, node_ids)
-    not_allocation_controlled(node, node_ids) =
-        filter(id -> !node.allocation_controlled[id.idx], node_ids)
     connector!(
         AllocationLPRow.linear_resistance_constraint,
         linear_resistance,
@@ -894,24 +911,23 @@ function add_allocation_lp_connectors!(
         manning_resistance,
         manning_resistance_ids_subnetwork,
     )
+    with_basins(node, node_ids) = filter(id -> allocation_lp_has_basins(builder, node, id), node_ids)
     connector!(
         AllocationLPRow.tabulated_rating_curve_constraint,
         tabulated_rating_curve,
-        not_allocation_controlled(tabulated_rating_curve, tabulated_rating_curve_ids_subnetwork),
+        with_basins(tabulated_rating_curve, tabulated_rating_curve_ids_subnetwork),
     )
-    connector!(
-        AllocationLPRow.pump_constraint,
-        pump,
-        not_allocation_controlled(pump, pump_ids_subnetwork),
-    )
-    connector!(
-        AllocationLPRow.outlet_constraint,
-        outlet,
-        not_allocation_controlled(outlet, outlet_ids_subnetwork),
-    )
+    connector!(AllocationLPRow.pump_constraint, pump, with_basins(pump, pump_ids_subnetwork))
+    connector!(AllocationLPRow.outlet_constraint, outlet, with_basins(outlet, outlet_ids_subnetwork))
 
-    # Q + slack = capacity(h_a) + ∂q/∂S_a ΔS_a
-    ids = filter(id -> tabulated_rating_curve.allocation_controlled[id.idx], tabulated_rating_curve_ids_subnetwork)
+    # Q + slack = capacity(h_a) + ∂q/∂S_a ΔS_a, for a TabulatedRatingCurve controlled by allocation.
+    # This needs the upstream Basin, if any, to be in the subnetwork.
+    basin_positions =
+        builder.column_position[allocation_lp_block_index(AllocationLPColumn.basin_storage_change)]
+    ids = filter(tabulated_rating_curve_ids_subnetwork) do id
+        upstream_id = tabulated_rating_curve.inflow_link[id.idx].link[1]
+        upstream_id.type != NodeType.Basin || haskey(basin_positions, AllocationLPKey(upstream_id))
+    end
     add_allocation_lp_columns!(builder, AllocationLPColumn.tabulated_rating_curve_capacity_slack, ids)
     add_allocation_lp_rows!(builder, AllocationLPRow.tabulated_rating_curve_capacity_constraint, ids)
     for node_id in ids
@@ -1299,25 +1315,20 @@ function add_allocation_lp_demand_objectives!(
 end
 
 """
-The change of the flow through the allocation controlled nodes since the previous allocation
-timestep: `flow_change - slack - sign Q = -sign previous_flow` for sign ±1.
+The change of the flow through the nodes that can be controlled by allocation since the previous
+allocation timestep: `flow_change - slack - sign Q = -sign previous_flow` for sign ±1. These rows are
+free for a node that is not controlled by allocation, see `set_allocation_lp_control_states!`.
 """
 function add_allocation_lp_flow_change!(
         builder::AllocationLPBuilder,
         allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; node_ids_in_subnetwork) = allocation_model
-    (; pump, outlet, tabulated_rating_curve, graph) = p_independent
-
-    node_ids = NodeID[]
-    for (node, ids) in (
-            (pump, node_ids_in_subnetwork.pump_ids_subnetwork),
-            (outlet, node_ids_in_subnetwork.outlet_ids_subnetwork),
-            (tabulated_rating_curve, node_ids_in_subnetwork.tabulated_rating_curve_ids_subnetwork),
-        )
-        append!(node_ids, filter(id -> node.allocation_controlled[id.idx], ids))
-    end
+    (; pump_ids_subnetwork, outlet_ids_subnetwork, tabulated_rating_curve_ids_subnetwork) =
+        allocation_model.node_ids_in_subnetwork
+    (; graph) = p_independent
+    node_ids =
+        vcat(pump_ids_subnetwork, outlet_ids_subnetwork, tabulated_rating_curve_ids_subnetwork)
 
     for block in (AllocationLPColumn.flow_change, AllocationLPColumn.flow_change_slack_negative, AllocationLPColumn.flow_change_slack_positive)
         add_allocation_lp_columns!(builder, block, node_ids)
@@ -1406,16 +1417,14 @@ function add_allocation_lp_objectives!(
         terms = [(AllocationLPColumn.flow, link) => cost for (link, cost) in route_priority_costs],
     )
 
-    # Stay close to the flows of the previous allocation step. The weights increase slightly over
-    # the nodes, so that this stage itself has a unique solution, see `add_flow_change!`.
-    flow_change_ids = allocation_lp_keys(builder, AllocationLPColumn.flow_change)
-    n = length(flow_change_ids)
+    # Stay close to the flows of the previous allocation step, through the nodes that are controlled
+    # by allocation. The weights depend on which nodes these are, see `set_allocation_lp_control_states!`.
     add_allocation_lp_stage!(
         builder;
         type = AllocationObjectiveType.flow_change,
         terms = [
-            (AllocationLPColumn.flow_change, node_id) => 1.0 + FLOW_CHANGE_WEIGHT_SPREAD * (i - 1) / max(n - 1, 1) for
-                (i, node_id) in enumerate(flow_change_ids)
+            (AllocationLPColumn.flow_change, key) => 0.0 for
+                key in allocation_lp_keys(builder, AllocationLPColumn.flow_change)
         ],
     )
     return nothing
