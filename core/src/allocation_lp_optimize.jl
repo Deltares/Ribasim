@@ -240,7 +240,7 @@ function collect_allocation_lp_secondary_network_demand!(
     for link in primary_network_connections
         demand_of_previous_priority =
             demand_priority_idx > 1 ? secondary_network_demand[link][demand_priority_idx - 1] : 0.0
-        flow = lp.col_value[allocation_lp_column(lp, :flow, link)]
+        flow = lp.col_value[allocation_lp_column(lp, AllocationLPColumn.flow, link)]
         secondary_network_demand[link][demand_priority_idx] = flow - demand_of_previous_priority
     end
     return nothing
