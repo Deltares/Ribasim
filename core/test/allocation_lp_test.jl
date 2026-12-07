@@ -599,3 +599,117 @@ end
     @test isempty(failure_reasons)
     @test n_compared[] > 100
 end
+
+@testitem "Allocation LPs of all subnetworks optimize like JuMP" setup = [AllocationLPOracle] begin
+    using Ribasim:
+        release_objectives!, update_scaling!, linearize_flows!, get_secondary_networks,
+        get_primary_network, has_primary_network, is_primary_network, update_control_states!,
+        set_simulation_data!, reset_demand_coefficients, set_demands!,
+        update_flow_variable_bounds!, update_user_demand_flow_bounds!,
+        update_flow_demand_variable_bounds!, normalize_flow_demand_objectives!,
+        preprocess_demand_collection!, optimize_multi_objective!, set_secondary_network_demands!,
+        allocate_flows_to_subnetwork
+
+    "`update_allocation!` with the JuMP problems, up to reading the results"
+    function jump_allocation_step!(p, u, t, Δt)
+        (; p_independent) = p
+        (; allocation) = p_independent
+        (; allocation_models, primary_network_connections, demand_priorities_all, config) =
+            allocation
+        foreach(release_objectives!, allocation_models)
+        update_scaling!(p, t, Δt, t)
+        linearization = allocation.flow_linearization[]
+        storage = p.current_basin_properties.current_storage
+        linearize_flows!(linearization, p, storage, u, zero(u), t + Δt)
+
+        function set_values!(allocation_model)
+            set_demands!(allocation_model, p, t, Δt)
+            update_flow_variable_bounds!(allocation_model, p, t, Δt)
+            update_user_demand_flow_bounds!(allocation_model, p, t)
+            update_flow_demand_variable_bounds!(allocation_model, p_independent)
+            normalize_flow_demand_objectives!(allocation_model)
+        end
+        for secondary_network in get_secondary_networks(allocation_models)
+            update_control_states!(secondary_network, p_independent)
+            set_simulation_data!(secondary_network, p, t, Δt, linearization, t)
+            reset_demand_coefficients(secondary_network)
+            set_values!(secondary_network)
+        end
+        if has_primary_network(allocation)
+            primary_network = get_primary_network(allocation_models)
+            update_control_states!(primary_network, p_independent)
+            set_simulation_data!(primary_network, p, t, Δt, linearization, t)
+            reset_demand_coefficients(primary_network)
+            for secondary_network in
+                sort(get_secondary_networks(allocation_models); by = x -> x.subnetwork_id)
+                preprocess_demand_collection!(secondary_network, p_independent)
+                optimize_multi_objective!(
+                    secondary_network,
+                    config,
+                    t,
+                    primary_network_connections[secondary_network.subnetwork_id],
+                )
+                set_secondary_network_demands!(primary_network, secondary_network, demand_priorities_all)
+                release_objectives!(secondary_network)
+            end
+            set_values!(primary_network)
+        end
+        for allocation_model in allocation_models
+            optimize_multi_objective!(allocation_model, config, t)
+            if is_primary_network(allocation_model.subnetwork_id)
+                allocate_flows_to_subnetwork(allocation_models, primary_network_connections)
+            end
+        end
+        return linearization
+    end
+
+    Δt = 86400.0
+    failure_reasons = String[]
+    n_compared = Ref(0)
+    n_secondary_networks = Ref(0)
+
+    AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
+        linearization = jump_allocation_step!(p, u, t, Δt)
+        jump_values = [
+            [value for (_, value) in allocation_model.retained_objectives] for
+                allocation_model in allocation_models
+        ]
+        jump_demands = [deepcopy(model.secondary_network_demand) for model in allocation_models]
+
+        allocation_lps = Ribasim.AllocationLPs(p.p_independent)
+        status, failed_subnetwork, failed_stage =
+            Ribasim.optimize_allocation_lps!(allocation_lps, p, t, Δt, linearization, t)
+        if !Ribasim.allocation_lp_is_optimal(status)
+            push!(failure_reasons, "$model_name: subnetwork $failed_subnetwork stage $failed_stage ends with status $status")
+            return
+        end
+
+        for (i, (lp, allocation_model)) in enumerate(zip(allocation_lps.lps, allocation_models))
+            label = "$model_name subnetwork $(allocation_model.subnetwork_id)"
+            # The optimal value of every retained stage of the final solve
+            lp_values = [lp.stage_values[stage_idx] for stage_idx in lp.retained_stages]
+            if length(lp_values) != length(jump_values[i])
+                push!(failure_reasons, "$label: $(length(lp_values)) retained stages, not $(length(jump_values[i]))")
+                continue
+            end
+            for (k, (lp_value, jump_value)) in enumerate(zip(lp_values, jump_values[i]))
+                n_compared[] += 1
+                isapprox(lp_value, jump_value; atol = 1.0e-6 * max(1.0, abs(jump_value))) ||
+                    push!(failure_reasons, "$label retained stage $k: value $lp_value, not $jump_value")
+            end
+            # The demands that a secondary network asks from the primary network
+            is_primary_network(allocation_model.subnetwork_id) && continue
+            for (link, demands) in allocation_model.secondary_network_demand
+                n_secondary_networks[] += 1
+                isapprox(demands, jump_demands[i][link]; atol = 1.0e-6 * max(1.0, maximum(abs, demands))) ||
+                    push!(failure_reasons, "$label: demands $demands of $link, not $(jump_demands[i][link])")
+            end
+        end
+    end
+
+    foreach(println, first(failure_reasons, 30))
+    @test isempty(failure_reasons)
+    @test n_compared[] > 100
+    # The models with secondary networks are compared too
+    @test n_secondary_networks[] > 0
+end
