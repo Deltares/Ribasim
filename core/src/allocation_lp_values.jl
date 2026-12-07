@@ -199,7 +199,7 @@ function set_allocation_lp_simulation_data!(
 
         # No upper bound: Basin profiles extrapolate above their top
         set_allocation_lp_bounds!(
-            lp, (:basin_storage_change, basin_id), -storage_now / scaling.storage, Inf
+            lp, (AllocationLPColumn.basin_storage_change, basin_id), -storage_now / scaling.storage, Inf
         )
 
         A = get_area_from_storage(basin, idx, storage_now)
@@ -217,22 +217,22 @@ function set_allocation_lp_simulation_data!(
         ) * Δt_allocation
 
         # The semi-implicit discretization of the water balance, see `add_conservation!`
-        row = (:volume_conservation, basin_id)
+        row = (AllocationLPRow.volume_conservation, basin_id)
         for other_id in basin.inflow_ids[idx]
             set_allocation_lp_coefficient!(
-                lp, row, (:flow, (other_id, basin_id)), -Δt_flow_storage_ratio
+                lp, row, (AllocationLPColumn.flow, (other_id, basin_id)), -Δt_flow_storage_ratio
             )
         end
         for other_id in basin.outflow_ids[idx]
             set_allocation_lp_coefficient!(
-                lp, row, (:flow, (basin_id, other_id)), Δt_flow_storage_ratio
+                lp, row, (AllocationLPColumn.flow, (basin_id, other_id)), Δt_flow_storage_ratio
             )
         end
         set_allocation_lp_rhs!(lp, row, explicit_positive_forcing_volume[basin_id] / scaling.storage)
         set_allocation_lp_coefficient!(
             lp,
             row,
-            (:low_storage_factor, basin_id),
+            (AllocationLPColumn.low_storage_factor, basin_id),
             implicit_negative_forcing_volume[basin_id] / scaling.storage,
         )
     end
@@ -250,7 +250,7 @@ function set_allocation_lp_simulation_data!(
     for node_id in node_ids_in_subnetwork.flow_boundary_ids_subnetwork
         flow_rate = boundary_flow_rate(flow_boundary, node_id.idx, t) / scaling.flow
         link = flow_boundary.outflow_link[node_id.idx].link
-        set_allocation_lp_bounds!(lp, (:flow, link), flow_rate, flow_rate)
+        set_allocation_lp_bounds!(lp, (AllocationLPColumn.flow, link), flow_rate, flow_rate)
     end
     return nothing
 end
@@ -270,13 +270,14 @@ function set_allocation_lp_linearized_connectors!(
     (; scaling) = allocation_model
 
     for block in (
-            :linear_resistance_constraint,
-            :manning_resistance_constraint,
-            :tabulated_rating_curve_constraint,
-            :pump_constraint,
-            :outlet_constraint,
+            AllocationLPRow.linear_resistance_constraint,
+            AllocationLPRow.manning_resistance_constraint,
+            AllocationLPRow.tabulated_rating_curve_constraint,
+            AllocationLPRow.pump_constraint,
+            AllocationLPRow.outlet_constraint,
         )
-        for node_id in getfield(lp.row_keys, block)
+        for key in allocation_lp_keys(lp, block)
+            node_id = key.node
             flow_idx = flow_ranges.horizontal[node_type_map[node_id.type]][node_id.idx]
             row = (block, node_id)
             upstream_id = inflow_id[flow_idx]
@@ -290,11 +291,11 @@ function set_allocation_lp_linearized_connectors!(
             relevant_id = q0_node > 0 ? upstream_id : downstream_id
             for basin_id in (upstream_id, downstream_id)
                 basin_id.is_basin || continue
-                set_allocation_lp_coefficient!(lp, row, (:low_storage_factor, basin_id), 0.0)
+                set_allocation_lp_coefficient!(lp, row, (AllocationLPColumn.low_storage_factor, basin_id), 0.0)
             end
             if relevant_id.is_basin
                 set_allocation_lp_coefficient!(
-                    lp, row, (:low_storage_factor, relevant_id), -q0_node / scaling.flow
+                    lp, row, (AllocationLPColumn.low_storage_factor, relevant_id), -q0_node / scaling.flow
                 )
                 set_allocation_lp_rhs!(lp, row, 0.0)
             else
@@ -321,7 +322,7 @@ function set_allocation_lp_storage_derivative!(
         scaling::ScalingFactors,
     )::Nothing
     set_allocation_lp_coefficient!(
-        lp, row, (:basin_storage_change, basin_id), -∂q_∂s * scaling.storage / scaling.flow
+        lp, row, (AllocationLPColumn.basin_storage_change, basin_id), -∂q_∂s * scaling.storage / scaling.flow
     )
     return nothing
 end
@@ -340,8 +341,9 @@ function set_allocation_lp_simulation_data!(
     (; scaling) = allocation_model
     (; interpolations, current_interpolation_index) = tabulated_rating_curve
 
-    for node_id in lp.row_keys.tabulated_rating_curve_capacity_constraint
-        row = (:tabulated_rating_curve_capacity_constraint, node_id)
+    for key in allocation_lp_keys(lp, AllocationLPRow.tabulated_rating_curve_capacity_constraint)
+        node_id = key.node
+        row = (AllocationLPRow.tabulated_rating_curve_capacity_constraint, node_id)
         inflow_id = tabulated_rating_curve.inflow_link[node_id.idx].link[1]
         h_a = get_level(NaN, p, inflow_id, t_level)
         qh = interpolations[current_interpolation_index[node_id.idx](t_level)]
@@ -373,26 +375,28 @@ function set_allocation_lp_simulation_data!(
 
     # The return factor is a rate, at the start of the time step.
     # The return-flow constraint is: return_flow = return_factor * Σ inflow
-    for node_id in lp.row_keys.user_demand_return_flow
+    for key in allocation_lp_keys(lp, AllocationLPRow.user_demand_return_flow)
+        node_id = key.node
         return_factor = user_demand.return_factor[node_id.idx](t)
         for link_metadata in inflow_links[node_id.idx]
             set_allocation_lp_coefficient!(
                 lp,
-                (:user_demand_return_flow, node_id),
-                (:flow, link_metadata.link),
+                (AllocationLPRow.user_demand_return_flow, node_id),
+                (AllocationLPColumn.flow, link_metadata.link),
                 -return_factor,
             )
         end
     end
 
     # The return flow into a Junction node is the total return flow
-    for link in lp.row_keys.user_demand_return_flow_junction
+    for key in allocation_lp_keys(lp, AllocationLPRow.user_demand_return_flow_junction)
+        link = allocation_lp_link(key)
         return_factor = user_demand.return_factor[link[1].idx](t)
         for link_metadata in inflow_links[link[1].idx]
             set_allocation_lp_coefficient!(
                 lp,
-                (:user_demand_return_flow_junction, link),
-                (:flow, link_metadata.link),
+                (AllocationLPRow.user_demand_return_flow_junction, link),
+                (AllocationLPColumn.flow, link_metadata.link),
                 -return_factor,
             )
         end
@@ -413,7 +417,8 @@ function set_allocation_lp_flow_change_rhs!(
     (; scaling) = allocation_model
     (; pump, outlet, tabulated_rating_curve) = p_independent
 
-    for (node_id, sign) in lp.row_keys.flow_change_constraint
+    for key in allocation_lp_keys(lp, AllocationLPRow.flow_change_constraint)
+        node_id, sign = key.node, key.index
         node = if node_id.type == NodeType.Pump
             pump
         elseif node_id.type == NodeType.Outlet
@@ -423,7 +428,7 @@ function set_allocation_lp_flow_change_rhs!(
         end
         previous_flow = node.flow_rate[node_id.idx] / scaling.flow
         # flow_change - slack - sign * flow == -sign * previous_flow
-        set_allocation_lp_rhs!(lp, (:flow_change_constraint, (node_id, sign)), -sign * previous_flow)
+        set_allocation_lp_rhs!(lp, (AllocationLPRow.flow_change_constraint, (node_id, sign)), -sign * previous_flow)
     end
     return nothing
 end
@@ -448,15 +453,15 @@ function set_allocation_lp_demands!(
         if type == AllocationObjectiveType.demand_flow
             set_allocation_lp_coefficient!(
                 lp,
-                (:average_flow_unit_error_constraint, demand_priority),
-                (:average_flow_unit_error, demand_priority),
+                (AllocationLPRow.average_flow_unit_error_constraint, demand_priority),
+                (AllocationLPColumn.average_flow_unit_error, demand_priority),
                 0.0,
             )
         elseif type == AllocationObjectiveType.demand_storage
             for side in (:lower, :upper)
                 set_allocation_lp_coefficient!(
                     lp,
-                    (:average_storage_unit_error_constraint, (demand_priority, side)),
+                    (AllocationLPRow.average_storage_unit_error_constraint, (demand_priority, side)),
                     (allocation_lp_level_blocks(side).average, demand_priority),
                     0.0,
                 )
@@ -469,7 +474,7 @@ function set_allocation_lp_demands!(
         allocation_model,
         user_demand,
         node_ids_in_subnetwork.user_demand_ids_subnetwork,
-        :user_demand,
+        ALLOCATION_LP_FLOW_DEMAND_BLOCKS[1],
         p,
         t,
     )
@@ -478,7 +483,7 @@ function set_allocation_lp_demands!(
         allocation_model,
         flow_demand,
         node_ids_in_subnetwork.flow_demand_ids_subnetwork,
-        :flow_demand,
+        ALLOCATION_LP_FLOW_DEMAND_BLOCKS[2],
         p,
         t,
     )
@@ -491,7 +496,7 @@ function set_allocation_lp_demands!(
         allocation_model::AllocationModel,
         node::Union{UserDemand, FlowDemand},
         demand_node_ids_subnetwork::Vector{NodeID},
-        name::Symbol,
+        blocks::NamedTuple,
         p::Parameters,
         t::Float64,
     )::Nothing
@@ -500,9 +505,9 @@ function set_allocation_lp_demands!(
     (; objectives, scaling) = allocation_model
     is_flow_demand = (node isa FlowDemand)
 
-    allocated_block = Symbol("$(name)_allocated")
-    error_block = Symbol("$(name)_error_first")
-    row_block = Symbol("$(name)_relative_error_constraint")
+    allocated_block = blocks.allocated
+    error_block = blocks.error_first
+    row_block = blocks.relative_error_constraint
 
     for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
         any(
@@ -539,10 +544,10 @@ function set_allocation_lp_demands!(
             set_allocation_lp_rhs!(lp, row, d)
 
             # The definition of the average relative flow unit error
-            average_row = (:average_flow_unit_error_constraint, demand_priority)
+            average_row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
             set_allocation_lp_coefficient!(lp, average_row, (error_block, key), -d)
             add_to_allocation_lp_coefficient!(
-                lp, average_row, (:average_flow_unit_error, demand_priority), d
+                lp, average_row, (AllocationLPColumn.average_flow_unit_error, demand_priority), d
             )
         end
     end
@@ -619,7 +624,7 @@ function set_allocation_lp_demands!(
         for side in (:lower, :upper)
             set_allocation_lp_coefficient!(
                 lp,
-                (:average_storage_unit_error_constraint, (demand_priority, side)),
+                (AllocationLPRow.average_storage_unit_error_constraint, (demand_priority, side)),
                 (allocation_lp_level_blocks(side).average, demand_priority),
                 Float64(count),
             )
@@ -668,14 +673,14 @@ function set_allocation_lp_demands!(
             # Set current and starting storage in error constraints
             set_allocation_lp_storage_error_rhs!(
                 lp,
-                (:storage_constraint_lower, key),
-                (:storage_slack_lower, key),
+                (AllocationLPRow.storage_constraint_lower, key),
+                (AllocationLPColumn.storage_slack_lower, key),
                 (target_storage_min - storage_now) / scaling.storage,
             )
             set_allocation_lp_storage_error_rhs!(
                 lp,
-                (:storage_constraint_upper, key),
-                (:storage_slack_upper, key),
+                (AllocationLPRow.storage_constraint_upper, key),
+                (AllocationLPColumn.storage_slack_upper, key),
                 (storage_now - target_storage_max) / scaling.storage,
             )
 
@@ -685,7 +690,7 @@ function set_allocation_lp_demands!(
             for side in (:lower, :upper)
                 set_allocation_lp_coefficient!(
                     lp,
-                    (:level_demand_fairness_error_constraint, (basin_id, demand_priority, side)),
+                    (AllocationLPRow.level_demand_fairness_error_constraint, (basin_id, demand_priority, side)),
                     (allocation_lp_level_blocks(side).error_first, key),
                     -A_scale / A,
                 )
@@ -721,7 +726,7 @@ function update_allocation_lp_flow_bounds!(
         end
         lower ≤ upper || error("Empty flow capacity interval [$lower, $upper] for $flow_link.")
 
-        set_allocation_lp_bounds!(lp, (:flow, flow_link), lower / scaling.flow, upper / scaling.flow)
+        set_allocation_lp_bounds!(lp, (AllocationLPColumn.flow, flow_link), lower / scaling.flow, upper / scaling.flow)
     end
     return nothing
 end
@@ -740,7 +745,7 @@ function update_allocation_lp_user_demand_flow_bounds!(
     for node_id in user_demand_ids_subnetwork
         total_demand = 0.0
         for demand_priority in DemandPriorityIterator(node_id, p_independent)
-            _, upper = get_allocation_lp_bounds(lp, (:user_demand_allocated, (node_id, demand_priority)))
+            _, upper = get_allocation_lp_bounds(lp, (AllocationLPColumn.user_demand_allocated, (node_id, demand_priority)))
             total_demand += upper
         end
         min_level = user_demand.min_level[node_id.idx]
@@ -766,11 +771,11 @@ function update_allocation_lp_user_demand_flow_bounds!(
                 )
             end
             set_allocation_lp_bounds!(
-                lp, (:flow, link_metadata.link), 0.0, total_demand * f_reduction
+                lp, (AllocationLPColumn.flow, link_metadata.link), 0.0, total_demand * f_reduction
             )
         end
         outflow_link = user_demand.outflow_link[node_id.idx].link
-        set_allocation_lp_bounds!(lp, (:flow, outflow_link), 0.0, total_demand)
+        set_allocation_lp_bounds!(lp, (AllocationLPColumn.flow, outflow_link), 0.0, total_demand)
     end
     return nothing
 end
@@ -785,18 +790,18 @@ function update_allocation_lp_flow_demand_bounds!(
 
     for node_id in node_ids_subnetwork_with_flow_demand
         flow_lower_bound, flow_upper_bound =
-            get_allocation_lp_bounds(lp, (:flow, inflow_link(graph, node_id).link))
+            get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, inflow_link(graph, node_id).link))
         earliest_priority = first(DemandPriorityIterator(node_id, p_independent))
 
         # Flow through a node with a flow demand can still be negative, so allow the allocated
         # amount for the earliest priority to account for this.
-        allocated = (:flow_demand_allocated, (node_id, earliest_priority))
+        allocated = (AllocationLPColumn.flow_demand_allocated, (node_id, earliest_priority))
         _, allocated_upper = get_allocation_lp_bounds(lp, allocated)
         set_allocation_lp_bounds!(
             lp, allocated, isfinite(flow_lower_bound) ? min(0.0, flow_lower_bound) : -Inf, allocated_upper
         )
 
-        extra = (:flow_demand_extra, node_id)
+        extra = (AllocationLPColumn.flow_demand_extra, node_id)
         set_allocation_lp_bounds!(
             lp, extra, 0.0, isfinite(flow_upper_bound) ? max(0.0, flow_upper_bound) : Inf
         )
@@ -817,8 +822,8 @@ function normalize_allocation_lp_flow_demand!(
         (; type, demand_priority) = objective
         type == AllocationObjectiveType.demand_flow || continue
 
-        row = (:average_flow_unit_error_constraint, demand_priority)
-        average = (:average_flow_unit_error, demand_priority)
+        row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
+        average = (AllocationLPColumn.average_flow_unit_error, demand_priority)
         total_demand = get_allocation_lp_coefficient(lp, row, average)
         if iszero(total_demand)
             # Keep the constraint valid when this priority has no current demand.
@@ -827,9 +832,9 @@ function normalize_allocation_lp_flow_demand!(
         end
 
         # The coefficients of the errors in this row are minus the demands
-        for error_block in (:user_demand_error_first, :flow_demand_error_first)
-            for key in getfield(lp.column_keys, error_block)
-                key[2] == demand_priority || continue
+        for error_block in (AllocationLPColumn.user_demand_error_first, AllocationLPColumn.flow_demand_error_first)
+            for key in allocation_lp_keys(lp, error_block)
+                key.demand_priority == demand_priority || continue
                 minus_demand = get_allocation_lp_coefficient(lp, row, (error_block, key))
                 set_allocation_lp_coefficient!(lp, row, (error_block, key), minus_demand / total_demand)
             end

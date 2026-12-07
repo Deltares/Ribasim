@@ -75,13 +75,14 @@
         row_of_constraint = Dict(c => i for (i, c) in enumerate(data.affine_constraints))
         column_map = Dict{Int, Int}()
         row_map = Dict{Int, Int}()
-        for block in keys(Ribasim.ALLOCATION_LP_COLUMNS), key in lp.column_keys[block]
-            variable = jump_variable(problem, block, key)
+        for block in instances(Ribasim.AllocationLPColumn.T), key in Ribasim.allocation_lp_keys(lp, block)
+            variable = jump_variable(problem, Symbol(block), Ribasim.allocation_lp_key_value(key))
             column_map[Ribasim.allocation_lp_column(lp, block, key)] = column_of_variable[variable]
         end
-        for block in keys(Ribasim.ALLOCATION_LP_ROWS), key in lp.row_keys[block]
-            block == :objective_constraint && continue
-            constraint = access(problem[block], block, key)
+        for block in instances(Ribasim.AllocationLPRow.T), key in Ribasim.allocation_lp_keys(lp, block)
+            block == Ribasim.AllocationLPRow.objective_constraint && continue
+            name = Symbol(block)
+            constraint = access(problem[name], name, Ribasim.allocation_lp_key_value(key))
             row_map[Ribasim.allocation_lp_row(lp, block, key)] = row_of_constraint[constraint]
         end
         if length(unique(values(column_map))) != length(data.variables) ||
@@ -106,10 +107,12 @@
             if startswith(model_name, "invalid_") || startswith(model_name, "precompile_workload")
                 continue
             end
-            Ribasim.Config(toml_path).experimental.allocation || continue
+            # Results of its own, since other test items run the same models in parallel
+            config = Ribasim.Config(toml_path; results_dir = mktempdir())
+            config.experimental.allocation || continue
 
             model = with_logger(NullLogger()) do
-                model = Ribasim.Model(toml_path)
+                model = Ribasim.Model(config)
                 BMI.update_until(model, 86400.0)
                 model
             end
@@ -154,24 +157,24 @@
         users = (:senior, :junior, :unused)
         links = [(Ribasim.NodeID(:Basin, i, i), Ribasim.NodeID(:Pump, 10 + i, i)) for i in 1:3]
         builder = Ribasim.AllocationLPBuilder()
-        Ribasim.add_allocation_lp_columns!(builder, :flow, links)
-        Ribasim.add_allocation_lp_rows!(builder, :junction_outflow, links[1:1])
+        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, links)
+        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, links[1:1])
         for link in links
-            Ribasim.add_allocation_lp_entry!(builder, (:junction_outflow, links[1]), (:flow, link), 1.0)
+            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, links[1]), (Ribasim.AllocationLPColumn.flow, link), 1.0)
         end
         for (user, cost, retain) in stages
             Ribasim.add_allocation_lp_stage!(
                 builder;
                 type = Ribasim.AllocationObjectiveType.none,
-                terms = [(:flow, links[findfirst(==(user), users)]) => cost],
+                terms = [(Ribasim.AllocationLPColumn.flow, links[findfirst(==(user), users)]) => cost],
                 retain,
             )
         end
         lp = Ribasim.AllocationLP(builder)
-        row = Ribasim.allocation_lp_row(lp, :junction_outflow, links[1])
+        row = Ribasim.allocation_lp_row(lp, Ribasim.AllocationLPRow.junction_outflow, links[1])
         lp.row_lower[row] = 10.0
         lp.row_upper[row] = 10.0
-        columns = [Ribasim.allocation_lp_column(lp, :flow, link) for link in links]
+        columns = [Ribasim.allocation_lp_column(lp, Ribasim.AllocationLPColumn.flow, link) for link in links]
         lp.col_lower[columns] .= 0.0
         lp.col_upper[columns] .= (6.0, 8.0, unused_upper)
 
@@ -196,7 +199,7 @@ end
 
     failure_reasons = String[]
     n_subnetworks = Ref(0)
-    used_column_blocks = Set{Symbol}()
+    used_column_blocks = Set{Ribasim.AllocationLPColumn.T}()
 
     AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
         for allocation_model in allocation_models
@@ -215,8 +218,8 @@ end
                 push!(failure_reasons, "$label: $(sprint(showerror, e))")
                 continue
             end
-            for block in keys(Ribasim.ALLOCATION_LP_COLUMNS)
-                isempty(lp.column_keys[block]) || push!(used_column_blocks, block)
+            for block in instances(Ribasim.AllocationLPColumn.T)
+                isempty(Ribasim.allocation_lp_keys(lp, block)) || push!(used_column_blocks, block)
             end
 
             # The LP stores every entry of the JuMP problem. It can store more, since an entry
@@ -234,7 +237,8 @@ end
             @test length(lp.a_start0) == size(lp.A, 2)
             @test lp.a_start0 == lp.A.colptr[1:(end - 1)] .- 1
             @test lp.a_index0 == rowvals(lp.A) .- 1
-            @test length(lp.column_keys[:flow]) == length(allocation_model.flow_links_subnetwork)
+            @test length(Ribasim.allocation_lp_keys(lp, Ribasim.AllocationLPColumn.flow)) ==
+                length(allocation_model.flow_links_subnetwork)
         end
     end
 
@@ -242,7 +246,7 @@ end
     @test isempty(failure_reasons)
     @test n_subnetworks[] > 30
     # The test models exercise all columns
-    @test used_column_blocks == Set(keys(Ribasim.ALLOCATION_LP_COLUMNS))
+    @test used_column_blocks == Set(instances(Ribasim.AllocationLPColumn.T))
 end
 
 @testitem "Allocation LP values equal the JuMP problem" setup = [AllocationLPOracle] begin
@@ -279,14 +283,14 @@ end
             for (column, old_column) in column_map
                 block = AllocationLPOracle.block_of(column_axes, column)
                 is_secondary_network_block(block) && continue
-                key = lp.column_keys[block][column - first(column_axes[block]) + 1]
+                key = column - first(column_axes[block]) + 1
                 check("lower bound of $block $key", lp.col_lower[column], data.x_lower[old_column])
                 check("upper bound of $block $key", lp.col_upper[column], data.x_upper[old_column])
             end
             for (row, old_row) in row_map
                 block = AllocationLPOracle.block_of(row_axes, row)
                 is_secondary_network_block(block) && continue
-                key = lp.row_keys[block][row - first(row_axes[block]) + 1]
+                key = row - first(row_axes[block]) + 1
                 check("lower bound of row $block $key", lp.row_lower[row], data.b_lower[old_row])
                 check("upper bound of row $block $key", lp.row_upper[row], data.b_upper[old_row])
             end
@@ -314,29 +318,29 @@ end
 end
 
 @testitem "Allocation LP has an empty block for what a subnetwork doesn't have" begin
-    using Ribasim: AllocationLP, AllocationLPBuilder, ALLOCATION_LP_COLUMNS, ALLOCATION_LP_ROWS
+    using Ribasim: AllocationLP, AllocationLPBuilder, ALLOCATION_LP_COLUMN_NAMES, ALLOCATION_LP_ROW_NAMES
 
     # An LP without entries has all blocks, which are empty, so its type doesn't depend on the model
     lp = AllocationLP(AllocationLPBuilder())
     @test size(lp.A) == (0, 0)
-    @test propertynames(lp.column_axes) == keys(ALLOCATION_LP_COLUMNS)
-    @test propertynames(lp.row_axes) == keys(ALLOCATION_LP_ROWS)
+    @test propertynames(lp.column_axes) == ALLOCATION_LP_COLUMN_NAMES
+    @test propertynames(lp.row_axes) == ALLOCATION_LP_ROW_NAMES
     @test all(isempty, values(lp.column_axes))
 
     # A duplicate entry would be summed by `sparse`, which would silently change the pattern
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
     builder = AllocationLPBuilder()
-    Ribasim.add_allocation_lp_columns!(builder, :flow, [link])
-    Ribasim.add_allocation_lp_rows!(builder, :junction_outflow, [link])
-    Ribasim.add_allocation_lp_entry!(builder, (:junction_outflow, link), (:flow, link), 1.0)
+    Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
+    Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
+    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
     @test AllocationLP(builder).A.nzval == [1.0]
-    Ribasim.add_allocation_lp_entry!(builder, (:junction_outflow, link), (:flow, link), 1.0)
+    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
     @test_throws ErrorException AllocationLP(builder)
 
     # An identifier can only be added once to a block, and an entry needs its row and column
-    @test_throws ErrorException Ribasim.add_allocation_lp_columns!(builder, :flow, [link])
+    @test_throws ErrorException Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
     @test_throws KeyError Ribasim.add_allocation_lp_entry!(
-        AllocationLPBuilder(), (:junction_outflow, link), (:flow, link), 1.0
+        AllocationLPBuilder(), (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0
     )
 end
 
@@ -346,9 +350,9 @@ end
     # min x subject to x = 3
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
     builder = AllocationLPBuilder()
-    Ribasim.add_allocation_lp_columns!(builder, :flow, [link])
-    Ribasim.add_allocation_lp_rows!(builder, :junction_outflow, [link])
-    Ribasim.add_allocation_lp_entry!(builder, (:junction_outflow, link), (:flow, link), 1.0)
+    Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
+    Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
+    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
     lp = AllocationLP(builder)
     lp.row_lower .= 3.0
     lp.row_upper .= 3.0
@@ -389,7 +393,8 @@ end
             (; problem) = allocation_model
             lp = Ribasim.AllocationLP(allocation_model, p.p_independent)
             # The values which follow from the solutions of other subnetworks are not set yet
-            isempty(lp.column_keys.secondary_network_allocated) || continue
+            isempty(Ribasim.allocation_lp_keys(lp, Ribasim.AllocationLPColumn.secondary_network_allocated)) ||
+                continue
             Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
 
             data = JuMP.lp_matrix_data(problem)
@@ -529,7 +534,8 @@ end
             (; problem, objectives) = allocation_model
             lp = Ribasim.AllocationLP(allocation_model, p.p_independent)
             # The values which follow from the solutions of other subnetworks are not set yet
-            isempty(lp.column_keys.secondary_network_allocated) || continue
+            isempty(Ribasim.allocation_lp_keys(lp, Ribasim.AllocationLPColumn.secondary_network_allocated)) ||
+                continue
             Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
 
             data = JuMP.lp_matrix_data(problem)
