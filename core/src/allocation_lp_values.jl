@@ -34,6 +34,28 @@ function set_allocation_lp_values!(
     update_allocation_lp_user_demand_flow_bounds!(lp, allocation_model, p, t)
     update_allocation_lp_flow_demand_bounds!(lp, allocation_model, p.p_independent)
     normalize_allocation_lp_flow_demand!(lp, allocation_model)
+    update_allocation_lp_stage_costs!(lp)
+    return nothing
+end
+
+"""
+Update the costs of the stages of the lexicographic optimization which follow entries of the
+matrix, see `AllocationLPCostSource`.
+"""
+function update_allocation_lp_stage_costs!(lp::AllocationLP)::Nothing
+    entries = nonzeros(lp.A)
+    for stage in lp.stages
+        (; cost_source, coefficients, source_slots) = stage
+        cost_source == AllocationLPCostSource.static && continue
+        for (k, slot) in enumerate(source_slots)
+            value = entries[slot]
+            coefficients[k] = if cost_source == AllocationLPCostSource.minus_entry
+                -value
+            else
+                iszero(value) ? 0.0 : 1.0
+            end
+        end
+    end
     return nothing
 end
 

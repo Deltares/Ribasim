@@ -67,7 +67,8 @@
 
     """
     The index of the column and row in the data of the JuMP problem (`JuMP.lp_matrix_data`) for
-    each column and row of the LP. Throws if the columns or rows of the two differ.
+    each column and row of the LP. Throws if the columns or rows of the two differ. The rows
+    `objective_constraint` are left out, since the JuMP problem only has them during a fallback.
     """
     function column_and_row_maps(lp, problem, data)
         column_of_variable = Dict(v => i for (i, v) in enumerate(data.variables))
@@ -79,6 +80,7 @@
             column_map[Ribasim.allocation_lp_column(lp, block, key)] = column_of_variable[variable]
         end
         for block in keys(Ribasim.ALLOCATION_LP_ROWS), key in lp.row_keys[block]
+            block == :objective_constraint && continue
             constraint = access(problem[block], block, key)
             row_map[Ribasim.allocation_lp_row(lp, block, key)] = row_of_constraint[constraint]
         end
@@ -142,7 +144,50 @@
         return linearization
     end
 
-    export column_and_row_maps, block_of, foreach_allocation_model, replay_jump_values!
+    """
+    A source of 10 supplies a senior user which wants 6, a junior user which wants 8, and what is
+    left goes unused, up to `unused_upper`. `stages` holds `(user, cost, retain)`, where the user is
+    `:senior`, `:junior` or `:unused`. Returns the LP, its columns of the users, and an allocation
+    model to pass on.
+    """
+    function senior_junior_lp(stages; unused_upper = Inf)
+        users = (:senior, :junior, :unused)
+        links = [(Ribasim.NodeID(:Basin, i, i), Ribasim.NodeID(:Pump, 10 + i, i)) for i in 1:3]
+        builder = Ribasim.AllocationLPBuilder()
+        Ribasim.add_allocation_lp_columns!(builder, :flow, links)
+        Ribasim.add_allocation_lp_rows!(builder, :junction_outflow, links[1:1])
+        for link in links
+            Ribasim.add_allocation_lp_entry!(builder, (:junction_outflow, links[1]), (:flow, link), 1.0)
+        end
+        for (user, cost, retain) in stages
+            Ribasim.add_allocation_lp_stage!(
+                builder;
+                type = Ribasim.AllocationObjectiveType.none,
+                terms = [(:flow, links[findfirst(==(user), users)]) => cost],
+                retain,
+            )
+        end
+        lp = Ribasim.AllocationLP(builder)
+        row = Ribasim.allocation_lp_row(lp, :junction_outflow, links[1])
+        lp.row_lower[row] = 10.0
+        lp.row_upper[row] = 10.0
+        columns = [Ribasim.allocation_lp_column(lp, :flow, link) for link in links]
+        lp.col_lower[columns] .= 0.0
+        lp.col_upper[columns] .= (6.0, 8.0, unused_upper)
+
+        allocation_model = Ribasim.AllocationModel(;
+            subnetwork_id = Int32(1),
+            node_ids_in_subnetwork = Ribasim.NodeIDsInSubnetwork(
+                (Ribasim.NodeID[] for _ in 1:14)...
+            ),
+            problem = JuMP.Model(),
+            has_demand_priority = Bool[],
+        )
+        return lp, columns, allocation_model
+    end
+
+    export column_and_row_maps, block_of, foreach_allocation_model, replay_jump_values!,
+        senior_junior_lp
 end
 
 @testitem "Allocation LP pattern equals the JuMP problem" setup = [AllocationLPOracle] begin
@@ -177,7 +222,9 @@ end
             # The LP stores every entry of the JuMP problem. It can store more, since an entry
             # that is zero now can be nonzero later.
             rows, columns, _ = findnz(lp.A)
-            pattern = Set((row_map[i], column_map[j]) for (i, j) in zip(rows, columns))
+            pattern = Set(
+                (row_map[i], column_map[j]) for (i, j) in zip(rows, columns) if haskey(row_map, i)
+            )
             old_rows, old_columns, _ = findnz(data.A)
             missing_entries = setdiff(Set(zip(old_rows, old_columns)), pattern)
             isempty(missing_entries) ||
@@ -247,6 +294,7 @@ end
             # The coefficients, where the JuMP problem has no entry if the coefficient is zero
             rows, columns, values = Ribasim.findnz(lp.A)
             for (row, column, value) in zip(rows, columns, values)
+                haskey(row_map, row) || continue
                 row_block = AllocationLPOracle.block_of(row_axes, row)
                 column_block = AllocationLPOracle.block_of(column_axes, column)
                 (is_secondary_network_block(row_block) || is_secondary_network_block(column_block)) &&
@@ -399,4 +447,149 @@ end
     foreach(println, first(failure_reasons, 30))
     @test isempty(failure_reasons)
     @test n_objectives[] > 50
+end
+
+@testitem "Allocation LP stages are handed over by fixing columns" setup = [AllocationLPOracle] begin
+    using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_fixed_columns!
+
+    lp, (senior, junior, unused), allocation_model = AllocationLPOracle.senior_junior_lp(
+        [
+            # Not retained, so the next stage can take the water back from the junior user
+            (:junior, -1.0, false),
+            (:senior, -1.0, true),
+            (:junior, -1.0, true),
+        ]
+    )
+    status, failed_stage = optimize_allocation_lp!(lp, allocation_model)
+    @test allocation_lp_is_optimal(status)
+    @test failed_stage == 0
+    @test lp.col_value[senior] ≈ 6
+    @test lp.col_value[junior] ≈ 4
+    @test lp.retained_stages == [2, 3]
+
+    # The senior user is fixed at its demand. The junior user is not, since it costs the senior
+    # user nothing. The last stage has no next one, so nothing is fixed for it.
+    @test [column for (column, _, _) in lp.bounds_before_fixing] == [senior]
+    @test (lp.col_lower[senior], lp.col_upper[senior]) == (6, 6)
+    @test (lp.col_lower[junior], lp.col_upper[junior]) == (0, 8)
+
+    release_allocation_lp_fixed_columns!(lp)
+    @test isempty(lp.bounds_before_fixing)
+    @test (lp.col_lower[senior], lp.col_upper[senior]) == (0, 6)
+    @test (lp.col_lower[unused], lp.col_upper[unused]) == (0, Inf)
+end
+
+@testitem "Allocation LP stages are constrained if fixing columns leaves no solution" setup = [AllocationLPOracle] begin
+    using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_stages!
+
+    lp, (senior, junior, unused), allocation_model = AllocationLPOracle.senior_junior_lp(
+        [(:senior, -1.0, true), (:junior, -1.0, true), (:unused, -1.0, true)];
+        unused_upper = 100.0,
+    )
+
+    # As if the senior user was optimized for before, and handed over with a fixed column
+    # which leaves no solution, as numerical errors can cause on large problems
+    push!(lp.retained_stages, 1)
+    lp.stage_values[1] = -6.0
+    push!(lp.columns_to_fix, (unused, 20.0))
+
+    status = @test_logs (:info, r"constraining them instead") match_mode = :any begin
+        first(optimize_allocation_lp!(lp, allocation_model, 2:3))
+    end
+    @test allocation_lp_is_optimal(status)
+
+    # The senior user keeps its 6 and the junior user gets the remaining 4. The next stage is
+    # handed over with a row as well, instead of by fixing columns
+    @test lp.col_value[senior] ≈ 6
+    @test lp.col_value[junior] ≈ 4
+    @test lp.constrained_stages == [1, 2]
+    @test isempty(lp.bounds_before_fixing)
+    @test (lp.col_lower[unused], lp.col_upper[unused]) == (0, 100)
+
+    release_allocation_lp_stages!(lp)
+    @test isempty(lp.constrained_stages)
+    @test isempty(lp.retained_stages)
+    rows = [stage.row for stage in lp.stages]
+    @test all(==(-Inf), lp.row_lower[rows]) && all(==(Inf), lp.row_upper[rows])
+end
+
+@testitem "Allocation LP optimizes the stages like JuMP" setup = [AllocationLPOracle] begin
+    import JuMP
+
+    Δt = 86400.0
+    failure_reasons = String[]
+    n_compared = Ref(0)
+
+    AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
+        linearization = AllocationLPOracle.replay_jump_values!(p, u, t, Δt, allocation_models)
+        (; config) = p.p_independent.allocation
+
+        for allocation_model in allocation_models
+            label = "$model_name subnetwork $(allocation_model.subnetwork_id)"
+            (; problem, objectives) = allocation_model
+            lp = Ribasim.AllocationLP(allocation_model, p.p_independent)
+            # The values which follow from the solutions of other subnetworks are not set yet
+            isempty(lp.column_keys.secondary_network_allocated) || continue
+            Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
+
+            data = JuMP.lp_matrix_data(problem)
+            column_map, _ = AllocationLPOracle.column_and_row_maps(lp, problem, data)
+            new_of_old = Dict(old => new for (new, old) in column_map)
+            new_of_variable =
+                Dict(variable => new_of_old[i] for (i, variable) in enumerate(data.variables))
+
+            # The stages are the expressions of the objectives of the JuMP problem, with the same costs
+            expressions = [
+                (objective, expression, retain) for objective in objectives for
+                    (expression, retain) in zip(objective.expressions, objective.retain_expressions)
+            ]
+            if length(expressions) != length(lp.stages)
+                push!(failure_reasons, "$label: $(length(lp.stages)) stages, not $(length(expressions))")
+                continue
+            end
+            for (stage_idx, (stage, (objective, expression, retain))) in
+                enumerate(zip(lp.stages, expressions))
+                what = "$label stage $stage_idx ($(objective.type))"
+                (stage.type, stage.demand_priority, stage.retain) ==
+                    (objective.type, objective.demand_priority, retain) ||
+                    push!(failure_reasons, "$what: type, priority or retain differ")
+                jump_costs = Dict(
+                    new_of_variable[variable] => cost for (variable, cost) in expression.terms if
+                        !iszero(cost)
+                )
+                lp_costs = Dict(
+                    column => cost for (column, cost) in zip(stage.columns, stage.coefficients) if
+                        !iszero(cost)
+                )
+                (
+                    keys(jump_costs) == keys(lp_costs) &&
+                        all(isapprox(lp_costs[c], jump_costs[c]; rtol = 1.0e-12) for c in keys(lp_costs))
+                ) || push!(failure_reasons, "$what: the costs differ")
+            end
+
+            # The optimal value of every retained stage. These are unique, also if the
+            # solutions differ by ties.
+            Ribasim.optimize_multi_objective!(allocation_model, config, t)
+            jump_values = [value for (_, value) in allocation_model.retained_objectives]
+            status, failed_stage = Ribasim.optimize_allocation_lp!(lp, allocation_model)
+            if !Ribasim.allocation_lp_is_optimal(status)
+                push!(failure_reasons, "$label: stage $failed_stage ends with status $status")
+                continue
+            end
+            lp_values = [lp.stage_values[stage_idx] for stage_idx in lp.retained_stages]
+            if length(lp_values) != length(jump_values)
+                push!(failure_reasons, "$label: $(length(lp_values)) retained stages, not $(length(jump_values))")
+                continue
+            end
+            for (k, (lp_value, jump_value)) in enumerate(zip(lp_values, jump_values))
+                n_compared[] += 1
+                isapprox(lp_value, jump_value; atol = 1.0e-6 * max(1.0, abs(jump_value))) ||
+                    push!(failure_reasons, "$label retained stage $k: value $lp_value, not $jump_value")
+            end
+        end
+    end
+
+    foreach(println, first(failure_reasons, 30))
+    @test isempty(failure_reasons)
+    @test n_compared[] > 100
 end

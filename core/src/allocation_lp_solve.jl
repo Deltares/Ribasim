@@ -38,6 +38,7 @@ function solve_allocation_lp!(
     set_allocation_lp_option!(highs, "primal_feasibility_tolerance", feasibility_tolerance)
     set_allocation_lp_option!(highs, "dual_feasibility_tolerance", feasibility_tolerance)
     set_allocation_lp_option!(highs, "presolve", presolve ? "choose" : "off")
+    lp.feasibility_tolerance[] = feasibility_tolerance
 
     HiGHS.Highs_run(highs.ptr)
     model_status = HiGHS.Highs_getModelStatus(highs.ptr)

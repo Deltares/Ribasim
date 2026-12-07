@@ -91,6 +91,10 @@ const ALLOCATION_LP_ROWS = (
     average_storage_unit_error_constraint = Tuple{Int32, Symbol},
     level_demand_fairness_error_constraint = Tuple{NodeID, Int32, Symbol},
     flow_change_constraint = Tuple{NodeID, Int},
+    # `cᵀx ≤ z*` for a retained stage of the lexicographic optimization, by stage index. These
+    # are free rows unless a stage can't be solved with the previous ones handed over by fixing
+    # columns, see `constrain_allocation_lp_stages!`.
+    objective_constraint = Int,
 )
 
 # Types which only depend on the names and identifier types above
@@ -102,6 +106,36 @@ const AllocationLPColumnPositions = typeof(map(T -> Dict{T, Int}(), ALLOCATION_L
 const AllocationLPRowPositions = typeof(map(T -> Dict{T, Int}(), ALLOCATION_LP_ROWS))
 const AllocationLPColumnVector{T} = CVector{T, Vector{T}, AllocationLPColumnAxes}
 const AllocationLPRowVector{T} = CVector{T, Vector{T}, AllocationLPRowAxes}
+
+"""
+Where the cost of a column in a stage of the lexicographic optimization comes from:
+
+- `static`: the cost is set when the LP is set up
+- `minus_entry`: minus an entry of the matrix, like the weight of a demand error, which is the
+  normalized demand in the row of the average error
+- `nonzero_entry`: 1 if an entry of the matrix is nonzero and 0 otherwise, like the fairness
+  error of a demand, which only counts if the demand is nonzero
+"""
+@enumx AllocationLPCostSource static minus_entry nonzero_entry
+
+"""
+A stage of the lexicographic optimization while the LP is set up, see `AllocationLPStage`. Columns
+and entries are stored as the indices of their blocks and the positions in them, like the entries
+of `AllocationLPBuilder`.
+"""
+@kwdef struct AllocationLPBuilderStage
+    type::AllocationObjectiveType.T
+    demand_priority::Int32 = 0
+    demand_priority_idx::Int = 0
+    retain::Bool = true
+    last_of_objective::Bool = true
+    cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
+    # (column block, position) of the columns with a cost
+    columns::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
+    coefficients::Vector{Float64} = Float64[]
+    # (row block, position, column block, position) of the entry each cost follows, if not static
+    sources::Vector{NTuple{4, Int}} = NTuple{4, Int}[]
+end
 
 """
 Collects the identifiers of the columns and rows of each block, and the entries of the matrix,
@@ -118,6 +152,7 @@ in them. These become row and column indices when the sizes of all blocks are kn
     # (row block, position in row block, column block, position in column block, value)
     entries::Vector{Tuple{Int, Int, Int, Int, Float64}} =
         Tuple{Int, Int, Int, Int, Float64}[]
+    stages::Vector{AllocationLPBuilderStage} = AllocationLPBuilderStage[]
 end
 
 function add_allocation_lp_keys!(
@@ -156,21 +191,102 @@ coefficient is set when the simulation data is transferred.
 """
 function add_allocation_lp_entry!(
         builder::AllocationLPBuilder,
-        (row_block, row_key),
-        (column_block, column_key),
+        row,
+        column,
         value::Float64 = 0.0,
     )::Nothing
     push!(
         builder.entries,
         (
-            Base.fieldindex(AllocationLPRowKeys, row_block),
-            getfield(builder.row_position, row_block)[row_key],
-            Base.fieldindex(AllocationLPColumnKeys, column_block),
-            getfield(builder.column_position, column_block)[column_key],
+            allocation_lp_row_position(builder, row)...,
+            allocation_lp_column_position(builder, column)...,
             value,
         ),
     )
     return nothing
+end
+
+"The index of the block and the position in it of a column, which must have been added"
+function allocation_lp_column_position(
+        builder::AllocationLPBuilder,
+        (block, key),
+    )::Tuple{Int, Int}
+    return Base.fieldindex(AllocationLPColumnKeys, block),
+        getfield(builder.column_position, block)[key]
+end
+
+"The index of the block and the position in it of a row, which must have been added"
+function allocation_lp_row_position(builder::AllocationLPBuilder, (block, key))::Tuple{Int, Int}
+    return Base.fieldindex(AllocationLPRowKeys, block), getfield(builder.row_position, block)[key]
+end
+
+"""
+Add a stage of the lexicographic optimization, with the cost of each column in `terms`, a
+vector of `column => cost`. If the costs are not static, `sources` holds the `(row, column)` of
+the entry of the matrix that each cost follows, see `AllocationLPCostSource`. A retained stage
+gets a row `objective_constraint`, with an entry for each column of the stage.
+"""
+function add_allocation_lp_stage!(
+        builder::AllocationLPBuilder;
+        type::AllocationObjectiveType.T,
+        terms,
+        demand_priority::Int32 = Int32(0),
+        demand_priority_idx::Int = 0,
+        retain::Bool = true,
+        last_of_objective::Bool = true,
+        cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static,
+        sources = (),
+    )::Nothing
+    stage = AllocationLPBuilderStage(;
+        type,
+        demand_priority,
+        demand_priority_idx,
+        retain,
+        last_of_objective,
+        cost_source,
+        columns = [allocation_lp_column_position(builder, column) for (column, _) in terms],
+        coefficients = Float64[cost for (_, cost) in terms],
+        sources = NTuple{4, Int}[
+            (allocation_lp_row_position(builder, row)..., allocation_lp_column_position(builder, column)...)
+                for (row, column) in sources
+        ],
+    )
+    push!(builder.stages, stage)
+
+    if retain
+        stage_idx = length(builder.stages)
+        add_allocation_lp_rows!(builder, :objective_constraint, [stage_idx])
+        for (column, _) in terms
+            add_allocation_lp_entry!(builder, (:objective_constraint, stage_idx), column)
+        end
+    end
+    return nothing
+end
+
+"""
+A stage of the lexicographic optimization: the cost vector of one objective expression, as the
+columns with a cost and their costs. The costs which are not static are updated per allocation
+step from entries of the matrix, see `update_allocation_lp_stage_costs!`.
+
+A retained stage may not be made worse by the next ones, which is done by fixing columns at their
+bounds, or as a fallback by switching on its row `objective_constraint`, see `optimize_allocation_lp!`.
+"""
+@kwdef struct AllocationLPStage
+    type::AllocationObjectiveType.T
+    demand_priority::Int32 = 0
+    demand_priority_idx::Int = 0
+    retain::Bool = true
+    # Whether this is the last expression of its objective
+    last_of_objective::Bool = true
+    cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
+    columns::Vector{Int}
+    coefficients::Vector{Float64}
+    # The index in `nonzeros(A)` of the entry each cost follows, if not static
+    source_slots::Vector{Int} = Int[]
+    # The row `objective_constraint` of a retained stage, otherwise 0, and the index in
+    # `nonzeros(A)` of each column in that row
+    row::Int = 0
+    row_slots::Vector{Int} = Int[]
 end
 
 """
@@ -196,8 +312,8 @@ equal. They are two vectors since that is what HiGHS takes.
     row_axes::AllocationLPRowAxes = allocation_lp_axes(row_keys)
     col_lower::AllocationLPColumnVector{Float64} = allocation_lp_static_col_lower(column_axes)
     col_upper::AllocationLPColumnVector{Float64} = allocation_lp_static_col_upper(column_axes)
-    row_lower::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
-    row_upper::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
+    row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, -Inf)
+    row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, Inf)
     col_cost::AllocationLPColumnVector{Float64} = zero(cvector_from_axes(column_axes))
     # The solution, see `solve_allocation_lp!`
     col_value::AllocationLPColumnVector{Float64} = zero(cvector_from_axes(column_axes))
@@ -205,6 +321,18 @@ equal. They are two vectors since that is what HiGHS takes.
     row_value::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
     row_dual::AllocationLPRowVector{Float64} = zero(cvector_from_axes(row_axes))
     highs::AllocationLPHighs = AllocationLPHighs()
+    # The feasibility tolerance of the latest solve, which a retry loosens
+    feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
+    stages::Vector{AllocationLPStage} = AllocationLPStage[]
+    # The state of the lexicographic optimization, see `optimize_allocation_lp!`: the value of
+    # each stage in the latest solution, the retained stages that were solved, those of which the
+    # row `objective_constraint` is switched on, the columns to fix before the next stage with the
+    # bound to fix them at, and the bounds of the fixed columns before they were fixed
+    stage_values::Vector{Float64} = zeros(length(stages))
+    retained_stages::Vector{Int} = Int[]
+    constrained_stages::Vector{Int} = Int[]
+    columns_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
+    bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = Tuple{Int, Float64, Float64}[]
 end
 
 "The index of a column in the whole LP"
@@ -222,13 +350,15 @@ function allocation_lp_axes(block_keys::NamedTuple)
     return cvector_axes_from_lengths(keys(block_keys), collect(map(length, block_keys)))
 end
 
+"The number of columns or rows before each block"
+allocation_lp_offsets(block_keys::NamedTuple)::Vector{Int} =
+    [first(block_axis) - 1 for block_axis in values(allocation_lp_axes(block_keys))]
+
 "The sparse matrix of the entries of the builder"
 function allocation_lp_matrix(builder::AllocationLPBuilder)::SparseMatrixCSC{Float64, HiGHS.HighsInt}
     (; column_keys, row_keys, entries) = builder
-
-    # The number of columns and rows before each block
-    column_offsets = [first(block_axis) - 1 for block_axis in values(allocation_lp_axes(column_keys))]
-    row_offsets = [first(block_axis) - 1 for block_axis in values(allocation_lp_axes(row_keys))]
+    column_offsets = allocation_lp_offsets(column_keys)
+    row_offsets = allocation_lp_offsets(row_keys)
 
     # The number of entries is known, so the vectors are allocated once
     n_entries = length(entries)
@@ -253,9 +383,56 @@ allocation_lp_duplicate_entry(a, b) =
 
 function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
     (; column_keys, row_keys, column_position, row_position) = builder
-    return AllocationLP(;
-        A = allocation_lp_matrix(builder), column_keys, row_keys, column_position, row_position
-    )
+    A = allocation_lp_matrix(builder)
+    stages = allocation_lp_stages(builder, A)
+    return AllocationLP(; A, column_keys, row_keys, column_position, row_position, stages)
+end
+
+"The stages of the builder, with the indices of their columns, rows and entries in the LP"
+function allocation_lp_stages(
+        builder::AllocationLPBuilder,
+        A::SparseMatrixCSC,
+    )::Vector{AllocationLPStage}
+    column_offsets = allocation_lp_offsets(builder.column_keys)
+    row_offsets = allocation_lp_offsets(builder.row_keys)
+    column((block, position)) = column_offsets[block] + position
+    row((block, position)) = row_offsets[block] + position
+    objective_row_block = Base.fieldindex(AllocationLPRowKeys, :objective_constraint)
+
+    return map(enumerate(builder.stages)) do (stage_idx, stage)
+        columns = map(column, stage.columns)
+        row_ = if stage.retain
+            row((objective_row_block, builder.row_position.objective_constraint[stage_idx]))
+        else
+            0
+        end
+        AllocationLPStage(;
+            stage.type,
+            stage.demand_priority,
+            stage.demand_priority_idx,
+            stage.retain,
+            stage.last_of_objective,
+            stage.cost_source,
+            columns,
+            coefficients = copy(stage.coefficients),
+            source_slots = [
+                allocation_lp_slot(A, row(source[1:2]), column(source[3:4])) for
+                    source in stage.sources
+            ],
+            row = row_,
+            row_slots = stage.retain ? [allocation_lp_slot(A, row_, c) for c in columns] : Int[],
+        )
+    end
+end
+
+"""
+A bound of the rows by definition: the rows `objective_constraint` are free until a stage needs
+them, the other rows get their right hand side per allocation step.
+"""
+function allocation_lp_static_row_bound(row_axes, bound::Float64)::AllocationLPRowVector{Float64}
+    row_bound = zero(cvector_from_axes(row_axes))
+    row_bound.objective_constraint .= bound
+    return row_bound
 end
 
 """
@@ -309,6 +486,7 @@ function AllocationLP(
     add_allocation_lp_secondary_network_demand!(args...)
     add_allocation_lp_demand_objectives!(args...)
     add_allocation_lp_flow_change!(args...)
+    add_allocation_lp_objectives!(args...)
     return AllocationLP(builder)
 end
 
@@ -697,6 +875,36 @@ function add_allocation_lp_secondary_network_demand!(
     return nothing
 end
 
+"The first errors of the demands in flow units: UserDemand, FlowDemand and secondary networks"
+const ALLOCATION_LP_FLOW_ERROR_BLOCKS =
+    (:user_demand_error_first, :flow_demand_error_first, :secondary_network_error_first)
+
+"""
+The priorities with flow unit demands (UserDemand, FlowDemand, secondary network) and with
+storage unit demands (LevelDemand), which can't be the same.
+"""
+function allocation_lp_priority_units(
+        builder::AllocationLPBuilder,
+        demand_priorities_all::Vector{Int32},
+    )::Tuple{Vector{Int32}, Vector{Int32}}
+    (; column_keys) = builder
+    has_priority(block, demand_priority) =
+        any(key -> key[2] == demand_priority, getfield(column_keys, block))
+    level_error_blocks = (:level_demand_error_lower_first, :level_demand_error_upper_first)
+
+    priorities_flow_unit = Int32[]
+    priorities_storage_unit = Int32[]
+    for demand_priority in demand_priorities_all
+        has_flow_unit =
+            any(block -> has_priority(block, demand_priority), ALLOCATION_LP_FLOW_ERROR_BLOCKS)
+        has_storage_unit = any(block -> has_priority(block, demand_priority), level_error_blocks)
+        has_flow_unit && has_storage_unit && error("Invalid demand priorities detected.")
+        has_flow_unit && push!(priorities_flow_unit, demand_priority)
+        has_storage_unit && push!(priorities_storage_unit, demand_priority)
+    end
+    return priorities_flow_unit, priorities_storage_unit
+end
+
 """
 The average errors per demand priority, and the constraints that penalize an error larger than
 the average. These follow `add_demand_objectives!`.
@@ -709,25 +917,9 @@ function add_allocation_lp_demand_objectives!(
     (; demand_priorities_all) = p_independent.allocation
     (; basin_ids_subnetwork_with_level_demand) = allocation_model.node_ids_in_subnetwork
     column_keys = builder.column_keys
-
-    # The priorities with flow unit demands (UserDemand, FlowDemand, secondary network) and
-    # with storage unit demands (LevelDemand)
-    flow_error_blocks = (
-        :user_demand_error_first, :flow_demand_error_first, :secondary_network_error_first,
-    )
-    level_error_blocks = (:level_demand_error_lower_first, :level_demand_error_upper_first)
-    has_priority(block, demand_priority) =
-        any(key -> key[2] == demand_priority, getfield(column_keys, block))
-
-    priorities_flow_unit = Int32[]
-    priorities_storage_unit = Int32[]
-    for demand_priority in demand_priorities_all
-        has_flow_unit = any(block -> has_priority(block, demand_priority), flow_error_blocks)
-        has_storage_unit = any(block -> has_priority(block, demand_priority), level_error_blocks)
-        has_flow_unit && has_storage_unit && error("Invalid demand priorities detected.")
-        has_flow_unit && push!(priorities_flow_unit, demand_priority)
-        has_storage_unit && push!(priorities_storage_unit, demand_priority)
-    end
+    priorities_flow_unit, priorities_storage_unit =
+        allocation_lp_priority_units(builder, demand_priorities_all)
+    flow_error_blocks = ALLOCATION_LP_FLOW_ERROR_BLOCKS
 
     add_allocation_lp_columns!(builder, :average_flow_unit_error, priorities_flow_unit)
     add_allocation_lp_rows!(builder, :average_flow_unit_error_constraint, priorities_flow_unit)
@@ -838,6 +1030,168 @@ function add_allocation_lp_flow_change!(
         add_allocation_lp_entry!(builder, row, (:flow_change, node_id), 1.0)
         add_allocation_lp_entry!(builder, row, (slack_block, node_id), -1.0)
         add_allocation_lp_entry!(builder, row, (:flow, inflow_link(graph, node_id).link), -Float64(sign))
+    end
+    return nothing
+end
+
+"""
+The stages of the lexicographic optimization, in the order of the objectives of the JuMP problem:
+the low storage factors, the demands per priority, the route priorities and the flow change. These
+follow `add_low_storage_factor_objective!`, `add_demand_objectives!`, `add_route_priority_objective!`
+and `add_flow_change!`.
+"""
+function add_allocation_lp_objectives!(
+        builder::AllocationLPBuilder,
+        allocation_model::AllocationModel,
+        p_independent::ParametersIndependent,
+    )::Nothing
+    (; subnetwork_id) = allocation_model
+    (; graph, allocation) = p_independent
+    (; demand_priorities_all, primary_network_connections) = allocation
+    (; column_keys) = builder
+    connections = get(primary_network_connections, subnetwork_id, Tuple{NodeID, NodeID}[])
+
+    # The low storage factors come first, so that the demand objectives cannot lower them to
+    # hold back water: they may only reduce outflows to prevent negative storage
+    add_allocation_lp_stage!(
+        builder;
+        type = AllocationObjectiveType.low_storage_factor,
+        terms = [(:low_storage_factor, id) => -1.0 for id in column_keys.low_storage_factor],
+    )
+
+    priorities_flow_unit, priorities_storage_unit =
+        allocation_lp_priority_units(builder, demand_priorities_all)
+    for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
+        is_flow_unit = demand_priority in priorities_flow_unit
+        is_flow_unit || demand_priority in priorities_storage_unit || continue
+        # A secondary network first reports the demand of each priority to the primary network,
+        # with an extra stage that is not retained to resolve the remaining degeneracy of its inlets
+        has_inlet_stage = !is_primary_network(subnetwork_id)
+        stage_kwargs = (; demand_priority, demand_priority_idx)
+        if is_flow_unit
+            add_allocation_lp_flow_demand_stages!(builder, demand_priority, has_inlet_stage, stage_kwargs)
+        else
+            add_allocation_lp_level_demand_stages!(builder, demand_priority, has_inlet_stage, stage_kwargs)
+        end
+        if has_inlet_stage
+            add_allocation_lp_stage!(
+                builder;
+                type = is_flow_unit ? AllocationObjectiveType.demand_flow :
+                    AllocationObjectiveType.demand_storage,
+                terms = [(:flow, link) => 1.0 for link in connections],
+                retain = false,
+                stage_kwargs...,
+            )
+        end
+    end
+
+    # The route priorities of the inlets of a secondary network and of the nodes in this subnetwork.
+    # A flow can be in both, then the priorities add up like in a JuMP expression.
+    route_priority_costs = OrderedDict{Tuple{NodeID, NodeID}, Float64}()
+    add_route_priority(link, route_priority) =
+        iszero(route_priority) ||
+        (route_priority_costs[link] = get(route_priority_costs, link, 0.0) + route_priority)
+    for link in connections
+        add_route_priority(link, graph[link[1]].route_priority)
+    end
+    for node_id in sort!(collect(graph[].node_ids[subnetwork_id]))
+        for downstream_id in outflow_ids(graph, node_id)
+            add_route_priority((node_id, downstream_id), graph[node_id].route_priority)
+        end
+    end
+    add_allocation_lp_stage!(
+        builder;
+        type = AllocationObjectiveType.route_priorities,
+        terms = [(:flow, link) => cost for (link, cost) in route_priority_costs],
+    )
+
+    # Stay close to the flows of the previous allocation step. The weights increase slightly over
+    # the nodes, so that this stage itself has a unique solution, see `add_flow_change!`.
+    flow_change_ids = column_keys.flow_change
+    n = length(flow_change_ids)
+    add_allocation_lp_stage!(
+        builder;
+        type = AllocationObjectiveType.flow_change,
+        terms = [
+            (:flow_change, node_id) => 1.0 + FLOW_CHANGE_WEIGHT_SPREAD * (i - 1) / max(n - 1, 1) for
+                (i, node_id) in enumerate(flow_change_ids)
+        ],
+    )
+    return nothing
+end
+
+"""
+The stages of a priority with demands in flow units. The first maximizes what is allocated, with
+the demand of each error normalized by the total demand as weight, which is minus its entry in
+the row of the average error. The second distributes it fairly, counting the errors of nonzero
+demands only, for which the entry of the demand in the row of the relative error is nonzero.
+"""
+function add_allocation_lp_flow_demand_stages!(
+        builder::AllocationLPBuilder,
+        demand_priority::Int32,
+        has_inlet_stage::Bool,
+        stage_kwargs::NamedTuple,
+    )::Nothing
+    first_terms, first_sources = Pair{Tuple{Symbol, Any}, Float64}[], Tuple{Any, Any}[]
+    second_terms, second_sources = Pair{Tuple{Symbol, Any}, Float64}[], Tuple{Any, Any}[]
+    average_row = (:average_flow_unit_error_constraint, demand_priority)
+    for name in (:user_demand, :flow_demand, :secondary_network)
+        first_block = Symbol(name, :_error_first)
+        second_block = Symbol(name, :_error_second)
+        relative_error_row_block = Symbol(name, :_relative_error_constraint)
+        for key in getfield(builder.column_keys, first_block)
+            key[2] == demand_priority || continue
+            push!(first_terms, (first_block, key) => 0.0)
+            push!(first_sources, (average_row, (first_block, key)))
+            push!(second_terms, (second_block, key) => 0.0)
+            push!(second_sources, ((relative_error_row_block, key), (first_block, key)))
+        end
+    end
+
+    type = AllocationObjectiveType.demand_flow
+    add_allocation_lp_stage!(
+        builder;
+        type,
+        terms = first_terms,
+        cost_source = AllocationLPCostSource.minus_entry,
+        sources = first_sources,
+        last_of_objective = false,
+        stage_kwargs...,
+    )
+    add_allocation_lp_stage!(
+        builder;
+        type,
+        terms = second_terms,
+        cost_source = AllocationLPCostSource.nonzero_entry,
+        sources = second_sources,
+        last_of_objective = !has_inlet_stage,
+        stage_kwargs...,
+    )
+    return nothing
+end
+
+"The stages of a priority with demands in storage units, with a weight of 1 for every error"
+function add_allocation_lp_level_demand_stages!(
+        builder::AllocationLPBuilder,
+        demand_priority::Int32,
+        has_inlet_stage::Bool,
+        stage_kwargs::NamedTuple,
+    )::Nothing
+    for objective in (:error_first, :error_second)
+        terms = Pair{Tuple{Symbol, Any}, Float64}[]
+        for side in (:lower, :upper)
+            block = getfield(allocation_lp_level_blocks(side), objective)
+            for key in getfield(builder.column_keys, block)
+                key[2] == demand_priority && push!(terms, (block, key) => 1.0)
+            end
+        end
+        add_allocation_lp_stage!(
+            builder;
+            type = AllocationObjectiveType.demand_storage,
+            terms,
+            last_of_objective = (objective == :error_second) && !has_inlet_stage,
+            stage_kwargs...,
+        )
     end
     return nothing
 end
