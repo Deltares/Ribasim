@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "6d4868cc273a3c74cc9dc880967eb6710d9bbaaa"
+project_hash = "7752cfa8ffd961c79e5cde3a49840e2a60ba055a"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -776,17 +776,6 @@ deps = ["ArgTools", "FileWatching", "LibCURL", "NetworkOptions"]
 uuid = "f43a241f-c20a-4ad4-852c-f6b1247861c6"
 version = "1.7.0"
 
-[[deps.Dualization]]
-deps = ["LinearAlgebra", "MathOptInterface"]
-git-tree-sha1 = "2186a7ffcd33ea52dcc28321020e049f00454b2f"
-registries = "General"
-uuid = "191a621a-6537-11e9-281d-650236a99e60"
-version = "0.7.7"
-weakdeps = ["JuMP"]
-
-    [deps.Dualization.extensions]
-    DualizationJuMPExt = "JuMP"
-
 [[deps.Durations]]
 deps = ["Dates"]
 git-tree-sha1 = "407b209d76168dcc4355f9dcc4d3b3aaa60dfb3e"
@@ -1474,19 +1463,6 @@ registries = "General"
 uuid = "aacddb02-875f-59d6-b918-886e6ef4fbf8"
 version = "3.2.1+0"
 
-[[deps.JuMP]]
-deps = ["LinearAlgebra", "MacroTools", "MathOptInterface", "MutableArithmetics", "OrderedCollections", "PrecompileTools", "Printf", "SparseArrays"]
-git-tree-sha1 = "c21108220410d7b77d0385c487259abb7e5c97db"
-registries = "General"
-uuid = "4076af6c-e467-56ae-b986-b466b2749572"
-version = "1.32.1"
-
-    [deps.JuMP.extensions]
-    JuMPDimensionalDataExt = "DimensionalData"
-
-    [deps.JuMP.weakdeps]
-    DimensionalData = "0703355e-b756-11e9-17c0-8b28908087d0"
-
 [[deps.JuliaC]]
 deps = ["LIEF_Patchelf_jll", "LazyArtifacts", "Libdl", "Mmap", "ObjectFile", "PackageCompiler", "Pkg", "Preferences", "RelocatableFolders", "SHA", "StructIO", "TOML"]
 git-tree-sha1 = "49a147f54e5f9ad46104834de93648dd9ef012f0"
@@ -1974,17 +1950,6 @@ git-tree-sha1 = "65dff26519116033543e644fb8cf2e5869469c0b"
 registries = "General"
 uuid = "1862ce21-31c7-451e-824c-f20fa3f90fa2"
 version = "1.1.0"
-
-[[deps.MathOptAnalyzer]]
-deps = ["Dualization", "LinearAlgebra", "MathOptIIS", "MathOptInterface", "Printf"]
-git-tree-sha1 = "5c0427e61a7f4396f513cb1e72270866140e275e"
-registries = "General"
-uuid = "d1179b25-476b-425c-b826-c7787f0fff83"
-version = "0.1.2"
-weakdeps = ["JuMP"]
-
-    [deps.MathOptAnalyzer.extensions]
-    MathOptAnalyzerJuMPExt = "JuMP"
 
 [[deps.MathOptIIS]]
 deps = ["MathOptInterface"]
@@ -2783,7 +2748,7 @@ weakdeps = ["Distributed"]
     DistributedExt = "Distributed"
 
 [[deps.Ribasim]]
-deps = ["ADTypes", "Accessors", "ArrayInterface", "BasicModelInterface", "Configurations", "DBInterface", "DataInterpolations", "DataStructures", "Dates", "DelimitedFiles", "DiffEqBase", "DiffEqCallbacks", "DifferentiationInterface", "EnumX", "FindFirstFunctions", "FiniteDiff", "ForwardDiff", "Graphs", "HiGHS", "IterTools", "JuMP", "LinearAlgebra", "LinearSolve", "Logging", "LoggingExtras", "MathOptAnalyzer", "MetaGraphsNext", "NCDatasets", "NaNMath", "OrdinaryDiffEqBDF", "OrdinaryDiffEqCore", "OrdinaryDiffEqDifferentiation", "OrdinaryDiffEqLowOrderRK", "OrdinaryDiffEqNonlinearSolve", "OrdinaryDiffEqRosenbrock", "OrdinaryDiffEqSDIRK", "OrdinaryDiffEqTsit5", "PrecompileTools", "Printf", "SQLite", "SciMLBase", "SciMLOperators", "SparseArrays", "SparseConnectivityTracer", "SparseMatrixColorings", "StrideArraysCore", "StructArrays", "Tables", "TerminalLoggers", "TranscodingStreams"]
+deps = ["ADTypes", "Accessors", "ArrayInterface", "BasicModelInterface", "Configurations", "DBInterface", "DataInterpolations", "DataStructures", "Dates", "DelimitedFiles", "DiffEqBase", "DiffEqCallbacks", "DifferentiationInterface", "EnumX", "FindFirstFunctions", "FiniteDiff", "ForwardDiff", "Graphs", "HiGHS", "IterTools", "LinearAlgebra", "LinearSolve", "Logging", "LoggingExtras", "MetaGraphsNext", "NCDatasets", "NaNMath", "OrdinaryDiffEqBDF", "OrdinaryDiffEqCore", "OrdinaryDiffEqDifferentiation", "OrdinaryDiffEqLowOrderRK", "OrdinaryDiffEqNonlinearSolve", "OrdinaryDiffEqRosenbrock", "OrdinaryDiffEqSDIRK", "OrdinaryDiffEqTsit5", "PrecompileTools", "Printf", "SQLite", "SciMLBase", "SciMLOperators", "SparseArrays", "SparseConnectivityTracer", "SparseMatrixColorings", "StrideArraysCore", "StructArrays", "Tables", "TerminalLoggers", "TranscodingStreams"]
 path = "core"
 uuid = "aac5e3d9-0b8f-4d4f-8241-b1a7a9632635"
 version = "2026.2.0"
