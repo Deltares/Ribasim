@@ -306,7 +306,7 @@ function set_allocation_lp_simulation_data!(
     flow_storage_ratio = scaling.flow / scaling.storage
     Δt_flow_storage_ratio = Δt_allocation * flow_storage_ratio
 
-    for basin_id in basin_ids_subnetwork
+    for (k, basin_id) in enumerate(basin_ids_subnetwork)
         idx = basin_id.idx
         storage_now = current_storage[idx]
 
@@ -317,13 +317,13 @@ function set_allocation_lp_simulation_data!(
 
         A = get_area_from_storage(basin, idx, storage_now)
         (; vertical_flux) = basin
-        explicit_positive_forcing_volume[basin_id] =
+        explicit_positive_forcing_volume[k] =
             (
             vertical_flux.precipitation[idx] +
                 vertical_flux.drainage[idx] +
                 vertical_flux.surface_runoff[idx]
         ) * Δt_allocation
-        implicit_negative_forcing_volume[basin_id] =
+        implicit_negative_forcing_volume[k] =
             (
             A * vertical_flux.potential_evaporation[idx] +
                 vertical_flux.infiltration[idx]
@@ -341,12 +341,12 @@ function set_allocation_lp_simulation_data!(
                 allocation_model, row, (AllocationLPColumn.flow, (basin_id, other_id)), Δt_flow_storage_ratio
             )
         end
-        set_allocation_lp_rhs!(allocation_model, row, explicit_positive_forcing_volume[basin_id] / scaling.storage)
+        set_allocation_lp_rhs!(allocation_model, row, explicit_positive_forcing_volume[k] / scaling.storage)
         set_allocation_lp_coefficient!(
             allocation_model,
             row,
             (AllocationLPColumn.low_storage_factor, basin_id),
-            implicit_negative_forcing_volume[basin_id] / scaling.storage,
+            implicit_negative_forcing_volume[k] / scaling.storage,
         )
     end
     return nothing
@@ -714,9 +714,9 @@ function set_allocation_lp_demands!(
     # Normalize level errors with the mean current area of the basins participating
     # in each priority. This preserves the fairness objective while keeping its
     # coefficients near one for large basins.
-    empty!(level_demand_area_sum)
-    empty!(level_demand_count)
-    empty!(level_demand_area_scale)
+    fill!(level_demand_area_sum, 0.0)
+    fill!(level_demand_count, 0)
+    fill!(level_demand_area_scale, 0.0)
     for basin_id in basin_ids_subnetwork_with_level_demand
         level_demand_id = basin.level_demand_id[basin_id.idx]
         A = current_area[basin_id.idx]
@@ -725,15 +725,15 @@ function set_allocation_lp_demands!(
             isfinite(A) && A > 0 || error(
                 "LevelDemand Basin $basin_id has invalid area $A for demand priority $demand_priority.",
             )
-            level_demand_area_sum[demand_priority] =
-                get(level_demand_area_sum, demand_priority, 0.0) + A
-            level_demand_count[demand_priority] =
-                get(level_demand_count, demand_priority, 0) + 1
+            level_demand_area_sum[demand_priority_idx] += A
+            level_demand_count[demand_priority_idx] += 1
         end
     end
-    for (demand_priority, count) in level_demand_count
-        level_demand_area_scale[demand_priority] =
-            level_demand_area_sum[demand_priority] / count
+    for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
+        count = level_demand_count[demand_priority_idx]
+        iszero(count) && continue
+        level_demand_area_scale[demand_priority_idx] =
+            level_demand_area_sum[demand_priority_idx] / count
         for side in (:lower, :upper)
             set_allocation_lp_coefficient!(
                 allocation_model,
@@ -799,7 +799,7 @@ function set_allocation_lp_demands!(
 
             # Convert storage error to normalized level error for fairness.
             # The common priority-specific area scale preserves the objective order.
-            A_scale = level_demand_area_scale[demand_priority]
+            A_scale = level_demand_area_scale[demand_priority_idx]
             for side in (:lower, :upper)
                 set_allocation_lp_coefficient!(
                     allocation_model,
