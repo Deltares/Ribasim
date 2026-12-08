@@ -5,44 +5,25 @@ function NodeIDsInSubnetwork(
         p_independent::ParametersIndependent,
         subnetwork_id::Int32,
     )::NodeIDsInSubnetwork
-    (; graph) = p_independent
-    node_ids_subnetwork = graph[].node_ids[subnetwork_id]
+    node_ids_subnetwork = p_independent.graph[].node_ids[subnetwork_id]
+    get_nodes(filter_function) = sort!(collect(filter(filter_function, node_ids_subnetwork)))
 
-    get_nodes(filter_function) =
-        sort!(collect(filter(filter_function, node_ids_subnetwork)))
-
-    node_ids_in_subnetwork = NodeIDsInSubnetwork(
-        (
-            get_nodes(node_id -> node_id.type == node_type) for node_type in (
-                    NodeType.Basin,
-                    NodeType.UserDemand,
-                    NodeType.FlowDemand,
-                    NodeType.LevelDemand,
-                    NodeType.FlowBoundary,
-                    NodeType.LevelBoundary,
-                    NodeType.TabulatedRatingCurve,
-                    NodeType.LinearResistance,
-                    NodeType.ManningResistance,
-                    NodeType.Pump,
-                    NodeType.Outlet,
-                    NodeType.Junction,
-                )
-        )...,
-        # basin_ids_subnetwork_with_level_demand
-        get_nodes(
-            node_id ->
-            node_id.is_basin &&
-                !isnothing(get_external_demand_id(p_independent, node_id)),
-        ),
-        # node_ids_subnetwork_with_flow_demand
-        get_nodes(
-            node_id ->
-            !node_id.is_basin &&
-                !isnothing(get_external_demand_id(p_independent, node_id)),
-        ),
+    # The nodes per node type come first, in fields named like `flow_demand_ids_subnetwork`
+    n_node_types = fieldcount(NodeIDsInSubnetwork) - 2
+    node_types = (
+        NodeType.T(camel_case(chopsuffix(String(name), "_ids_subnetwork"))) for
+            name in fieldnames(NodeIDsInSubnetwork)[1:n_node_types]
     )
+    # Then the Basins with a LevelDemand and the other nodes with a FlowDemand
+    with_demand(is_basin::Bool) =
+        node_id -> node_id.is_basin == is_basin &&
+        !isnothing(get_external_demand_id(p_independent, node_id))
 
-    return node_ids_in_subnetwork
+    return NodeIDsInSubnetwork(
+        (get_nodes(node_id -> node_id.type == node_type) for node_type in node_types)...,
+        get_nodes(with_demand(true)),
+        get_nodes(with_demand(false)),
+    )
 end
 
 function has_demand_priority_subnetwork(
@@ -104,8 +85,8 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
     # The forcing volumes of the Basins over the coming allocation timestep
     (; basin_ids_subnetwork, user_demand_ids_subnetwork, flow_demand_ids_subnetwork) =
         node_ids_in_subnetwork
-    explicit_positive_forcing_volume = OrderedDict(id => 0.0 for id in basin_ids_subnetwork)
-    implicit_negative_forcing_volume = OrderedDict(id => 0.0 for id in basin_ids_subnetwork)
+    explicit_positive_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
+    implicit_negative_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
 
     # The links for which the supplied volume is required for the output
     (; user_demand, flow_demand) = p_independent

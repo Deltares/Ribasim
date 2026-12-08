@@ -30,26 +30,18 @@ mutable struct AllocationLPHighs
     end
 end
 
-function set_allocation_lp_option!(highs::AllocationLPHighs, name::String, value::Bool)::Nothing
-    status = HiGHS.Highs_setBoolOptionValue(highs.ptr, name, value)
-    status == HiGHS.kHighsStatusOk || error("Could not set the HiGHS option $name to $value.")
-    return nothing
-end
+"The function of the HiGHS C API that sets an option of the type of `value`"
+allocation_lp_option_setter(::Bool) = HiGHS.Highs_setBoolOptionValue
+allocation_lp_option_setter(::Integer) = HiGHS.Highs_setIntOptionValue
+allocation_lp_option_setter(::Float64) = HiGHS.Highs_setDoubleOptionValue
+allocation_lp_option_setter(::String) = HiGHS.Highs_setStringOptionValue
 
-function set_allocation_lp_option!(highs::AllocationLPHighs, name::String, value::Integer)::Nothing
-    status = HiGHS.Highs_setIntOptionValue(highs.ptr, name, value)
-    status == HiGHS.kHighsStatusOk || error("Could not set the HiGHS option $name to $value.")
-    return nothing
-end
-
-function set_allocation_lp_option!(highs::AllocationLPHighs, name::String, value::Float64)::Nothing
-    status = HiGHS.Highs_setDoubleOptionValue(highs.ptr, name, value)
-    status == HiGHS.kHighsStatusOk || error("Could not set the HiGHS option $name to $value.")
-    return nothing
-end
-
-function set_allocation_lp_option!(highs::AllocationLPHighs, name::String, value::String)::Nothing
-    status = HiGHS.Highs_setStringOptionValue(highs.ptr, name, value)
+function set_allocation_lp_option!(
+        highs::AllocationLPHighs,
+        name::String,
+        value::Union{Bool, Integer, Float64, String},
+    )::Nothing
+    status = allocation_lp_option_setter(value)(highs.ptr, name, value)
     status == HiGHS.kHighsStatusOk || error("Could not set the HiGHS option $name to $value.")
     return nothing
 end
