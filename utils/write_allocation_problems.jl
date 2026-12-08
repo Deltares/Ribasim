@@ -40,13 +40,12 @@ function (@main)(ARGS)::Cint
                     end
 
                     isempty(allocation_models) && continue
-                    (; lps) = model.integrator.p.p_independent.allocation.lps[]
-                    for (lp, allocation_model) in zip(lps, allocation_models)
+                    for allocation_model in allocation_models
                         # Like in the test that compares with these files: the LP without the
                         # hand-over between stages, whose fixed columns depend on the duals
-                        Ribasim.release_allocation_lp_stages!(lp)
+                        Ribasim.release_allocation_lp_stages!(allocation_model)
                         Ribasim.write_allocation_lp(
-                            lp,
+                            allocation_model,
                             normpath(
                                 model_dir,
                                 "allocation_problem_$(allocation_model.subnetwork_id).lp",
