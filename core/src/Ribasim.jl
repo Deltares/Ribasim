@@ -118,13 +118,8 @@ using DataInterpolations.ExtrapolationType:
     Constant as ConstantExtrapolation, Periodic, Linear
 using FindFirstFunctions: SearchProperties
 
-# Modeling language for Mathematical Optimization.
-# Used for allocation, see the docs: https://ribasim.org/dev/allocation.html
-import JuMP
-# The optimization backend of JuMP.
+# The LP solver of allocation, used through its C API, see the docs: https://ribasim.org/dev/allocation.html
 import HiGHS
-# Analyze infeasibilities and numerical properties
-import MathOptAnalyzer
 
 # The BMI is a standard for interacting with a Ribasim model,
 # see the docs: https://ribasim.org/dev/bmi.html

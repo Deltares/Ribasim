@@ -1,7 +1,5 @@
 @testitem "Allocation objectives" begin
-    using DataFrames: DataFrame
-    using Ribasim: NodeID, AllocationObjectiveType
-    import JuMP
+    using Ribasim: NodeID, AllocationObjectiveType, AllocationLPColumn, allocation_lp_column
 
     toml_path =
         normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
@@ -9,37 +7,30 @@
 
     model = Ribasim.run(toml_path)
     @test success(model)
-    (; p, t) = model.integrator
-    (; p_independent) = p
-    (; user_demand, flow_boundary, allocation) = p_independent
-    allocation_model = allocation.allocation_models[1]
-    (; objectives, problem) = allocation_model
+    (; p_independent) = model.integrator.p
+    lp = only(p_independent.allocation.lps[].lps)
+    (; stages) = lp
+    block_columns(block) = collect(lp.column_axes[Ribasim.allocation_lp_block_index(block)])
+    user_demand_ids = [NodeID(:UserDemand, i, p_independent) for i in (5, 6)]
 
-    flow = problem[:flow]
-    user_demand_error = problem[:user_demand_error]
-    low_storage_factor = problem[:low_storage_factor]
+    # The low storage factors come first, all with the same weight
+    @test stages[1].type == AllocationObjectiveType.low_storage_factor
+    @test sort(stages[1].columns) == block_columns(AllocationLPColumn.low_storage_factor)
+    @test allequal(stages[1].coefficients)
 
-    # Low storage factor objective, which comes first
-    @test objectives[1].type == AllocationObjectiveType.low_storage_factor
-    @test objectives[1].expressions[1] == -sum(low_storage_factor)
-
-    # Demand objective
-    objective = objectives[2]
-    @test objective.type == AllocationObjectiveType.demand_flow
-    first_expression_terms = keys(objective.expressions[1].terms)
-    @test length(first_expression_terms) == 2
-    @test user_demand_error[NodeID(:UserDemand, 5, p_independent), 1, :first] ∈
-        first_expression_terms
-    @test user_demand_error[NodeID(:UserDemand, 6, p_independent), 1, :first] ∈
-        first_expression_terms
-    @test objective.expressions[2] ==
-        user_demand_error[NodeID(:UserDemand, 5, p_independent), 1, :second] +
-        user_demand_error[NodeID(:UserDemand, 6, p_independent), 1, :second]
+    # The demands of priority 1 take two stages: the errors and then their spread
+    @test stages[2].type == stages[3].type == AllocationObjectiveType.demand_flow
+    @test Set(stages[2].columns) == Set(
+        allocation_lp_column(lp, AllocationLPColumn.user_demand_error_first, (id, Int32(1))) for
+            id in user_demand_ids
+    )
+    @test Set(stages[3].columns) == Set(
+        allocation_lp_column(lp, AllocationLPColumn.user_demand_error_second, (id, Int32(1))) for
+            id in user_demand_ids
+    )
 end
 
-
 @testitem "Allocation level control" begin
-    import JuMP
     using Ribasim: NodeID, seconds_since
     using DataFrames: DataFrame
     using DataInterpolations: LinearInterpolation, integral
@@ -213,8 +204,6 @@ end
         normpath(@__DIR__, "../../generated_testmodels/fair_distribution/ribasim.toml")
     @test ispath(toml_path)
     model = Ribasim.run(toml_path)
-    (; problem, scaling) =
-        only(model.integrator.p.p_independent.allocation.allocation_models)
     (; user_demand) = model.integrator.p.p_independent
     @test all(≈(0.5), user_demand.allocated ./ user_demand.demand)
 end
@@ -277,7 +266,6 @@ end
 
 @testitem "Low storage factor only prevents negative storage" begin
     import BasicModelInterface as BMI
-    import JuMP
 
     toml_path =
         normpath(@__DIR__, "../../generated_testmodels/allocation_training/ribasim.toml")
@@ -299,49 +287,6 @@ end
         @test Ribasim.allocation_lp_value(lp, block, key) ≈ 1 ||
             current_storage[basin_id.idx] ≤ basin.low_storage_threshold[basin_id.idx]
     end
-end
-
-@testitem "infeasibility analysis" begin
-    using Logging
-    using JuMP
-
-    # Use any model with allocation; we'll directly test the infeasibility analysis functions
-    toml_path =
-        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
-    @test ispath(toml_path)
-
-    model = Ribasim.Model(toml_path)
-    allocation_model =
-        model.integrator.p.p_independent.allocation.allocation_models[1]
-    problem = allocation_model.problem
-
-    # Switch to scalar feasibility objective (as done in optimize! when INFEASIBLE is detected)
-    Ribasim.set_feasibility_objective!(problem)
-
-    # Add a constraint contradicting the non-negative storage to force INFEASIBLE
-    storage_change = problem[:basin_storage_change]
-    JuMP.@constraint(problem, first(storage_change) <= -1.0e10)
-    JuMP.optimize!(problem)
-    @test JuMP.termination_status(problem) == JuMP.INFEASIBLE
-
-    Ribasim.write_problem_to_file(problem, model.config)
-
-    logger = TestLogger(; min_level = Logging.Debug)
-    with_logger(logger) do
-        status = Ribasim.analyze_infeasibility(allocation_model, 0.0, model.config)
-        @test status != JuMP.OPTIMAL
-    end
-
-    Ribasim.analyze_scaling(allocation_model, 0.0, model.config)
-
-    @test ispath(
-        @__DIR__,
-        "../../generated_testmodels/minimal_subnetwork/results/allocation_analysis_infeasibility.log",
-    )
-    @test ispath(
-        @__DIR__,
-        "../../generated_testmodels/minimal_subnetwork/results/allocation_analysis_scaling.log",
-    )
 end
 
 @testitem "drain surplus" begin
@@ -382,7 +327,6 @@ end
 end
 
 @testitem "Flow capacity bounds" begin
-    import JuMP
     import BasicModelInterface as BMI
     using Ribasim: NodeID, AllocationLPColumn
 
@@ -570,7 +514,6 @@ end
 end
 
 @testitem "Allocation problem consistency" begin
-    import JuMP
     import BasicModelInterface as BMI
 
     # To update the reference files run `pixi run write-allocation-problems`
@@ -763,159 +706,8 @@ end
     @test change < 3 * change_of_sum
 end
 
-@testitem "Objectives are handed over by fixing variables" begin
-    import JuMP
-    using Ribasim:
-        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
-        NodeIDsInSubnetwork, get_bounds_hit, optimize_multi_objective!,
-        release_fixed_variables!, variable_bounds
-
-    toml_path =
-        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
-    config = Ribasim.Config(toml_path)
-
-    # A source of 10 supplies a senior user which wants 6 and a junior user which wants 8
-    problem = JuMP.Model(Ribasim.get_optimizer())
-    JuMP.@variable(problem, 0 <= senior <= 6)
-    JuMP.@variable(problem, 0 <= junior <= 8)
-    JuMP.@variable(problem, unused >= 0)
-    JuMP.@constraint(problem, senior + junior + unused == 10)
-
-    objective(expression; retain = true) = AllocationObjective(;
-        type = AllocationObjectiveType.none,
-        expressions = [JuMP.@expression(problem, expression)],
-        retain_expressions = [retain],
-    )
-    model = AllocationModel(;
-        subnetwork_id = 1,
-        node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
-        problem,
-        has_demand_priority = Bool[],
-        objectives = [
-            # Not retained, so the next objective can take the water back from the junior user
-            objective(-junior; retain = false),
-            objective(-senior),
-            objective(-junior),
-        ],
-    )
-
-    optimize_multi_objective!(model, config, 0.0)
-    @test JuMP.value(senior) ≈ 6
-    @test JuMP.value(junior) ≈ 4
-
-    # The senior user is fixed at its demand. The junior user is not, since it costs the senior
-    # user nothing. The last objective has no next one, so nothing is fixed for it.
-    @test collect(keys(model.bounds_before_fixing)) == [senior]
-    @test variable_bounds(senior) == (6, 6)
-    @test variable_bounds(junior) == (0, 8)
-
-    # Only the upper bound is hit, also though the lower bound is moved there
-    @test get_bounds_hit(model, senior) == (false, true)
-    @test get_bounds_hit(model, junior) == (false, false)
-    @test get_bounds_hit(model, unused) == (true, false)
-
-    release_fixed_variables!(model)
-    @test isempty(model.bounds_before_fixing)
-    @test isempty(model.variables_to_fix)
-    @test variable_bounds(senior) == (0, 6)
-    @test variable_bounds(unused) == (0, Inf)
-end
-
-@testitem "Variables that change an objective less than the tolerance are not fixed" begin
-    import JuMP
-    using Ribasim:
-        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
-        NodeIDsInSubnetwork, optimize_multi_objective!
-
-    toml_path =
-        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
-    config = Ribasim.Config(toml_path)
-
-    # Water for the junior user makes the objective of the senior user worse by 1e-6 per unit.
-    # With a demand of 0.1 that is within the tolerance of 1e-7 times the optimal value of 6,
-    # so the junior user is not fixed and gets its demand. With a demand of 8 it is fixed.
-    for (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
-        problem = JuMP.Model(Ribasim.get_optimizer())
-        JuMP.@variable(problem, 0 <= senior <= 6)
-        JuMP.@variable(problem, 0 <= junior <= junior_demand)
-        JuMP.@variable(problem, unused >= 0)
-        JuMP.@constraint(problem, senior + junior + unused == 10)
-
-        objectives = [
-            AllocationObjective(;
-                type = AllocationObjectiveType.none,
-                expressions = [JuMP.@expression(problem, expression)],
-            ) for expression in (-senior + 1.0e-6 * junior, -1.0 * junior)
-        ]
-        model = AllocationModel(;
-            subnetwork_id = 1,
-            node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
-            problem,
-            has_demand_priority = Bool[],
-            objectives,
-        )
-
-        optimize_multi_objective!(model, config, 0.0)
-        @test JuMP.value(senior) ≈ 6
-        @test JuMP.value(junior) ≈ junior_allocated atol = 1.0e-9
-        @test haskey(model.bounds_before_fixing, junior) == iszero(junior_allocated)
-    end
-end
-
-@testitem "Objectives are constrained if fixing variables leaves no solution" begin
-    import JuMP
-    using Ribasim:
-        AllocationModel, AllocationObjective, AllocationObjectiveType, NodeID,
-        NodeIDsInSubnetwork, optimize_multi_objective!, release_objectives!, variable_bounds
-
-    toml_path =
-        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
-    config = Ribasim.Config(toml_path)
-
-    problem = JuMP.Model(Ribasim.get_optimizer())
-    JuMP.@variable(problem, 0 <= senior <= 6)
-    JuMP.@variable(problem, 0 <= junior <= 8)
-    JuMP.@variable(problem, 0 <= unused <= 100)
-    JuMP.@constraint(problem, senior + junior + unused == 10)
-
-    objective(expression) = AllocationObjective(;
-        type = AllocationObjectiveType.none,
-        expressions = [JuMP.@expression(problem, expression)],
-    )
-    model = AllocationModel(;
-        subnetwork_id = 1,
-        node_ids_in_subnetwork = NodeIDsInSubnetwork((NodeID[] for _ in 1:14)...),
-        problem,
-        has_demand_priority = Bool[],
-        objectives = [objective(-junior), objective(-unused)],
-    )
-
-    # As if the senior user was optimized for before, and handed over with a fixed variable
-    # which leaves no solution, as numerical errors can cause on large problems
-    push!(model.retained_objectives, (JuMP.@expression(problem, -1.0 * senior), -6.0))
-    push!(model.variables_to_fix, (unused, 20.0))
-
-    @test_logs (:info, r"constraining them instead") match_mode = :any begin
-        optimize_multi_objective!(model, config, 0.0)
-    end
-
-    # The senior user keeps its 6 and the junior user gets the remaining 4. The next
-    # objective is handed over with a constraint as well, instead of by fixing variables
-    @test JuMP.value(senior) ≈ 6
-    @test JuMP.value(junior) ≈ 4
-    @test length(model.objective_constraints) == 2
-    @test isempty(model.bounds_before_fixing)
-    @test variable_bounds(unused) == (0, 100)
-
-    release_objectives!(model)
-    @test isempty(model.objective_constraints)
-    @test isempty(model.retained_objectives)
-    @test JuMP.num_constraints(problem; count_variable_in_set_constraints = false) == 1
-end
-
 @testitem "Allocation solves from scratch" begin
     import BasicModelInterface as BMI
-    import JuMP
 
     toml_path = normpath(
         @__DIR__,
@@ -940,42 +732,22 @@ end
     @test Ribasim.allocation_lp_objective_value(lp) ≈ objective_value
     @test lp_iterations() == lp_iterations_first
 
-    # A problem presolve doesn't solve by itself: from the basis of the previous solve
-    # no iterations are needed, unless the solver is cleared
-    problem = JuMP.Model(Ribasim.get_optimizer())
-    JuMP.@variable(problem, 0 <= x[1:50] <= 1)
-    JuMP.@constraint(problem, [i in 1:49], x[i] + x[i + 1] <= 1.5)
-    JuMP.@objective(problem, Max, sum(x))
-    Ribasim.optimize_cold!(problem)
-    iterations = JuMP.simplex_iterations(problem)
-    @test iterations > 0
-    JuMP.optimize!(problem)
-    @test JuMP.simplex_iterations(problem) == 0
-    Ribasim.optimize_cold!(problem)
-    @test JuMP.simplex_iterations(problem) == iterations
-
-    # The tolerances of a retry only apply to that solve, and its solution can be read
-    Ribasim.optimize_cold!(
-        problem;
-        feasibility_tolerance = Ribasim.RETRY_FEASIBILITY_TOLERANCE,
+    # The tolerance and presolve of a retry don't stay for the next solve
+    Ribasim.solve_allocation_lp!(
+        lp; feasibility_tolerance = Ribasim.RETRY_FEASIBILITY_TOLERANCE, presolve = false
     )
-    @test JuMP.get_attribute(problem, "primal_feasibility_tolerance") ==
-        Ribasim.RETRY_FEASIBILITY_TOLERANCE
-    @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
-        Ribasim.RETRY_FEASIBILITY_TOLERANCE
-    @test JuMP.value(first(x)) >= 0
-    Ribasim.optimize_cold!(problem)
-    @test JuMP.get_attribute(problem, "primal_feasibility_tolerance") ==
-        Ribasim.FEASIBILITY_TOLERANCE
-    @test JuMP.get_attribute(problem, "dual_feasibility_tolerance") ==
-        Ribasim.FEASIBILITY_TOLERANCE
-
-    # The same holds for a retry without presolve
-    Ribasim.optimize_cold!(problem; presolve = false)
-    @test JuMP.get_attribute(problem, "presolve") == "off"
-    @test JuMP.value(first(x)) >= 0
-    Ribasim.optimize_cold!(problem)
-    @test JuMP.get_attribute(problem, "presolve") == "choose"
+    @test Ribasim.allocation_lp_is_optimal(Ribasim.solve_allocation_lp!(lp))
+    function lp_option(name)
+        value = Ref(0.0)
+        Ribasim.HiGHS.Highs_getDoubleOptionValue(lp.highs.ptr, name, value)
+        return value[]
+    end
+    for name in ("primal_feasibility_tolerance", "dual_feasibility_tolerance")
+        @test lp_option(name) == Ribasim.ALLOCATION_LP_FEASIBILITY_TOLERANCE
+    end
+    presolve = zeros(UInt8, 1024)
+    Ribasim.HiGHS.Highs_getStringOptionValue(lp.highs.ptr, "presolve", presolve)
+    @test GC.@preserve presolve unsafe_string(pointer(presolve)) == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin
@@ -995,88 +767,6 @@ end
     @test all(<(0), filter(:link_id => ==(1), flow_table).flow_rate)
     allocation_table = DataFrame(Ribasim.allocation_data(model))
     @test !isempty(filter(:node_id => ==(2), allocation_table))
-end
-
-@testitem "Control constraints are only rebuilt when allocation control changes" begin
-    import BasicModelInterface as BMI
-    import JuMP
-    using Ribasim: NodeID
-
-    control_constraint_names = (
-        :pump_constraint,
-        :outlet_constraint,
-        :tabulated_rating_curve_constraint,
-        :tabulated_rating_curve_capacity_constraint,
-    )
-
-    # The nonzero coefficients and the right-hand side of each control constraint, by name
-    function control_constraint_data(problem)
-        data = Dict{String, Tuple{Dict{String, Float64}, Float64}}()
-        for name in control_constraint_names, constraint in problem[name]
-            (; terms) = JuMP.constraint_object(constraint).func
-            data[JuMP.name(constraint)] = (
-                Dict(JuMP.name(var) => coef for (var, coef) in terms if !iszero(coef)),
-                JuMP.normalized_rhs(constraint),
-            )
-        end
-        return data
-    end
-
-    # Skipping the rebuild relies on set_simulation_data! setting all coefficients and
-    # right-hand sides in place. Set the simulation data on the kept control constraints,
-    # and on rebuilt ones.
-    function kept_and_rebuilt(model)
-        (; p, u, t) = model.integrator
-        allocation_model = only(p.p_independent.allocation.allocation_models)
-        du = zero(u)
-        storage = p.current_basin_properties.current_storage
-        linearization = p.p_independent.allocation.flow_linearization[]
-        Ribasim.linearize_flows!(linearization, p, storage, u, du, t + 86400.0)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
-        kept = control_constraint_data(allocation_model.problem)
-        Ribasim.rebuild_control_constraints!(allocation_model, p.p_independent)
-        Ribasim.set_simulation_data!(allocation_model, p, t, 86400.0, linearization, t)
-        return kept, control_constraint_data(allocation_model.problem)
-    end
-
-    # These models have Pump, TabulatedRatingCurve and TabulatedRatingCurve capacity
-    # constraints respectively
-    for model_name in
-        ("minimal_subnetwork", "allocation_training", "level_demand_with_rating_curve")
-        toml_path =
-            normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
-        @test ispath(toml_path)
-        model = Ribasim.Model(toml_path)
-        BMI.update_until(model, 3 * 86400.0)
-        kept, rebuilt = kept_and_rebuilt(model)
-        @test !isempty(kept)
-        @test kept == rebuilt
-    end
-
-    toml_path =
-        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
-    model = Ribasim.Model(toml_path)
-    BMI.update_until(model, 86400.0)
-    (; p_independent) = model.integrator.p
-    allocation_model = only(p_independent.allocation.allocation_models)
-    (; problem) = allocation_model
-    pump_id = NodeID(:Pump, 3, p_independent)
-    constraints = problem[:pump_constraint]
-    @test pump_id ∈ only(axes(constraints))
-
-    Ribasim.update_control_states!(allocation_model, p_independent)
-    @test problem[:pump_constraint] === constraints
-
-    # Without flow the Pump constraint uses the low storage factor of the downstream Basin
-    # instead of the upstream one, so the old coefficient has to be reset
-    p_independent.pump.flow_rate[pump_id.idx] = 0.0
-    kept, rebuilt = kept_and_rebuilt(model)
-    @test kept == rebuilt
-
-    # With allocation control the Pump has no linearized flow-level constraint
-    p_independent.pump.allocation_controlled[pump_id.idx] = true
-    Ribasim.update_control_states!(allocation_model, p_independent)
-    @test pump_id ∉ only(axes(problem[:pump_constraint]))
 end
 
 @testitem "allocation record averaging" begin
@@ -1130,7 +820,6 @@ end
 
 @testitem "allocation timestep controller" begin
     import Ribasim
-    import JuMP
     using Ribasim: update_allocation_until!
 
     toml_path = normpath(
@@ -1183,63 +872,8 @@ end
     @test times == [0.0, 3600.0, 10800.0, 25200.0, 54000.0]
 end
 
-@testitem "Allocation termination status" setup = [ModelEdit] begin
-    using JuMP
-    using Logging
-    using Ribasim:
-        AllocationFailure, AllocationObjective, AllocationObjectiveType, parse_termination_status
-
-    model = Ribasim.Model(ModelEdit.edited_model("minimal_subnetwork"))
-    allocation_model = only(model.integrator.p.p_independent.allocation.allocation_models)
-    (; problem) = allocation_model
-
-    objective = AllocationObjective(; type = AllocationObjectiveType.demand_flow, demand_priority = 1)
-    @test repr(objective) == "AllocationObjective of type demand_flow with demand priority 1"
-    @test repr(AllocationObjective(; type = AllocationObjectiveType.none)) ==
-        "AllocationObjective of type none"
-
-    parse_status(; kwargs...) = parse_termination_status(
-        allocation_model, objective, JuMP.AffExpr(), model.config, 0.0; kwargs...
-    )
-    error_logs(logger) = [log for log in logger.logs if log.level == Logging.Error]
-
-    Ribasim.optimize_cold!(problem)
-    @test parse_status() === nothing
-
-    x = JuMP.variable_by_name(problem, "flow[(FlowBoundary #1, Basin #2)]")
-    y = JuMP.variable_by_name(problem, "flow[(Basin #2, Pump #3)]")
-
-    # A status that can't be resolved is retried with a smaller timestep if possible
-    extra_constraint = JuMP.@constraint(problem, test_extra, x + y <= 1.0e10)
-    @test JuMP.termination_status(problem) == JuMP.OPTIMIZE_NOT_CALLED
-    @test_throws AllocationFailure parse_status(; can_retry = true)
-    @test_throws "failed with termination status OPTIMIZE_NOT_CALLED" parse_status()
-    JuMP.delete(problem, extra_constraint)
-    JuMP.unregister(problem, :test_extra)
-
-    # An infeasible problem is reported with the constraints that contradict each other
-    JuMP.@constraint(problem, test_lower, x - y >= 1.0e-3)
-    JuMP.@constraint(problem, test_upper, x - y <= -1.0e-3)
-    Ribasim.optimize_cold!(problem)
-    @test JuMP.termination_status(problem) == JuMP.INFEASIBLE
-    logger = TestLogger()
-    with_logger(logger) do
-        @test_throws "Allocation optimization for subnetwork 2 at t = 0.0 s is infeasible" parse_status()
-    end
-    message = only(error_logs(logger)).message
-    @test startswith(message, "Set of incompatible constraints found:\n")
-    violations = split(message, '\n')[2:end]
-    @test length(violations) == 2
-    @test any(startswith("test_lower : "), violations)
-    @test any(startswith("test_upper : "), violations)
-
-    # The indices reported by the analysis are those of the JuMP model
-    @test Ribasim.constraint_ref_from_index(problem, JuMP.index(test_lower)) == test_lower
-    @test Ribasim.variable_ref_from_index(problem, JuMP.index(x)) == x
-end
-
 @testitem "Rating curve capacity uses the area of its inflow Basin" begin
-    import JuMP
+    using Ribasim: AllocationLPRow, AllocationLPColumn
 
     toml_path = normpath(@__DIR__, "../../generated_testmodels/allocation_example/ribasim.toml")
     model = Ribasim.Model(toml_path)
@@ -1251,15 +885,17 @@ end
     node_id = only(tabulated_rating_curve.node_id)
     inflow_id = tabulated_rating_curve.inflow_link[node_id.idx].link[1]
     @test inflow_id.idx != node_id.idx
-    allocation_model = only(
-        am for am in allocation.allocation_models if
-            node_id in am.node_ids_in_subnetwork.tabulated_rating_curve_ids_subnetwork
+    allocation_lps = allocation.lps[]
+    i = findfirst(
+        am -> node_id in am.node_ids_in_subnetwork.tabulated_rating_curve_ids_subnetwork,
+        allocation_lps.allocation_models,
     )
+    lp = allocation_lps.lps[i]
+    allocation_model = allocation_lps.allocation_models[i]
 
     tabulated_rating_curve.allocation_controlled[node_id.idx] = true
-    Ribasim.update_control_states!(allocation_model, p.p_independent)
     current_area .= 1000.0 .* eachindex(current_area)
-    Ribasim.set_simulation_data!(allocation_model, tabulated_rating_curve, p, t)
+    Ribasim.set_allocation_lp_simulation_data!(lp, allocation_model, tabulated_rating_curve, p, t)
 
     qh = tabulated_rating_curve.interpolations[
         tabulated_rating_curve.current_interpolation_index[node_id.idx](t),
@@ -1269,30 +905,33 @@ end
     ∂q_∂s = factor * Ribasim.forward_diff(qh, h) / current_area[inflow_id.idx]
     @test ∂q_∂s != 0
 
-    (; problem, scaling) = allocation_model
-    constraint = problem[:tabulated_rating_curve_capacity_constraint][node_id]
-    storage_change = problem[:basin_storage_change][inflow_id]
-    @test JuMP.normalized_coefficient(constraint, storage_change) ≈
+    (; scaling) = allocation_model
+    row = (AllocationLPRow.tabulated_rating_curve_capacity_constraint, node_id)
+    column = (AllocationLPColumn.basin_storage_change, inflow_id)
+    @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
         -∂q_∂s * scaling.storage / scaling.flow
 end
 
-@testitem "set_storage_derivative!" begin
-    import JuMP
+@testitem "set_allocation_lp_storage_derivative!" begin
+    using Ribasim: AllocationLPRow, AllocationLPColumn
 
     toml_path = normpath(
         @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
     )
     model = Ribasim.Model(toml_path)
-    allocation_model = only(model.integrator.p.p_independent.allocation.allocation_models)
-    (; problem, scaling) = allocation_model
-    constraint = first(problem[:linear_resistance_constraint])
+    allocation_lps = model.integrator.p.p_independent.allocation.lps[]
+    lp = only(allocation_lps.lps)
+    allocation_model = only(allocation_lps.allocation_models)
+    (; scaling) = allocation_model
+    key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRow.linear_resistance_constraint))
+    row = (AllocationLPRow.linear_resistance_constraint, key.node)
 
     for (derivative, basin_id) in
         zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
-        Ribasim.set_storage_derivative!(allocation_model, constraint, basin_id, derivative)
-        storage_change = problem[:basin_storage_change][basin_id]
-        # The constraint is flow - ∂q/∂S * ΔS = ..., in scaled units
-        @test JuMP.normalized_coefficient(constraint, storage_change) ≈
+        Ribasim.set_allocation_lp_storage_derivative!(lp, row, basin_id, derivative, scaling)
+        # The row is flow - ∂q/∂S * ΔS = ..., in scaled units
+        column = (AllocationLPColumn.basin_storage_change, basin_id)
+        @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
             -derivative * scaling.storage / scaling.flow
     end
 end
