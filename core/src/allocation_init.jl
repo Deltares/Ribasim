@@ -365,15 +365,12 @@ function allocation_lp_stages(
                 (r, i, c, j) in stage.sources
         ]
         row_slots = stage.retain ? Int[allocation_lp_slot(A, row, c) for c in columns] : Int[]
+        # The other fields carry over from the stage of the builder
+        shared = Base.structdiff(getproperties(stage), NamedTuple{(:columns, :coefficients, :sources)})
         push!(
             stages,
             AllocationLPStage(;
-                stage.type,
-                stage.demand_priority,
-                stage.demand_priority_idx,
-                stage.retain,
-                stage.last_of_objective,
-                stage.cost_source,
+                shared...,
                 columns,
                 coefficients = copy(stage.coefficients),
                 source_slots,
@@ -1059,12 +1056,14 @@ function add_allocation_lp_demand_objectives!(
         add_allocation_lp_rows!(builder, blocks.fairness_constraint, keys)
         for key in keys
             row = (blocks.fairness_constraint, key)
-            add_allocation_lp_entry!(builder, row, (blocks.error_second, key), 1.0)
-            add_allocation_lp_entry!(builder, row, (blocks.fairness_slack, key), -1.0)
-            add_allocation_lp_entry!(builder, row, (blocks.error_first, key), -1.0)
-            add_allocation_lp_entry!(
-                builder, row, (AllocationLPColumn.average_flow_unit_error, key.demand_priority), 1.0
-            )
+            for (column, value) in (
+                    ((blocks.error_second, key), 1.0),
+                    ((blocks.fairness_slack, key), -1.0),
+                    ((blocks.error_first, key), -1.0),
+                    ((AllocationLPColumn.average_flow_unit_error, key.demand_priority), 1.0),
+                )
+                add_allocation_lp_entry!(builder, row, column, value)
+            end
         end
     end
 
