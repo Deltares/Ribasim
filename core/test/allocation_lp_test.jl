@@ -222,7 +222,7 @@ end
     n_subnetworks = Ref(0)
     used_column_blocks = Set{Ribasim.AllocationLPColumn.T}()
 
-    AllocationLPOracle.foreach_allocation_model() do model_name, p, u, t, allocation_models
+    AllocationLPOracle.foreach_allocation_model() do model_name, p, _, _, allocation_models
         for allocation_model in allocation_models
             n_subnetworks[] += 1
             label = "$model_name subnetwork $(allocation_model.subnetwork_id)"

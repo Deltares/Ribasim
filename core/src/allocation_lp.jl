@@ -219,7 +219,7 @@ function allocation_lp_matrix(builder::AllocationLPBuilder)::SparseMatrixCSC{Flo
     )
 end
 
-allocation_lp_duplicate_entry(a, b) =
+allocation_lp_duplicate_entry(_, _) =
     error("The allocation LP has an entry which is defined more than once.")
 
 function AllocationLP(builder::AllocationLPBuilder)::AllocationLP

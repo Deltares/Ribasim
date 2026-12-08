@@ -289,10 +289,10 @@ function set_allocation_lp_simulation_data!(
     t_level = t + Δt_allocation
 
     set_allocation_lp_simulation_data!(lp, allocation_model, basin, p, Δt_allocation)
-    set_allocation_lp_simulation_data!(lp, allocation_model, flow_boundary, p, t_known)
+    set_allocation_lp_simulation_data!(lp, allocation_model, flow_boundary, t_known)
     set_allocation_lp_linearized_connectors!(lp, allocation_model, p.p_independent, linearization)
     set_allocation_lp_simulation_data!(lp, allocation_model, tabulated_rating_curve, p, t_level)
-    set_allocation_lp_simulation_data!(lp, allocation_model, user_demand, t)
+    set_allocation_lp_simulation_data!(lp, user_demand, t)
     set_allocation_lp_flow_change_rhs!(lp, allocation_model, p.p_independent)
     return nothing
 end
@@ -365,7 +365,6 @@ function set_allocation_lp_simulation_data!(
         lp::AllocationLP,
         allocation_model::AllocationModel,
         flow_boundary::FlowBoundary,
-        p::Parameters,
         t::Float64,
     )::Nothing
     (; scaling, node_ids_in_subnetwork) = allocation_model
@@ -489,7 +488,6 @@ end
 
 function set_allocation_lp_simulation_data!(
         lp::AllocationLP,
-        allocation_model::AllocationModel,
         user_demand::UserDemand,
         t::Float64,
     )::Nothing
