@@ -1179,7 +1179,7 @@ Thrown when an allocation optimization fails and can be retried with a smaller t
 struct AllocationFailure <: Exception
     subnetwork_id::Int32
     t::Float64
-    termination_status::JuMP.TerminationStatusCode
+    status::String
 end
 
 """
@@ -1203,7 +1203,7 @@ function parse_termination_status(
     if termination_status == JuMP.OPTIMAL
         return nothing
     elseif can_retry
-        throw(AllocationFailure(subnetwork_id, t, termination_status))
+        throw(AllocationFailure(subnetwork_id, t, string(termination_status)))
     elseif termination_status == JuMP.INFEASIBLE
         write_problem_to_file(problem, config)
         set_feasibility_objective!(problem)
@@ -1881,15 +1881,11 @@ function update_allocation!(
         can_retry::Bool = false,
     )::Nothing
     (; p_independent) = p
-    (; allocation, pump, outlet, tabulated_rating_curve) = p_independent
-    (; allocation_models, primary_network_connections, demand_priorities_all, config) = allocation
+    (; allocation) = p_independent
+    (; config) = allocation
 
     # Don't run the allocation algorithm if allocation is not active
     !is_active(allocation) && return nothing
-
-    # The results of the previous optimizations have been read, or the optimization failed,
-    # so undo the handover of their objectives before any bounds are updated
-    foreach(release_objectives!, allocation_models)
 
     update_scaling!(p, t, Δt, t_known)
 
@@ -1899,70 +1895,12 @@ function update_allocation!(
     storage = p.current_basin_properties.current_storage
     linearize_flows!(linearization, p, storage, u, du, t + Δt)
 
-    for secondary_network in get_secondary_networks(allocation_models)
-        update_control_states!(secondary_network, p_independent)
-        # Transfer data about physical processes from the simulation to the optimization
-        set_simulation_data!(secondary_network, p, t, Δt, linearization, t_known)
-
-        # Set demands for all priorities
-        reset_demand_coefficients(secondary_network)
-        set_demands!(secondary_network, p, t, Δt)
-        update_flow_variable_bounds!(secondary_network, p, t, Δt)
-        update_user_demand_flow_bounds!(secondary_network, p, t)
-        update_flow_demand_variable_bounds!(secondary_network, p_independent)
-        normalize_flow_demand_objectives!(secondary_network)
-    end
-
-    if has_primary_network(allocation)
-        # If a primary network is present, collect demands of the secondary network(s)
-        primary_network = get_primary_network(allocation_models)
-
-        update_control_states!(primary_network, p_independent)
-        # Transfer data about physical processes from the simulation to the optimization
-        set_simulation_data!(primary_network, p, t, Δt, linearization, t_known)
-
-        reset_demand_coefficients(primary_network)
-        for secondary_network in
-            sort(get_secondary_networks(allocation_models); by = x -> x.subnetwork_id)
-            preprocess_demand_collection!(secondary_network, p_independent)
-            optimize_multi_objective!(
-                secondary_network,
-                config,
-                t,
-                primary_network_connections[secondary_network.subnetwork_id];
-                can_retry,
-            )
-            set_secondary_network_demands!(
-                primary_network,
-                secondary_network,
-                demand_priorities_all,
-            )
-            # The allocation to this network solves its problem again, with new flow bounds
-            release_objectives!(secondary_network)
-        end
-
-        set_demands!(primary_network, p, t, Δt)
-        update_flow_variable_bounds!(primary_network, p, t, Δt)
-        update_user_demand_flow_bounds!(primary_network, p, t)
-        update_flow_demand_variable_bounds!(primary_network, p_independent)
-        normalize_flow_demand_objectives!(primary_network)
-    end
-
-    # Allocate in all networks, starting with the primary network if it exists
-    for allocation_model in allocation_models
-        optimize_multi_objective!(allocation_model, config, t; can_retry)
-        # allocate flows optimized from the primary network to the secondary networks
-        if is_primary_network(allocation_model.subnetwork_id)
-            allocate_flows_to_subnetwork(allocation_models, primary_network_connections)
-        end
-    end
-
-    for allocation_model in allocation_models
-        parse_allocations!(p, t, allocation_model, Δt, Δt_supplied)
-        save_flows!(p, t, allocation_model, Δt)
-        apply_control_from_allocation!(pump, allocation_model, p, t)
-        apply_control_from_allocation!(outlet, allocation_model, p, t)
-        apply_control_from_allocation!(tabulated_rating_curve, allocation_model, p, t)
-    end
+    allocation_lps = allocation.lps[]
+    status, subnetwork_id, stage_idx =
+        optimize_allocation_lps!(allocation_lps, p, t, Δt, linearization, t_known)
+    allocation_lp_is_optimal(status) || allocation_lp_failure(
+        allocation_lps, subnetwork_id, stage_idx, status, config, t; can_retry
+    )
+    read_allocation_lp_results!(allocation_lps, p, t, Δt, Δt_supplied)
     return nothing
 end

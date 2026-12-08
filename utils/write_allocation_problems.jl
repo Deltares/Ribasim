@@ -39,18 +39,17 @@ function (@main)(ARGS)::Cint
                         BMI.update_until(model, 86400.0)
                     end
 
-                    for allocation_model in allocation_models
-                        (; problem, subnetwork_id) = allocation_model
-                        # Like in the test that compares with these files
-                        Ribasim.release_objectives!(allocation_model)
-
-                        Ribasim.write_problem_to_file(
-                            problem,
-                            config;
-                            info = false,
-                            path = normpath(
+                    isempty(allocation_models) && continue
+                    (; lps) = model.integrator.p.p_independent.allocation.lps[]
+                    for (lp, allocation_model) in zip(lps, allocation_models)
+                        # Like in the test that compares with these files: the LP without the
+                        # hand-over between stages, whose fixed columns depend on the duals
+                        Ribasim.release_allocation_lp_stages!(lp)
+                        Ribasim.write_allocation_lp(
+                            lp,
+                            normpath(
                                 model_dir,
-                                "allocation_problem_$subnetwork_id.lp",
+                                "allocation_problem_$(allocation_model.subnetwork_id).lp",
                             ),
                         )
                     end

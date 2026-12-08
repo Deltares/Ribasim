@@ -1,16 +1,8 @@
 """
-Solve the allocation LP from scratch, for the cost vector `lp.col_cost`, and write the solution
-to `lp.col_value`, `lp.col_dual`, `lp.row_value` and `lp.row_dual`. The column duals are the reduced
-costs. Returns the model status of HiGHS, see `allocation_lp_is_optimal`.
-
-The model is passed to HiGHS completely, which also drops the basis and the solution of a previous
-solve, so this is a cold start. The solution is only written if the solve found one.
+Pass the allocation LP to its HiGHS instance, which replaces the model there and drops the basis
+and the solution of a previous solve.
 """
-function solve_allocation_lp!(
-        lp::AllocationLP;
-        feasibility_tolerance::Float64 = ALLOCATION_LP_FEASIBILITY_TOLERANCE,
-        presolve::Bool = true,
-    )::Int32
+function pass_allocation_lp!(lp::AllocationLP)::Nothing
     (; A, highs) = lp
     n_row, n_column = size(A)
 
@@ -33,6 +25,24 @@ function solve_allocation_lp!(
         nonzeros(A),
     )
     status == HiGHS.kHighsStatusOk || error("HiGHS did not accept the allocation LP.")
+    return nothing
+end
+
+"""
+Solve the allocation LP from scratch, for the cost vector `lp.col_cost`, and write the solution
+to `lp.col_value`, `lp.col_dual`, `lp.row_value` and `lp.row_dual`. The column duals are the reduced
+costs. Returns the model status of HiGHS, see `allocation_lp_is_optimal`.
+
+The model is passed to HiGHS completely, which also drops the basis and the solution of a previous
+solve, so this is a cold start. The solution is only written if the solve found one.
+"""
+function solve_allocation_lp!(
+        lp::AllocationLP;
+        feasibility_tolerance::Float64 = ALLOCATION_LP_FEASIBILITY_TOLERANCE,
+        presolve::Bool = true,
+    )::Int32
+    (; highs) = lp
+    pass_allocation_lp!(lp)
 
     # The tolerances and presolve are set for every solve, since a retry can change them
     set_allocation_lp_option!(highs, "primal_feasibility_tolerance", feasibility_tolerance)
