@@ -62,14 +62,10 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
     has_demand_priority =
         has_demand_priority_subnetwork(p_independent, node_ids_in_subnetwork)
 
-    # The demand of a secondary network from the primary network, per inlet and demand priority
-    secondary_network_demand = OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}}()
-    if !is_primary_network(subnetwork_id)
-        n_priorities = length(allocation.demand_priorities_all)
-        for link in allocation.primary_network_connections[subnetwork_id]
-            secondary_network_demand[link] = zeros(n_priorities)
-        end
-    end
+    # The links through which a secondary network gets water from the primary network
+    secondary_network_inlets = get(
+        allocation.primary_network_connections, subnetwork_id, Tuple{NodeID, NodeID}[]
+    )
 
     # The flow links with a node in the subnetwork, sorted for a deterministic LP
     node_ids_subnetwork = graph[].node_ids[subnetwork_id]
@@ -82,21 +78,18 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
         end
     end
 
-    # The forcing volumes of the Basins over the coming allocation timestep
-    (; basin_ids_subnetwork, user_demand_ids_subnetwork, flow_demand_ids_subnetwork) =
-        node_ids_in_subnetwork
-    explicit_positive_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
-    implicit_negative_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
-
-    # The links for which the supplied volume is required for the output
-    (; user_demand, flow_demand) = p_independent
-    cumulative_supplied_volume = OrderedDict{Tuple{NodeID, NodeID}, Float64}()
-    for node_id in user_demand_ids_subnetwork, link_metadata in user_demand.inflow_links[node_id.idx]
-        cumulative_supplied_volume[link_metadata.link] = 0.0
-    end
-    for node_id in flow_demand_ids_subnetwork
-        cumulative_supplied_volume[flow_demand.inflow_link[node_id.idx].link] = 0.0
-    end
+    # The volume supplied to a UserDemand per inflow link, and the link of each node with a
+    # FlowDemand of which the flow counts as supplied
+    (; inflow_links) = p_independent.user_demand
+    (; inflow_link) = p_independent.flow_demand
+    flow_demand_inflow_links = [
+        inflow_link[something(get_external_demand_id(p_independent, node_id)).idx].link for
+            node_id in node_ids_in_subnetwork.node_ids_subnetwork_with_flow_demand
+    ]
+    user_demand_supplied_volume = [
+        zeros(length(inflow_links[node_id.idx])) for
+            node_id in node_ids_in_subnetwork.user_demand_ids_subnetwork
+    ]
 
     builder = AllocationLPBuilder(; subnetwork_id, node_ids_in_subnetwork, flow_links_subnetwork)
     build_allocation_lp!(builder, p_independent)
@@ -104,10 +97,9 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
         builder,
         scaling,
         has_demand_priority,
-        explicit_positive_forcing_volume,
-        implicit_negative_forcing_volume,
-        cumulative_supplied_volume,
-        secondary_network_demand,
+        user_demand_supplied_volume,
+        flow_demand_inflow_links,
+        secondary_network_inlets,
     )
 end
 

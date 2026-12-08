@@ -320,11 +320,11 @@ function collect_allocation_lp_secondary_network_demand!(
     type in (AllocationObjectiveType.demand_flow, AllocationObjectiveType.demand_storage) ||
         return nothing
     (; secondary_network_demand) = allocation_model
-    for link in primary_network_connections
+    for (i, link) in enumerate(primary_network_connections)
         demand_of_previous_priority =
-            demand_priority_idx > 1 ? secondary_network_demand[link][demand_priority_idx - 1] : 0.0
+            demand_priority_idx > 1 ? secondary_network_demand[i, demand_priority_idx - 1] : 0.0
         flow = allocation_model.col_value[allocation_lp_column(allocation_model, AllocationLPColumn.flow, link)]
-        secondary_network_demand[link][demand_priority_idx] = flow - demand_of_previous_priority
+        secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priority
     end
     return nothing
 end
@@ -425,16 +425,16 @@ function set_allocation_lp_secondary_network_demands!(
         secondary_model::AllocationModel,
         demand_priorities_all::Vector{Int32},
     )::Nothing
-    (; secondary_network_demand, has_demand_priority) = secondary_model
+    (; secondary_network_inlets, secondary_network_demand, has_demand_priority) = secondary_model
     blocks = ALLOCATION_LP_FLOW_DEMAND_BLOCKS[3]
     scale = secondary_model.scaling.flow / primary_model.scaling.flow
 
     for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
         has_demand_priority[demand_priority_idx] || continue
         average_row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
-        for (link, demands) in secondary_network_demand
+        for (i, link) in enumerate(secondary_network_inlets)
             key = (link, demand_priority)
-            d = demands[demand_priority_idx] * scale
+            d = secondary_network_demand[i, demand_priority_idx] * scale
 
             # Demand is upper bound of what is allocated
             set_allocation_lp_bounds!(primary_model, (blocks.allocated, key), 0.0, d)
@@ -612,31 +612,10 @@ function supplied_flow_rate(volume::Float64, Δt_supplied::Union{Float64, Nothin
     return iszero(Δt_supplied) ? 0.0 : volume / Δt_supplied
 end
 
-function get_supplied_volume(
-        node::UserDemand,
-        node_id::NodeID,
-        cumulative_supplied_volume::AbstractDict,
-    )::Float64
-    return sum(
-        cumulative_supplied_volume[link_meta.link] for link_meta in node.inflow_links[node_id.idx]
-    )
-end
-
-function get_supplied_volume(
-        node,
-        node_id::NodeID,
-        cumulative_supplied_volume::AbstractDict,
-    )::Float64
-    return cumulative_supplied_volume[node.inflow_link[node_id.idx].link]
-end
-
 function reset_cumulative!(allocation_model::AllocationModel)::Nothing
-    (; cumulative_supplied_volume) = allocation_model
-
-    for link in keys(cumulative_supplied_volume)
-        cumulative_supplied_volume[link] = 0
-    end
-
+    (; user_demand_supplied_volume, flow_demand_supplied_volume) = allocation_model
+    foreach(volumes -> fill!(volumes, 0.0), user_demand_supplied_volume)
+    fill!(flow_demand_supplied_volume, 0.0)
     return nothing
 end
 
