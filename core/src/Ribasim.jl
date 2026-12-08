@@ -165,7 +165,7 @@ using MetaGraphsNext:
 using EnumX: EnumX, @enumx
 
 # Easily change an immutable field of an object.
-using Accessors: @set, @reset
+using Accessors: @set, @reset, getproperties
 
 # Iteration utilities, used to partition and group tables.
 import IterTools
