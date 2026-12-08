@@ -3,6 +3,8 @@
 #:schema https://www.schemastore.org/prek.json
 
 exclude = "core/test/data/allocation_problems"
+# `prek install` also installs the pre-push hook, which guards main
+default_install_hook_types = ["pre-commit", "pre-push"]
 
 [[repos]]
 repo = "builtin"
@@ -129,3 +131,13 @@ entry = "pixi run cargo clippy --manifest-path build/cli/Cargo.toml --all-target
 pass_filenames = false
 language = "system"
 files = "^build/cli/(src/|Cargo\\.(toml|lock)$)"
+
+[[repos.hooks]]
+id = "no-push-to-main"
+name = "no push to main"
+description = "Refuse pushes to main, which only changes through reviewed pull requests"
+entry = "sh -c 'if [ \"$PRE_COMMIT_REMOTE_BRANCH\" = refs/heads/main ]; then echo \"Pushing to main is not allowed, push your own branch and open a pull request.\"; exit 1; fi'"
+language = "system"
+stages = ["pre-push"]
+always_run = true
+pass_filenames = false
