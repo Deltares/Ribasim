@@ -68,8 +68,13 @@ function parse_allocation_lp_allocations!(
         Δt_supplied::Union{Float64, Nothing},
     )::Nothing
     (; p_independent) = p
-    (; subnetwork_id, cumulative_supplied_volume, scaling, node_ids_in_subnetwork) =
-        allocation_model
+    (;
+        subnetwork_id,
+        user_demand_supplied_volume,
+        flow_demand_supplied_volume,
+        scaling,
+        node_ids_in_subnetwork,
+    ) = allocation_model
     (; record_demand, demand_priorities_all) = p_independent.allocation
     (; demand, has_demand_priority) = node
     is_user_demand = (node isa UserDemand)
@@ -94,8 +99,10 @@ function parse_allocation_lp_allocations!(
         end
     end
 
-    for node_id in node_ids_subnetwork
+    for (i, node_id) in enumerate(node_ids_subnetwork)
         demand_id = is_user_demand ? node_id : get_external_demand_id(p_independent, node_id)
+        supplied_volume =
+            is_user_demand ? sum(user_demand_supplied_volume[i]) : flow_demand_supplied_volume[i]
 
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
             !has_demand_priority[demand_id.idx, demand_priority_idx] && continue
@@ -112,10 +119,7 @@ function parse_allocation_lp_allocations!(
                     demand[demand_id.idx, demand_priority_idx],
                     allocated_flow,
                     # NOTE: The supplied amount lags one intervention interval behind
-                    supplied_flow_rate(
-                        get_supplied_volume(node, demand_id, cumulative_supplied_volume),
-                        Δt_supplied,
-                    ),
+                    supplied_flow_rate(supplied_volume, Δt_supplied),
                 ),
             )
             if is_user_demand
@@ -243,7 +247,7 @@ function save_allocation_lp_flows!(
     append!(record_flow, values(horizontal_flow_record))
 
     # Vertical flows
-    for node_id in node_ids_in_subnetwork.basin_ids_subnetwork
+    for (k, node_id) in enumerate(node_ids_in_subnetwork.basin_ids_subnetwork)
         low_storage_factor = allocation_lp_value(allocation_model, AllocationLPColumn.low_storage_factor, node_id)
         hit_lower_bound, hit_upper_bound =
             allocation_lp_bounds_hit(allocation_model, AllocationLPColumn.low_storage_factor, node_id)
@@ -258,8 +262,8 @@ function save_allocation_lp_flows!(
                 Int32(node_id),
                 subnetwork_id,
                 (
-                    explicit_positive_forcing_volume[node_id] -
-                        implicit_negative_forcing_volume[node_id] * low_storage_factor
+                    explicit_positive_forcing_volume[k] -
+                        implicit_negative_forcing_volume[k] * low_storage_factor
                 ) / Δt_allocation,
                 hit_lower_bound,
                 hit_upper_bound,

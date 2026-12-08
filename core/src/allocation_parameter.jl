@@ -375,15 +375,18 @@ subnetwork_id: The ID of this subnetwork
 node_ids_in_subnetwork: Per node type a vector of the nodes of that type in the subnetwork
 has_demand_priority: Per demand priority in the whole model whether a demand of this priority is present in this
     subnetwork
-explicit_positive_forcing_volume: The computable cumulative forcing over the coming allocation timestep
-implicit_negative_forcing_volume: The predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
-cumulative_supplied_volume: The net volume of flow supplied to a demand node since the latest intervention
-secondary_network_demand: The total demand of the secondary network from the primary network per inlet per demand priority (irrelevant for the primary network)
+explicit_positive_forcing_volume: Per Basin, the computable cumulative forcing over the coming allocation timestep
+implicit_negative_forcing_volume: Per Basin, the predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
+user_demand_supplied_volume: Per UserDemand and per inflow link, the net volume supplied since the latest intervention
+flow_demand_inflow_links: Per node with a FlowDemand, the link of which the flow counts as supplied
+flow_demand_supplied_volume: Per node with a FlowDemand, the net volume supplied since the latest intervention
+secondary_network_inlets: The links from the primary network into this secondary network (empty for the primary network)
+secondary_network_demand: Per inlet and demand priority, the demand of this secondary network from the primary network
 flow_links_subnetwork: The physical layer flow links from which at least one node has this allocation model's subnetwork ID
 scaling: The flow and storage scaling factors to make the optimization problem more numerically stable
-level_demand_area_sum: The sum of current Basin areas per active LevelDemand priority
-level_demand_count: The number of Basins per active LevelDemand priority
-level_demand_area_scale: The mean current Basin area per active LevelDemand priority
+level_demand_area_sum: Per demand priority, the sum of the current areas of the Basins with a LevelDemand
+level_demand_count: Per demand priority, the number of Basins with a LevelDemand
+level_demand_area_scale: Per demand priority, the mean current area of the Basins with a LevelDemand
 
 The LP is the sparse matrix `A` and where the blocks of columns and rows are. They follow from the
 `builder`, which keeps the identifiers of the columns and rows. `A` is the source of truth. Only `A.nzval` changes after assembly. HiGHS
@@ -399,16 +402,23 @@ equal. They are two vectors since that is what HiGHS takes.
     subnetwork_id::Int32 = builder.subnetwork_id
     node_ids_in_subnetwork::NodeIDsInSubnetwork = builder.node_ids_in_subnetwork
     has_demand_priority::Vector{Bool} = Bool[]
-    explicit_positive_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    implicit_negative_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    cumulative_supplied_volume::OrderedDict{Tuple{NodeID, NodeID}, Float64} = OrderedDict()
-    secondary_network_demand::OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}} =
-        OrderedDict()
+    explicit_positive_forcing_volume::Vector{Float64} =
+        zeros(length(node_ids_in_subnetwork.basin_ids_subnetwork))
+    implicit_negative_forcing_volume::Vector{Float64} =
+        zeros(length(node_ids_in_subnetwork.basin_ids_subnetwork))
+    user_demand_supplied_volume::Vector{Vector{Float64}} =
+        [Float64[] for _ in node_ids_in_subnetwork.user_demand_ids_subnetwork]
+    flow_demand_inflow_links::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
+    flow_demand_supplied_volume::Vector{Float64} =
+        zeros(length(node_ids_in_subnetwork.node_ids_subnetwork_with_flow_demand))
+    secondary_network_inlets::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
+    secondary_network_demand::Matrix{Float64} =
+        zeros(length(secondary_network_inlets), length(has_demand_priority))
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = builder.flow_links_subnetwork
     scaling::ScalingFactors = ScalingFactors()
-    level_demand_area_sum::OrderedDict{Int32, Float64} = OrderedDict()
-    level_demand_count::OrderedDict{Int32, Int} = OrderedDict()
-    level_demand_area_scale::OrderedDict{Int32, Float64} = OrderedDict()
+    level_demand_area_sum::Vector{Float64} = zeros(length(has_demand_priority))
+    level_demand_count::Vector{Int} = zeros(Int, length(has_demand_priority))
+    level_demand_area_scale::Vector{Float64} = zeros(length(has_demand_priority))
     # The LP
     column_keys::AllocationLPKeys = builder.column_keys
     row_keys::AllocationLPKeys = builder.row_keys

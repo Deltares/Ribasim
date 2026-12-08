@@ -680,7 +680,7 @@ function finish_allocation_results!(model::Model)::Nothing
     (; integrator, saved) = model
     (; p_independent, current_basin_properties) = integrator.p
     (; current_storage) = current_basin_properties
-    (; allocation, user_demand, flow_demand, level_demand) = p_independent
+    (; allocation, level_demand) = p_independent
     (; allocation_models) = allocation
     save_allocation_records!(saved, p_independent)
 
@@ -694,7 +694,8 @@ function finish_allocation_results!(model::Model)::Nothing
     Δt = integrator.t - allocation.time.t_intervention
 
     for allocation_model in allocation_models
-        (; cumulative_supplied_volume, node_ids_in_subnetwork) = allocation_model
+        (; user_demand_supplied_volume, flow_demand_supplied_volume, node_ids_in_subnetwork) =
+            allocation_model
         (;
             user_demand_ids_subnetwork,
             node_ids_subnetwork_with_flow_demand,
@@ -702,23 +703,16 @@ function finish_allocation_results!(model::Model)::Nothing
         ) = node_ids_in_subnetwork
 
         # UserDemand: sum supplied volumes across all inflow links for each node
-        for id in user_demand_ids_subnetwork
+        for (i, id) in enumerate(user_demand_ids_subnetwork)
             j = searchsortedfirst(node_id, id)
-            total_supplied = sum(
-                cumulative_supplied_volume[lm.link] for
-                    lm in user_demand.inflow_links[id.idx]
-            )
+            total_supplied = sum(user_demand_supplied_volume[i])
             supplied[view(has_priority, :, j), j] .= total_supplied / Δt
         end
 
         # FlowDemand
-        for id in node_ids_subnetwork_with_flow_demand
+        for (i, id) in enumerate(node_ids_subnetwork_with_flow_demand)
             j = searchsortedfirst(node_id, id)
-            # The node can also have other control inneighbors, such as a DiscreteControl
-            flow_demand_id = get_external_demand_id(p_independent, id)
-            supplied[view(has_priority, :, j), j] .=
-                cumulative_supplied_volume[flow_demand.inflow_link[flow_demand_id.idx].link] /
-                Δt
+            supplied[view(has_priority, :, j), j] .= flow_demand_supplied_volume[i] / Δt
         end
 
         # LevelDemand
