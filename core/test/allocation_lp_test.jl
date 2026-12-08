@@ -784,3 +784,56 @@ end
         @test (lp.a_start0, lp.a_index0) == pattern
     end
 end
+
+@testitem "Allocation LP failure reports the rows and bounds that contradict each other" begin
+    import BasicModelInterface as BMI
+    using Logging
+    using Ribasim: AllocationFailure, AllocationLPColumn, NodeID, HiGHS
+
+    toml_path =
+        normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
+    config = Ribasim.Config(toml_path; results_dir = mktempdir())
+    model = Ribasim.Model(config)
+    BMI.update(model)
+    (; p_independent) = model.integrator.p
+    allocation_lps = p_independent.allocation.lps[]
+    lp = only(allocation_lps.lps)
+    (; subnetwork_id) = only(allocation_lps.allocation_models)
+
+    # The FlowBoundary takes more out of Basin #2 than it holds, and the Pump can't reverse
+    Ribasim.release_allocation_lp_stages!(lp)
+    link = (NodeID(:FlowBoundary, 1, p_independent), NodeID(:Basin, 2, p_independent))
+    column = Ribasim.allocation_lp_column(lp, AllocationLPColumn.flow, link)
+    lp.col_lower[column] = lp.col_upper[column] = -1.0e3
+    status = Ribasim.solve_allocation_lp!(lp)
+    @test status == HiGHS.kHighsModelStatusInfeasible
+
+    fail(; can_retry) = Ribasim.allocation_lp_failure(
+        allocation_lps, subnetwork_id, 1, status, config, 0.0; can_retry
+    )
+    @test_throws AllocationFailure fail(; can_retry = true)
+
+    logger = TestLogger()
+    with_logger(logger) do
+        @test_throws "Allocation optimization for subnetwork 2 at t = 0.0 s is infeasible" fail(;
+            can_retry = false
+        )
+    end
+    message = only(log.message for log in logger.logs if log.level == Logging.Error)
+    @test startswith(message, "Set of incompatible constraints found:\n")
+    lines = split(message, '\n')[2:end]
+    @test any(startswith("volume_conservation_Basin_#2_: "), lines)
+    @test any(startswith("pump_constraint_Pump_#3_: "), lines)
+    @test "flow_(FlowBoundary_#1,_Basin_#2)_ = -1000.0 => 0.0" in lines
+    # The feasibility relaxation takes what is missing from the storage of Basin #2
+    storage_line = only(filter(startswith("basin_storage_change_Basin_#2_ >= "), lines))
+    @test parse(Float64, last(split(storage_line, " => "))) ≈ 1.0e3 rtol = 1.0e-3
+
+    for name in (
+            :allocation_infeasible_problem,
+            :allocation_analysis_infeasibility,
+            :allocation_analysis_scaling,
+        )
+        @test isfile(Ribasim.results_path(config, getfield(Ribasim.RESULTS_FILENAME, name)))
+    end
+end

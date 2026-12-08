@@ -337,13 +337,12 @@ rows. The format follows from the extension of `path`, see `Highs_writeModel`.
 function write_allocation_lp(lp::AllocationLP, path::String)::Nothing
     (; highs) = lp
     pass_allocation_lp!(lp)
-    for block in instances(AllocationLPColumn.T), key in allocation_lp_keys(lp, block)
-        column = allocation_lp_column(lp, block, key)
-        HiGHS.Highs_passColName(highs.ptr, column - 1, allocation_lp_name(block, key))
+    column_names, row_names = allocation_lp_names(lp)
+    for (column, name) in enumerate(column_names)
+        HiGHS.Highs_passColName(highs.ptr, column - 1, name)
     end
-    for block in instances(AllocationLPRow.T), key in allocation_lp_keys(lp, block)
-        row = allocation_lp_row(lp, block, key)
-        HiGHS.Highs_passRowName(highs.ptr, row - 1, allocation_lp_name(block, key))
+    for (row, name) in enumerate(row_names)
+        HiGHS.Highs_passRowName(highs.ptr, row - 1, name)
     end
     status = HiGHS.Highs_writeModel(highs.ptr, path)
     # With invalid names HiGHS warns and writes generic ones, which still gives a usable file
@@ -368,7 +367,9 @@ allocation_lp_status_name(status::Integer)::String =
 
 """
 Handle a failed solve of an allocation LP. If it can be retried with a smaller timestep, throw an
-`AllocationFailure`. Otherwise write the LP to the results and give an error.
+`AllocationFailure`. Otherwise write the LP and an analysis of it to the results, and give an error.
+The analysis has the ranges of the coefficients, and for an infeasible LP the rows and bounds that
+contradict each other, see `allocation_lp_iis`.
 """
 function allocation_lp_failure(
         allocation_lps::AllocationLPs,
@@ -384,13 +385,32 @@ function allocation_lp_failure(
 
     i = findfirst(model -> model.subnetwork_id == subnetwork_id, allocation_lps.allocation_models)
     lp = allocation_lps.lps[i]
-    path = results_path(config, RESULTS_FILENAME.allocation_infeasible_problem)
-    write_allocation_lp(lp, path)
+    lp_path = results_path(config, RESULTS_FILENAME.allocation_infeasible_problem)
+    write_allocation_lp(lp, lp_path)
+    scaling_path = results_path(config, RESULTS_FILENAME.allocation_analysis_scaling)
+    analyze_allocation_lp_scaling(lp, scaling_path)
+
+    analysis = if status in
+            (HiGHS.kHighsModelStatusInfeasible, HiGHS.kHighsModelStatusUnboundedOrInfeasible)
+        iis = allocation_lp_iis(lp)
+        iis_path = results_path(config, RESULTS_FILENAME.allocation_analysis_infeasibility)
+        write(iis_path, "Set of incompatible constraints, with their violations:\n", join(iis, '\n'))
+        if isempty(iis)
+            "HiGHS found no set of contradicting rows and bounds, which points to numerical issues."
+        else
+            @error "Set of incompatible constraints found:\n$(join(iis, '\n'))"
+            "The rows and bounds that contradict each other are written to $iis_path."
+        end
+    else
+        "Ribasim doesn't have a way to resolve this status automatically. Consider tightening flow bounds (min_flow_rate, max_flow_rate) for applicable nodes."
+    end
+
     stage = iszero(stage_idx) ? "a feasible point" : allocation_lp_stage_description(lp.stages[stage_idx])
     error(
         """
         Allocation optimization for subnetwork $subnetwork_id at t = $t s is $status_name, when optimizing for $stage.
-        The LP is written to $path.
+        $analysis
+        The LP is written to $lp_path, and the ranges of its coefficients to $scaling_path.
         Fixed columns of previous stages: $(length(lp.bounds_before_fixing))
         Constrained previous stages:      $(length(lp.constrained_stages))
         """,
