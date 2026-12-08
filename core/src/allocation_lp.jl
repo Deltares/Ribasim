@@ -315,7 +315,7 @@ function allocation_lp_static_col_upper(column_axes)::AllocationLPColumnVector{F
 end
 
 """
-Build the LP of a subnetwork from the same data as the JuMP formulation in `allocation_init.jl`.
+Build the LP of a subnetwork, see `AllocationLP`.
 """
 function AllocationLP(
         allocation_model::AllocationModel,
@@ -339,7 +339,7 @@ end
 
 """
 The blocks of columns and rows of one side (`:lower` or `:upper`) of the level demands. The names
-of these blocks are the names of the JuMP variables and constraints with the side in them.
+of these blocks have the side in them.
 """
 allocation_lp_level_blocks(side::Symbol) =
     side == :lower ? ALLOCATION_LP_LEVEL_BLOCKS.lower : ALLOCATION_LP_LEVEL_BLOCKS.upper
@@ -897,20 +897,25 @@ function allocation_lp_priority_units(
 
     priorities_flow_unit = Int32[]
     priorities_storage_unit = Int32[]
+    errors = false
     for demand_priority in demand_priorities_all
         has_flow_unit =
             any(block -> has_priority(block, demand_priority), ALLOCATION_LP_FLOW_ERROR_BLOCKS)
         has_storage_unit = any(block -> has_priority(block, demand_priority), level_error_blocks)
-        has_flow_unit && has_storage_unit && error("Invalid demand priorities detected.")
+        if has_flow_unit && has_storage_unit
+            @error "For demand priority $demand_priority there are demands of both flow (UserDemand/FlowDemand) and storage (LevelDemand) type, this is not allowed because these demand types have different units."
+            errors = true
+        end
         has_flow_unit && push!(priorities_flow_unit, demand_priority)
         has_storage_unit && push!(priorities_storage_unit, demand_priority)
     end
+    errors && error("Invalid demand priorities detected.")
     return priorities_flow_unit, priorities_storage_unit
 end
 
 """
 The average errors per demand priority, and the constraints that penalize an error larger than
-the average. These follow `add_demand_objectives!`.
+the average.
 """
 function add_allocation_lp_demand_objectives!(
         builder::AllocationLPBuilder,
@@ -1021,10 +1026,8 @@ function add_allocation_lp_flow_change!(
 end
 
 """
-The stages of the lexicographic optimization, in the order of the objectives of the JuMP problem:
-the low storage factors, the demands per priority, the route priorities and the flow change. These
-follow `add_low_storage_factor_objective!`, `add_demand_objectives!`, `add_route_priority_objective!`
-and `add_flow_change!`.
+The stages of the lexicographic optimization, in order: the low storage factors, the demands per
+priority, the route priorities and the flow change.
 """
 function add_allocation_lp_objectives!(
         builder::AllocationLPBuilder,
@@ -1072,7 +1075,7 @@ function add_allocation_lp_objectives!(
     end
 
     # The route priorities of the inlets of a secondary network and of the nodes in this subnetwork.
-    # A flow can be in both, then the priorities add up like in a JuMP expression.
+    # A flow can be in both, then the priorities add up.
     route_priority_costs = OrderedDict{Tuple{NodeID, NodeID}, Float64}()
     add_route_priority(link, route_priority) =
         iszero(route_priority) ||

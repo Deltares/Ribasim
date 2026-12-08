@@ -251,32 +251,6 @@ const IndexLookup = ConstantInterpolation{
 @enumx AllocationObjectiveType demand_flow demand_storage low_storage_factor route_priorities flow_change none
 
 """
-The data associated with a single objective. Only demand objectives have demand priorities.
-Some objectives have multiple expressions which are optimized for successively in goal programming fashion,
-like for demands where the first expression optimizes for the total allocated volume and the second optimizes
-for an equal distribution.
-"""
-@kwdef struct AllocationObjective
-    type::AllocationObjectiveType.T
-    demand_priority::Int32 = 0
-    demand_priority_idx::Int = 0
-    expressions::Vector{JuMP.AffExpr} = JuMP.AffExpr[]
-    # Whether each expression is retained as a constraint for later objectives.
-    # A secondary-network connection-flow tie-break is deliberately not retained:
-    # lower-priority demand may require additional flow through that connection.
-    retain_expressions::Vector{Bool} = fill(true, length(expressions))
-end
-
-function Base.show(io::IO, objective::AllocationObjective)::Nothing
-    (; type, demand_priority) = objective
-    print(io, "AllocationObjective of type $type")
-    if startswith(string(type), "demand")
-        print(io, " with demand priority $demand_priority")
-    end
-    return nothing
-end
-
-"""
 Factors with which the variables in the allocation optimization problem are scaled.
 This doesn't change the results, it just makes the problem easier for the optimizer.
 """
@@ -327,41 +301,25 @@ Store information for a subnetwork used for allocation.
 
 subnetwork_id: The ID of this subnetwork
 node_ids_in_subnetwork: Per node type a vector of the nodes of that type in the subnetwork
-problem: The JuMP.jl model for solving the allocation problem
 has_demand_priority: Per demand priority in the whole model whether a demand of this priority is present in this
     subnetwork
-objectives: The objectives (goals) in the order in which they will be optimized for
 explicit_positive_forcing_volume: The computable cumulative forcing over the coming allocation timestep
 implicit_negative_forcing_volume: The predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
 cumulative_supplied_volume: The net volume of flow supplied to a demand node since the latest intervention
-sources: The nodes in the subnetwork which can act as sources, sorted by route priority
 secondary_network_demand: The total demand of the secondary network from the primary network per inlet per demand priority (irrelevant for the primary network)
 flow_links_subnetwork: The physical layer flow links from which at least one node has this allocation model's subnetwork ID
 scaling: The flow and storage scaling factors to make the optimization problem more numerically stable
 level_demand_area_sum: The sum of current Basin areas per active LevelDemand priority
 level_demand_count: The number of Basins per active LevelDemand priority
 level_demand_area_scale: The mean current Basin area per active LevelDemand priority
-variables_to_fix: The variables and the bound to fix them at before the next objective is optimized, so that it
-    doesn't make the last one worse, see `select_variables_to_fix!`
-bounds_before_fixing: The bounds that the fixed variables had before they were fixed
-retained_objectives: The optimized objectives that next objectives may not make worse, with their values in the
-    latest solution
-objective_constraints: Constraints on the retained objectives, only used if the problem can't be solved with
-    variables fixed, see `constrain_objectives!`
-allocation_controlled_flows: The flow variable through each allocation controlled node, set in `add_flow_change!`
-allocation_controlled: The allocation_controlled flags of the Pumps, Outlets and TabulatedRatingCurves in the
-    subnetwork that the control constraints were built for, see update_control_states!
 """
 @kwdef struct AllocationModel
     subnetwork_id::Int32
     node_ids_in_subnetwork::NodeIDsInSubnetwork
-    problem::JuMP.Model
     has_demand_priority::Vector{Bool}
-    objectives::Vector{AllocationObjective} = AllocationObjective[]
     explicit_positive_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
     implicit_negative_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
     cumulative_supplied_volume::OrderedDict{Tuple{NodeID, NodeID}, Float64} = OrderedDict()
-    sources::OrderedDict{Int32, NodeID} = OrderedDict()
     secondary_network_demand::OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}} =
         OrderedDict()
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = Vector{Tuple{NodeID, NodeID}}()
@@ -369,15 +327,6 @@ allocation_controlled: The allocation_controlled flags of the Pumps, Outlets and
     level_demand_area_sum::OrderedDict{Int32, Float64} = OrderedDict()
     level_demand_count::OrderedDict{Int32, Int} = OrderedDict()
     level_demand_area_scale::OrderedDict{Int32, Float64} = OrderedDict()
-    variables_to_fix::Vector{Tuple{JuMP.VariableRef, Float64}} =
-        Tuple{JuMP.VariableRef, Float64}[]
-    bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
-        OrderedDict()
-    retained_objectives::Vector{Tuple{JuMP.AffExpr, Float64}} =
-        Tuple{JuMP.AffExpr, Float64}[]
-    objective_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
-    allocation_controlled_flows::OrderedDict{NodeID, JuMP.VariableRef} = OrderedDict()
-    allocation_controlled::Vector{Bool} = Bool[]
 end
 
 struct DemandRecordDatum

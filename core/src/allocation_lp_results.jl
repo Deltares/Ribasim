@@ -1,7 +1,6 @@
 """
 Read the results of the allocation LPs of one allocation timestep: the allocations to the demands,
-the flows for the output, and the flow rates of the nodes that are controlled by allocation. These
-follow `parse_allocations!`, `save_flows!` and `apply_control_from_allocation!`.
+the flows for the output, and the flow rates of the nodes that are controlled by allocation.
 
 The columns fixed by the hand-over between stages are released first, so that the bounds which
 are hit are those of the allocation data. The solution doesn't change by that.
@@ -31,7 +30,7 @@ allocation_lp_value(lp::AllocationLP, block::AllocationLPColumn.T, key)::Float64
 
 """
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
-ulps short of an active bound. This follows `get_bounds_hit`.
+ulps short of an active bound.
 """
 function allocation_lp_bounds_hit(
         lp::AllocationLP,
@@ -183,7 +182,7 @@ function parse_allocation_lp_allocations!(
     return nothing
 end
 
-"Save the flows of the allocation for output. This follows `save_flows!`."
+"Save the flows of the allocation for output"
 function save_allocation_lp_flows!(
         p::Parameters,
         t::Float64,
@@ -278,7 +277,7 @@ end
 
 """
 Set the flow rate of the Pumps, Outlets and TabulatedRatingCurves that are controlled by
-allocation to their flow in the allocation. This follows `apply_control_from_allocation!`.
+allocation to their flow in the allocation.
 """
 function apply_control_from_allocation_lp!(
         node::Union{Pump, Outlet, TabulatedRatingCurve},
@@ -307,7 +306,7 @@ end
 
 """
 The Basin storages at the end of the allocation timestep, from which the next allocation timestep
-starts. This follows `update_allocation_storage!`.
+starts.
 """
 function update_allocation_lp_storage!(
         storage::Vector{Float64},
@@ -324,7 +323,7 @@ end
 
 """
 The name of a column or row in a file, which is the name of its block and its identifier. Spaces and
-brackets are replaced by underscores as JuMP did and a minus sign is spelled out, since HiGHS rejects
+brackets are replaced by underscores and a minus sign is spelled out, since HiGHS rejects
 those characters in LP file names.
 """
 allocation_lp_name(block, key::AllocationLPKey)::String =

@@ -3,15 +3,9 @@ Set the values of the allocation LP for one allocation timestep: the coefficient
 matrix, the bounds of the rows and the bounds of the columns. The pattern of the matrix
 doesn't change, see `AllocationLP`.
 
-The functions follow the ones that do the same for the JuMP problem, in the same order,
-see `update_allocation!`:
-
-- `set_allocation_lp_simulation_data!` follows `set_simulation_data!`
-- `set_allocation_lp_demands!` follows `reset_demand_coefficients` and `set_demands!`
-- `update_allocation_lp_flow_bounds!` follows `update_flow_variable_bounds!`
-- `update_allocation_lp_user_demand_flow_bounds!` follows `update_user_demand_flow_bounds!`
-- `update_allocation_lp_flow_demand_bounds!` follows `update_flow_demand_variable_bounds!`
-- `normalize_allocation_lp_flow_demand!` follows `normalize_flow_demand_objectives!`
+In order, these are the flow bounds, the data of the simulation (`set_allocation_lp_simulation_data!`),
+the demands (`set_allocation_lp_demands!`), the flow bounds of the demand nodes, the normalization of
+the flow demands (`normalize_allocation_lp_flow_demand!`), the control states and the stage costs.
 
 Not yet set are the values that follow from the solutions of other subnetworks, which are the
 secondary network demands in the primary network and the allocated flows to the secondary networks.
@@ -92,12 +86,12 @@ end
 """
 Switch the rows of the Pumps, Outlets and TabulatedRatingCurves between control by allocation and
 their linearized flow-level relation, as their control states say. The rows of the state that
-doesn't hold are free, and the columns that only these rows use are fixed at 0. This takes the
-place of rebuilding the constraints in the JuMP problem (`rebuild_control_constraints!`), so the
-pattern of the LP stays the same. The rows that hold got their values before.
+doesn't hold are free, and the columns that only these rows use are fixed at 0. This way the
+pattern of the LP stays the same when a control state changes. The rows that hold got their values before.
 
 The weights of the flow change stage increase slightly over the nodes that are controlled by
-allocation, in the order of their node types and IDs, see `add_flow_change!`.
+allocation, in the order of their node types and IDs, so that ties between them are broken the same
+way every time.
 """
 function set_allocation_lp_control_states!(
         lp::AllocationLP,
@@ -338,7 +332,7 @@ function set_allocation_lp_simulation_data!(
                 vertical_flux.infiltration[idx]
         ) * Δt_allocation
 
-        # The semi-implicit discretization of the water balance, see `add_conservation!`
+        # The semi-implicit discretization of the water balance
         row = (AllocationLPRow.volume_conservation, basin_id)
         for other_id in basin.inflow_ids[idx]
             set_allocation_lp_coefficient!(
@@ -378,7 +372,8 @@ end
 
 """
 Set the linearized flow constraints of the connector nodes which are not controlled by
-allocation, see `set_linearized_connector_constraints!`.
+allocation: the flow at the linearization point plus its derivatives to the storage changes of the
+Basins at both sides.
 """
 function set_allocation_lp_linearized_connectors!(
         lp::AllocationLP,
@@ -565,12 +560,14 @@ function set_allocation_lp_demands!(
         Δt_allocation::Float64,
         secondary_networks,
     )::Nothing
-    (; node_ids_in_subnetwork, objectives) = allocation_model
+    (; node_ids_in_subnetwork) = allocation_model
     (; user_demand, flow_demand, level_demand) = p.p_independent
 
-    # The average errors are the sums over the demands, which are added up below
-    for objective in objectives
-        (; type, demand_priority) = objective
+    # The average errors are the sums over the demands, which are added up below. Every objective
+    # has its last stage once.
+    for stage in lp.stages
+        stage.last_of_objective || continue
+        (; type, demand_priority) = stage
         if type == AllocationObjectiveType.demand_flow
             set_allocation_lp_coefficient!(
                 lp,
@@ -630,7 +627,7 @@ function set_allocation_lp_demands!(
     )::Nothing
     (; demand_priorities_all) = p.p_independent.allocation
     (; has_demand_priority, demand, demand_interpolation) = node
-    (; objectives, scaling) = allocation_model
+    (; scaling) = allocation_model
     is_flow_demand = (node isa FlowDemand)
 
     allocated_block = blocks.allocated
@@ -643,8 +640,8 @@ function set_allocation_lp_demands!(
                 node_id in demand_node_ids_subnetwork
         ) || continue
 
-        objective = get_objective_data_of_demand_priority(objectives, demand_priority)
-        (objective.type != AllocationObjectiveType.demand_flow) && continue
+        stage_idx = findfirst(stage -> stage.demand_priority == demand_priority, lp.stages)
+        (lp.stages[stage_idx].type != AllocationObjectiveType.demand_flow) && continue
 
         for node_id in demand_node_ids_subnetwork
             !has_demand_priority[node_id.idx, demand_priority_idx] && continue
@@ -938,16 +935,17 @@ function update_allocation_lp_flow_demand_bounds!(
 end
 
 """
-Normalize each flow-demand priority's first objective and average-error constraint, see
-`normalize_flow_demand_objectives!`.
+Normalize each flow-demand priority's first objective and average-error constraint, so that the
+demand priorities weigh the same whatever the size of their demands.
 """
 function normalize_allocation_lp_flow_demand!(
         lp::AllocationLP,
         allocation_model::AllocationModel,
     )::Nothing
-    (; objectives) = allocation_model
-    for objective in objectives
-        (; type, demand_priority) = objective
+    # Every objective has its last stage once
+    for stage in lp.stages
+        stage.last_of_objective || continue
+        (; type, demand_priority) = stage
         type == AllocationObjectiveType.demand_flow || continue
 
         row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)

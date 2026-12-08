@@ -5,8 +5,8 @@ function AllocationLPs(p_independent::ParametersIndependent)::AllocationLPs
 end
 
 """
-Optimize the allocation LPs of all subnetworks for one allocation timestep, like `update_allocation!`
-does with the JuMP problems, up to reading the results. The scaling factors and the linearization of
+Optimize the allocation LPs of all subnetworks for one allocation timestep, up to reading the
+results, see `update_allocation!`. The scaling factors and the linearization of
 the flows are those of this timestep, see `update_scaling!` and `linearize_flows!`.
 
 With a primary network, the secondary networks first find the demands they ask from the primary
@@ -77,7 +77,7 @@ end
 
 """
 Let the inlets of a secondary network take water from the primary network only, so that its demands
-are collected up to the capacity of the inlets. This follows `preprocess_demand_collection!`.
+are collected up to the capacity of the inlets.
 """
 function preprocess_allocation_lp_demand_collection!(
         lp::AllocationLP,
@@ -95,8 +95,7 @@ end
 
 """
 Set the demands that a secondary network asks from the primary network in the LP of the primary
-network, like the demands of a node, see `set_allocation_lp_demands!`. This follows
-`set_secondary_network_demands!`.
+network, like the demands of a node, see `set_allocation_lp_demands!`.
 """
 function set_allocation_lp_secondary_network_demands!(
         lp::AllocationLP,
@@ -135,7 +134,7 @@ end
 
 """
 Fix the flow through the inlets of each secondary network at what the primary network allocated
-to it. This follows `allocate_flows_to_subnetwork`.
+to it.
 """
 function allocate_allocation_lp_flows_to_subnetworks!(
         allocation_lps::AllocationLPs,
