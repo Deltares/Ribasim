@@ -450,8 +450,7 @@ function DemandPriorityIterator(
         p_independent.allocation
 
     for allocation_model in allocation_models
-        # The primary network has no connections to a primary network
-        if link in get(primary_network_connections, allocation_model.subnetwork_id, ())
+        if link in primary_network_connections[allocation_model.subnetwork_id]
             return DemandPriorityIterator(
                 link[2],
                 demand_priorities_all,
