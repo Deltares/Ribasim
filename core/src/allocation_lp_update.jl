@@ -1,22 +1,3 @@
-"""
-The allocation LPs of all subnetworks, in the order of the allocation models, and which of the
-subnetworks are secondary networks and which is the primary network, which is known when the
-model is initialized.
-"""
-@kwdef struct AllocationLPs
-    allocation_models::Vector{AllocationModel}
-    lps::Vector{AllocationLP}
-    # The indices of the secondary networks, in the order of their subnetwork IDs
-    secondary_indices::Vector{Int} = sort!(
-        findall(model -> !is_primary_network(model.subnetwork_id), allocation_models);
-        by = i -> allocation_models[i].subnetwork_id,
-    )
-    secondary_networks::Vector{AllocationModel} = allocation_models[secondary_indices]
-    # The index of the primary network, or 0 if there is none
-    primary_index::Int =
-        something(findfirst(model -> is_primary_network(model.subnetwork_id), allocation_models), 0)
-end
-
 function AllocationLPs(p_independent::ParametersIndependent)::AllocationLPs
     (; allocation_models) = p_independent.allocation
     lps = [AllocationLP(allocation_model, p_independent) for allocation_model in allocation_models]

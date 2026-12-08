@@ -466,6 +466,9 @@ Data for the allocation timestepping
     t_intervention_end::Float64 = 0.0
 end
 
+include("allocation_lp_highs.jl")
+include("allocation_lp_types.jl")
+
 """
 Object for all information about allocation
 subnetwork_ids: The unique sorted allocation network IDs
