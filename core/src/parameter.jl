@@ -296,39 +296,6 @@ be of `ForwardDiff.Dual` type. This second version of the cache is created by Di
     current_low_storage_factor::Vector{Float64} = zeros(n)
 end
 
-"""
-Store information for a subnetwork used for allocation.
-
-subnetwork_id: The ID of this subnetwork
-node_ids_in_subnetwork: Per node type a vector of the nodes of that type in the subnetwork
-has_demand_priority: Per demand priority in the whole model whether a demand of this priority is present in this
-    subnetwork
-explicit_positive_forcing_volume: The computable cumulative forcing over the coming allocation timestep
-implicit_negative_forcing_volume: The predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
-cumulative_supplied_volume: The net volume of flow supplied to a demand node since the latest intervention
-secondary_network_demand: The total demand of the secondary network from the primary network per inlet per demand priority (irrelevant for the primary network)
-flow_links_subnetwork: The physical layer flow links from which at least one node has this allocation model's subnetwork ID
-scaling: The flow and storage scaling factors to make the optimization problem more numerically stable
-level_demand_area_sum: The sum of current Basin areas per active LevelDemand priority
-level_demand_count: The number of Basins per active LevelDemand priority
-level_demand_area_scale: The mean current Basin area per active LevelDemand priority
-"""
-@kwdef struct AllocationModel
-    subnetwork_id::Int32
-    node_ids_in_subnetwork::NodeIDsInSubnetwork
-    has_demand_priority::Vector{Bool}
-    explicit_positive_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    implicit_negative_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    cumulative_supplied_volume::OrderedDict{Tuple{NodeID, NodeID}, Float64} = OrderedDict()
-    secondary_network_demand::OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}} =
-        OrderedDict()
-    flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = Vector{Tuple{NodeID, NodeID}}()
-    scaling::ScalingFactors = ScalingFactors()
-    level_demand_area_sum::OrderedDict{Int32, Float64} = OrderedDict()
-    level_demand_count::OrderedDict{Int32, Int} = OrderedDict()
-    level_demand_area_scale::OrderedDict{Int32, Float64} = OrderedDict()
-end
-
 struct DemandRecordDatum
     time::Float64
     subnetwork_id::Int32
@@ -433,7 +400,7 @@ record_flow: A record of all flows computed by allocation optimization, eventual
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
 flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
-lps: The allocation LPs of the subnetworks, see `AllocationLPs`
+networks: The primary network and secondary networks of the allocation models, see `AllocationNetworks`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -451,7 +418,7 @@ lps: The allocation LPs of the subnetworks, see `AllocationLPs`
     # Set when allocation is initialized, since its size follows from the model
     flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
     # The LPs of the subnetworks, set when allocation is initialized, after the allocation models
-    lps::Base.RefValue{AllocationLPs} = Ref{AllocationLPs}()
+    networks::Base.RefValue{AllocationNetworks} = Ref{AllocationNetworks}()
 end
 
 """

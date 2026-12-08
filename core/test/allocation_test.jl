@@ -8,7 +8,7 @@
     model = Ribasim.run(toml_path)
     @test success(model)
     (; p_independent) = model.integrator.p
-    lp = only(p_independent.allocation.lps[].lps)
+    lp = only(p_independent.allocation.allocation_models)
     (; stages) = lp
     block_columns(block) = collect(lp.column_axes[Ribasim.allocation_lp_block_index(block)])
     user_demand_ids = [NodeID(:UserDemand, i, p_independent) for i in (5, 6)]
@@ -92,7 +92,7 @@ end
     @test storage[stage_5] ≈ u_stage_5.(t[stage_5]) rtol = 1.0e-10
 
     # Isolated LevelDemand + Basin pair to test optional min_level
-    lp = allocation.lps[].lps[2]
+    lp = allocation.allocation_models[2]
     basin_id = NodeID(:Basin, 7, p_independent)
     @test iszero(Ribasim.allocation_lp_value(lp, Ribasim.AllocationLPColumn.basin_storage_change, basin_id))
 
@@ -282,7 +282,7 @@ end
 
     # A low storage factor below 1 is only needed when the Basin runs empty
     block = Ribasim.AllocationLPColumn.low_storage_factor
-    for lp in allocation.lps[].lps, key in Ribasim.allocation_lp_keys(lp, block)
+    for lp in allocation.allocation_models, key in Ribasim.allocation_lp_keys(lp, block)
         basin_id = key.node
         @test Ribasim.allocation_lp_value(lp, block, key) ≈ 1 ||
             current_storage[basin_id.idx] ≤ basin.low_storage_threshold[basin_id.idx]
@@ -343,7 +343,7 @@ end
     (; p_independent) = model.integrator.p
     (; allocation, user_demand, outlet) = p_independent
     allocation_model = only(allocation.allocation_models)
-    lp = only(allocation.lps[].lps)
+    lp = only(allocation.allocation_models)
     # The bounds from the allocation data, not those fixed by the hand-over between stages
     Ribasim.release_allocation_lp_fixed_columns!(lp)
     (; scaling) = allocation_model
@@ -387,7 +387,7 @@ end
     (; p_independent) = model.integrator.p
     (; allocation, manning_resistance) = p_independent
     (; scaling) = only(allocation.allocation_models)
-    lp = only(allocation.lps[].lps)
+    lp = only(allocation.allocation_models)
     Ribasim.release_allocation_lp_fixed_columns!(lp)
 
     manning_id = NodeID(:ManningResistance, 2, p_independent)
@@ -562,7 +562,7 @@ end
                 )
 
                 for model in models
-                    lp = model.integrator.p.p_independent.allocation.lps[].lps[i]
+                    lp = model.integrator.p.p_independent.allocation.allocation_models[i]
                     # Which columns the hand-over between stages fixed depends on the duals,
                     # which are not unique, so compare the LPs without the hand-over
                     Ribasim.release_allocation_lp_stages!(lp)
@@ -719,7 +719,7 @@ end
 
     # Every solve passes the whole LP to HiGHS, which drops the basis of the previous solve, so
     # solving again takes the same path to the same optimum
-    lp = only(model.integrator.p.p_independent.allocation.lps[].lps)
+    lp = only(model.integrator.p.p_independent.allocation.allocation_models)
     function lp_iterations()
         count = Ref{Ribasim.HiGHS.HighsInt}(0)
         Ribasim.HiGHS.Highs_getIntInfoValue(lp.highs.ptr, "simplex_iteration_count", count)
@@ -849,7 +849,7 @@ end
     time.dt = dtmax
     # A low storage factor of at least 2 makes every allocation LP infeasible. Its bounds are
     # those by definition, which are not set again per allocation timestep.
-    lp = first(allocation.lps[].lps)
+    lp = first(allocation.allocation_models)
     lp.col_lower.low_storage_factor[1] = 2.0
     @test_throws ErrorException update_allocation_until!(integrator, 86400.0)
     @test time.dt == dtmin
@@ -886,17 +886,17 @@ end
     node_id = only(tabulated_rating_curve.node_id)
     inflow_id = tabulated_rating_curve.inflow_link[node_id.idx].link[1]
     @test inflow_id.idx != node_id.idx
-    allocation_lps = allocation.lps[]
+    networks = allocation.networks[]
     i = findfirst(
         am -> node_id in am.node_ids_in_subnetwork.tabulated_rating_curve_ids_subnetwork,
-        allocation_lps.allocation_models,
+        networks.allocation_models,
     )
-    lp = allocation_lps.lps[i]
-    allocation_model = allocation_lps.allocation_models[i]
+    lp = networks.allocation_models[i]
+    allocation_model = networks.allocation_models[i]
 
     tabulated_rating_curve.allocation_controlled[node_id.idx] = true
     current_area .= 1000.0 .* eachindex(current_area)
-    Ribasim.set_allocation_lp_simulation_data!(lp, allocation_model, tabulated_rating_curve, p, t)
+    Ribasim.set_allocation_lp_simulation_data!(lp, tabulated_rating_curve, p, t)
 
     qh = tabulated_rating_curve.interpolations[
         tabulated_rating_curve.current_interpolation_index[node_id.idx](t),
@@ -920,9 +920,9 @@ end
         @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
     )
     model = Ribasim.Model(toml_path)
-    allocation_lps = model.integrator.p.p_independent.allocation.lps[]
-    lp = only(allocation_lps.lps)
-    allocation_model = only(allocation_lps.allocation_models)
+    networks = model.integrator.p.p_independent.allocation.networks[]
+    lp = only(networks.allocation_models)
+    allocation_model = only(networks.allocation_models)
     (; scaling) = allocation_model
     key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRow.linear_resistance_constraint))
     row = (AllocationLPRow.linear_resistance_constraint, key.node)
