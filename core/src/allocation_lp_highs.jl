@@ -19,10 +19,13 @@ mutable struct AllocationLPHighs
         # Unknown, also when the presolved problem was solved to optimality. For large problems
         # this happens much less often with max value scaling than with the default equilibration.
         set_allocation_lp_option!(highs, "simplex_scale_strategy", 4)
-        # The option "threads" is not set. HiGHS creates its threads on the first solve of an OS
-        # thread, and a later solve with another value on that thread fails. As long as the JuMP
-        # problem also solves, that value must be the default. Parallelism is to be over the LPs
-        # of subnetworks, each with a serial HiGHS, which is set where that is introduced.
+        # On Windows HiGHS.jl sets the threads to half the logical processors, against a hang of
+        # HiGHS (ERGO-Code/HiGHS#1257). HiGHS fixes its thread scheduler at the first solve, and
+        # a later solve that asks for another number of threads fails, so the same value keeps
+        # the HiGHS of JuMP working in the same process.
+        if Sys.iswindows()
+            set_allocation_lp_option!(highs, "threads", max(1, div(length(Sys.cpu_info()), 2)))
+        end
         return highs
     end
 end
