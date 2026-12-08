@@ -75,6 +75,8 @@ def continuouscontrolvariableschema_migration(
 ) -> DataFrame:
     if schema_version == 0:
         df.drop(columns="listen_node_type", inplace=True, errors="ignore")
+    if schema_version < 12:
+        _rename_column(df, "look_ahead", "time_shift")
     return df
 
 
@@ -83,6 +85,8 @@ def discretecontrolvariableschema_migration(
 ) -> DataFrame:
     if schema_version == 0:
         df.drop(columns="listen_node_type", inplace=True, errors="ignore")
+    if schema_version < 12:
+        _rename_column(df, "look_ahead", "time_shift")
     return df
 
 

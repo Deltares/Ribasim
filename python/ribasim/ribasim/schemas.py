@@ -41,9 +41,9 @@ class BasinConcentrationSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
     substance: pd.StringDtype = pa.Field(nullable=False)
-    drainage: float = pa.Field(nullable=True)
-    precipitation: float = pa.Field(nullable=True)
-    surface_runoff: float = pa.Field(nullable=True)
+    drainage: float = pa.Field(nullable=True, ge=0.0)
+    precipitation: float = pa.Field(nullable=True, ge=0.0)
+    surface_runoff: float = pa.Field(nullable=True, ge=0.0)
 
 
 class BasinConcentrationExternalSchema(_BaseSchema):
@@ -52,7 +52,7 @@ class BasinConcentrationExternalSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
     substance: pd.StringDtype = pa.Field(nullable=False)
-    concentration: float = pa.Field(nullable=False)
+    concentration: float = pa.Field(nullable=False, ge=0.0)
 
 
 class BasinConcentrationStateSchema(_BaseSchema):
@@ -60,7 +60,7 @@ class BasinConcentrationStateSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     substance: pd.StringDtype = pa.Field(nullable=False)
-    concentration: float = pa.Field(nullable=False)
+    concentration: float = pa.Field(nullable=False, ge=0.0)
 
 
 class BasinMassLoadSchema(_BaseSchema):
@@ -92,11 +92,11 @@ class BasinStaticSchema(_BaseSchema):
     _node_id_relation: str = "subset"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    drainage: float = pa.Field(nullable=True)
-    potential_evaporation: float = pa.Field(nullable=True)
-    infiltration: float = pa.Field(nullable=True)
-    precipitation: float = pa.Field(nullable=True)
-    surface_runoff: float = pa.Field(nullable=True)
+    drainage: float = pa.Field(nullable=True, ge=0.0)
+    potential_evaporation: float = pa.Field(nullable=True, ge=0.0)
+    infiltration: float = pa.Field(nullable=True, ge=0.0)
+    precipitation: float = pa.Field(nullable=True, ge=0.0)
+    surface_runoff: float = pa.Field(nullable=True, ge=0.0)
 
 
 class BasinSubgridSchema(_BaseSchema):
@@ -123,11 +123,11 @@ class BasinTimeSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
-    drainage: float = pa.Field(nullable=True)
-    potential_evaporation: float = pa.Field(nullable=True)
-    infiltration: float = pa.Field(nullable=True)
-    precipitation: float = pa.Field(nullable=True)
-    surface_runoff: float = pa.Field(nullable=True)
+    drainage: float = pa.Field(nullable=True, ge=0.0)
+    potential_evaporation: float = pa.Field(nullable=True, ge=0.0)
+    infiltration: float = pa.Field(nullable=True, ge=0.0)
+    precipitation: float = pa.Field(nullable=True, ge=0.0)
+    surface_runoff: float = pa.Field(nullable=True, ge=0.0)
 
 
 class ContinuousControlFunctionSchema(_BaseSchema):
@@ -145,9 +145,12 @@ class ContinuousControlVariableSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     compound_variable_id: pd.Int32Dtype = pa.Field(nullable=True)
     listen_node_id: pd.Int32Dtype = pa.Field(nullable=True)
-    variable: pd.StringDtype = pa.Field(nullable=False)
+    variable: pd.StringDtype = pa.Field(
+        nullable=False,
+        str_matches=r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$",
+    )
     weight: float = pa.Field(nullable=True)
-    look_ahead: float = pa.Field(nullable=True)
+    time_shift: float = pa.Field(nullable=True)
     function: pd.StringDtype = pa.Field(nullable=True)
     coefficient: float = pa.Field(nullable=True)
     offset: float = pa.Field(nullable=True)
@@ -162,6 +165,15 @@ class DiscreteControlConditionSchema(_BaseSchema):
     threshold_high: float = pa.Field(nullable=False)
     threshold_low: float = pa.Field(nullable=True)
     time: pd.Timestamp = pa.Field(nullable=True)
+
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_threshold_low_threshold_high(cls, df) -> pd.Series:
+        low = df["threshold_low"]
+        high = df["threshold_high"]
+        ok = low <= high
+        ok = ok | low.isna() | high.isna()
+        return ok
 
 
 class DiscreteControlLogicSchema(_BaseSchema):
@@ -178,9 +190,12 @@ class DiscreteControlVariableSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     compound_variable_id: np.int32 = pa.Field(nullable=False)
     listen_node_id: pd.Int32Dtype = pa.Field(nullable=True)
-    variable: pd.StringDtype = pa.Field(nullable=False)
+    variable: pd.StringDtype = pa.Field(
+        nullable=False,
+        str_matches=r"^(level|storage|flow_rate|one|(concentration|concentration_external|compound_variable)\..*)$",
+    )
     weight: float = pa.Field(nullable=True)
-    look_ahead: float = pa.Field(nullable=True)
+    time_shift: float = pa.Field(nullable=True)
     function: pd.StringDtype = pa.Field(nullable=True)
     coefficient: float = pa.Field(nullable=True)
     offset: float = pa.Field(nullable=True)
@@ -192,14 +207,14 @@ class FlowBoundaryConcentrationSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
     substance: pd.StringDtype = pa.Field(nullable=False)
-    concentration: float = pa.Field(nullable=False)
+    concentration: float = pa.Field(nullable=False, ge=0.0)
 
 
 class FlowBoundaryStaticSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    flow_rate: float = pa.Field(nullable=False)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
 
 
 class FlowBoundaryTimeSchema(_BaseSchema):
@@ -207,8 +222,8 @@ class FlowBoundaryTimeSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
-    flow_rate: float = pa.Field(nullable=False)
-    interpolation: pd.StringDtype = pa.Field(nullable=True)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
+    interpolation: pd.StringDtype = pa.Field(nullable=True, isin=["block", "linear"])
 
 
 class FlowDemandStaticSchema(_BaseSchema):
@@ -233,7 +248,7 @@ class JunctionStaticSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     to_node_id: np.int32 = pa.Field(nullable=False)
-    fraction: float = pa.Field(nullable=True)
+    fraction: float = pa.Field(nullable=True, ge=0.0, le=1.0)
 
 
 class LevelBoundaryConcentrationSchema(_BaseSchema):
@@ -242,7 +257,7 @@ class LevelBoundaryConcentrationSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
     substance: pd.StringDtype = pa.Field(nullable=False)
-    concentration: float = pa.Field(nullable=False)
+    concentration: float = pa.Field(nullable=False, ge=0.0)
 
 
 class LevelBoundaryStaticSchema(_BaseSchema):
@@ -268,6 +283,14 @@ class LevelDemandStaticSchema(_BaseSchema):
     max_level: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)
 
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_level_max_level(cls, df) -> pd.Series:
+        low = df["min_level"].fillna(-np.inf)
+        high = df["max_level"].fillna(np.inf)
+        ok = low <= high
+        return ok
+
 
 class LevelDemandTimeSchema(_BaseSchema):
     _node_id_relation: str = "partition"
@@ -277,6 +300,14 @@ class LevelDemandTimeSchema(_BaseSchema):
     min_level: float = pa.Field(nullable=True)
     max_level: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)
+
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_level_max_level(cls, df) -> pd.Series:
+        low = df["min_level"].fillna(-np.inf)
+        high = df["max_level"].fillna(np.inf)
+        ok = low <= high
+        return ok
 
 
 class LinearResistanceStaticSchema(_BaseSchema):
@@ -298,6 +329,11 @@ class ManningResistanceStaticSchema(_BaseSchema):
     profile_slope: float = pa.Field(nullable=False)
     control_state: pd.StringDtype = pa.Field(nullable=True)
 
+    @pa.dataframe_check
+    @classmethod
+    def _not_all_zero_profile_width_profile_slope(cls, df) -> pd.Series:
+        return ~((df["profile_width"] == 0) & (df["profile_slope"] == 0))
+
 
 class ObservationTimeSchema(_BaseSchema):
     _node_id_relation: str = "subset"
@@ -312,7 +348,7 @@ class OutletStaticSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    flow_rate: float = pa.Field(nullable=False)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
     min_flow_rate: float = pa.Field(nullable=True)
     max_flow_rate: float = pa.Field(nullable=True)
     min_upstream_level: float = pa.Field(nullable=True)
@@ -320,17 +356,43 @@ class OutletStaticSchema(_BaseSchema):
     control_state: pd.StringDtype = pa.Field(nullable=True)
     allocation_controlled: pd.BooleanDtype = pa.Field(nullable=True)
 
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_flow_rate_max_flow_rate(cls, df) -> pd.Series:
+        low = df["min_flow_rate"].fillna(0.0)
+        high = df["max_flow_rate"].fillna(np.inf)
+        ok = low <= high
+        ok = ok | (
+            df["control_state"].notna()
+            & (df["min_flow_rate"].isna() | df["max_flow_rate"].isna())
+        )
+        return ok
+
+    @pa.dataframe_check
+    @classmethod
+    def _finite_if_max_flow_rate_allocation_controlled(cls, df) -> pd.Series:
+        flag = df["allocation_controlled"].fillna(False).astype(bool)
+        return ~flag | np.isfinite(df["max_flow_rate"].fillna(np.inf).astype(float))
+
 
 class OutletTimeSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
-    flow_rate: float = pa.Field(nullable=False)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
     min_flow_rate: float = pa.Field(nullable=True)
     max_flow_rate: float = pa.Field(nullable=True)
     min_upstream_level: float = pa.Field(nullable=True)
     max_downstream_level: float = pa.Field(nullable=True)
+
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_flow_rate_max_flow_rate(cls, df) -> pd.Series:
+        low = df["min_flow_rate"].fillna(0.0)
+        high = df["max_flow_rate"].fillna(np.inf)
+        ok = low <= high
+        return ok
 
 
 class PidControlStaticSchema(_BaseSchema):
@@ -361,7 +423,7 @@ class PumpStaticSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    flow_rate: float = pa.Field(nullable=False)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
     min_flow_rate: float = pa.Field(nullable=True)
     max_flow_rate: float = pa.Field(nullable=True)
     min_upstream_level: float = pa.Field(nullable=True)
@@ -369,17 +431,43 @@ class PumpStaticSchema(_BaseSchema):
     control_state: pd.StringDtype = pa.Field(nullable=True)
     allocation_controlled: pd.BooleanDtype = pa.Field(nullable=True)
 
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_flow_rate_max_flow_rate(cls, df) -> pd.Series:
+        low = df["min_flow_rate"].fillna(0.0)
+        high = df["max_flow_rate"].fillna(np.inf)
+        ok = low <= high
+        ok = ok | (
+            df["control_state"].notna()
+            & (df["min_flow_rate"].isna() | df["max_flow_rate"].isna())
+        )
+        return ok
+
+    @pa.dataframe_check
+    @classmethod
+    def _finite_if_max_flow_rate_allocation_controlled(cls, df) -> pd.Series:
+        flag = df["allocation_controlled"].fillna(False).astype(bool)
+        return ~flag | np.isfinite(df["max_flow_rate"].fillna(np.inf).astype(float))
+
 
 class PumpTimeSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
-    flow_rate: float = pa.Field(nullable=False)
+    flow_rate: float = pa.Field(nullable=False, ge=0.0)
     min_flow_rate: float = pa.Field(nullable=True)
     max_flow_rate: float = pa.Field(nullable=True)
     min_upstream_level: float = pa.Field(nullable=True)
     max_downstream_level: float = pa.Field(nullable=True)
+
+    @pa.dataframe_check
+    @classmethod
+    def _ordered_min_flow_rate_max_flow_rate(cls, df) -> pd.Series:
+        low = df["min_flow_rate"].fillna(0.0)
+        high = df["max_flow_rate"].fillna(np.inf)
+        ok = low <= high
+        return ok
 
 
 class TabulatedRatingCurveStaticSchema(_BaseSchema):
@@ -416,8 +504,8 @@ class UserDemandStaticSchema(_BaseSchema):
     _node_id_relation: str = "partition"
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
-    demand: float = pa.Field(nullable=True)
-    return_factor: float = pa.Field(nullable=False)
+    demand: float = pa.Field(nullable=True, ge=0.0)
+    return_factor: float = pa.Field(nullable=False, ge=0.0, le=1.0)
     min_level: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)
 
@@ -427,7 +515,7 @@ class UserDemandTimeSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
-    demand: float = pa.Field(nullable=False)
-    return_factor: float = pa.Field(nullable=False)
+    demand: float = pa.Field(nullable=False, ge=0.0)
+    return_factor: float = pa.Field(nullable=False, ge=0.0, le=1.0)
     min_level: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)

@@ -965,7 +965,7 @@ function compound_variable_value(
 
     value = zero(typeof(t))
     for subvariable in compound_variable.subvariables
-        (; listen_node_id, variable, weight, look_ahead, type) = subvariable
+        (; listen_node_id, variable, weight, time_shift, type) = subvariable
 
         sub_value = if type == ListenVariableType.CompoundVariable
             compound_variable_value(
@@ -981,7 +981,7 @@ function compound_variable_value(
                 get_level(storage[listen_node_id.idx], p, listen_node_id, t)
             elseif listen_node_id.type == NodeType.LevelBoundary
                 # Level boundary level
-                level_boundary.level[listen_node_id.idx](t + look_ahead)
+                level_boundary.level[listen_node_id.idx](t + time_shift)
             else
                 error("Cannot obtain variable `$variable` from $listen_node_id.")
             end
@@ -990,7 +990,7 @@ function compound_variable_value(
         elseif type == ListenVariableType.FlowRate
             if listen_node_id.type == NodeType.FlowBoundary
                 # Flow boundary flow rate
-                flow_boundary.flow_rate[listen_node_id.idx](t + look_ahead)
+                flow_boundary.flow_rate[listen_node_id.idx](t + time_shift)
             elseif listen_node_id.type == NodeType.Pump
                 # Connector node flow rate
                 flow.horizontal.pump[listen_node_id.idx]

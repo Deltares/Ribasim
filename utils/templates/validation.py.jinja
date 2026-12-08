@@ -26,3 +26,14 @@ link_neighbor_amount: dict[str, dict[str, list[int]]] = {
     },
 {% end %}
 }
+
+# Rules checked per table on its rows, from the checks that core and the schemas share
+row_checks: dict[str, list[str]] = {
+{% for t in row_checks %}
+    '{{ t[:name] }}': [
+    {% for r in t[:rules] %}
+        r'{{ r }}',
+    {% end %}
+    ],
+{% end %}
+}

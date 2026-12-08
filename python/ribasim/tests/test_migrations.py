@@ -36,3 +36,20 @@ def test_active_migration():
         match=r"Inactive node\(s\) with node_id \[2\] in test_nodes cannot be migrated automatically",
     ):
         check_inactive(df, "test_nodes")
+
+
+@pytest.mark.parametrize("node_type", ["discrete", "continuous"])
+def test_look_ahead_renamed_to_time_shift(node_type):
+    from pandas import DataFrame
+    from ribasim import migrations
+
+    migrate = getattr(migrations, f"{node_type}controlvariableschema_migration")
+    df = DataFrame({"node_id": [1], "variable": ["flow_rate"], "look_ahead": [60.0]})
+
+    migrated = migrate(df.copy(), 11)
+    assert "look_ahead" not in migrated.columns
+    assert migrated["time_shift"].tolist() == [60.0]
+
+    # Models of the current schema version are left alone
+    current = DataFrame({"node_id": [1], "time_shift": [-60.0]})
+    assert migrate(current.copy(), 12)["time_shift"].tolist() == [-60.0]

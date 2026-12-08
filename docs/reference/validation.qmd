@@ -60,12 +60,31 @@ Pump and Outlet can receive two control links, in which case one must be from a 
 Besides connectivity, the Julia core checks the input values and the combinations of values.
 A model that violates one of these rules is not run, and the log lists the offending nodes.
 The rules below are grouped by topic.
-Each node page documents its own parameters; this overview lists the checks that go beyond a single column.
+Each node page documents its own parameters; the first section lists the checks on single rows, which are shared with Ribasim Python, and the other sections list the checks that go beyond a single row.
+
+## Row checks
+
+The rules below apply to each row of a table separately.
+They are declared once in the Julia core, which checks them when it reads the tables.
+Ribasim Python checks the same rules when a table is constructed, so most of these errors are caught before a model is written.
+An empty value passes the rules on ranges, allowed values and patterns. The other rules first replace an empty value by its default, which is documented per column on the node pages.
+
+```{python}
+# | code-fold: true
+# | output: asis
+from ribasim.validation import row_checks
+
+for table, rules in row_checks.items():
+    print(f"\n**{table}**\n")
+    for rule in rules:
+        print(f"- {rule}")
+    print()
+```
 
 ## Tables and nodes
 
 - Every `node_id` occurs once in the Node table, and every node ID in another table exists in the Node table and has the node type of that table.
-- Tables have no duplicate rows, where a row is identified by the columns it is sorted by. The `Variable` tables of ContinuousControl and DiscreteControl are exempt, since the same variable can be listened to multiple times, for instance with a different `look_ahead`.
+- Tables have no duplicate rows, where a row is identified by the columns it is sorted by. The `Variable` tables of ContinuousControl and DiscreteControl are exempt, since the same variable can be listened to multiple times, for instance with a different `time_shift`.
 - A node has its parameters in either the Static or the Time table, not in both and not in neither.
 - A node with multiple `control_state`s must be controlled by DiscreteControl; otherwise use a row without `control_state`.
 - There is at most one Link between any two nodes, with the exception of UserDemand, where there can be Links from a Basin to the UserDemand and back.
@@ -82,16 +101,15 @@ Each node page documents its own parameters; this overview lists the checks that
 
 - The initial level, from the `Basin / state` table, is not below the lowest level of the Basin profile.
 - Each subgrid element refers to an existing Basin and has no repeated levels, since these cannot be interpolated.
-- Negative concentrations are not allowed in `Basin / concentration_external`.
 
 ## Connector nodes
 
-- Flow rates of a Pump, Outlet and FlowBoundary are non-negative, also for every control state.
+- Flow rates of a Pump and Outlet are non-negative, also for every control state.
 - A TabulatedRatingCurve has at least two points, starts at a flow rate of 0, and its flow rate does not decrease with increasing level.
 - The first and last rating curve are equal when `cyclic_time` is used.
 - A Pump or Outlet that takes water from a Basin has a `min_upstream_level` that is not below the Basin bottom.
 - The lowest level of a TabulatedRatingCurve that takes water from a Basin is not below the Basin bottom.
-- For a ManningResistance, `profile_width` and `profile_slope` are not both zero, also not after a control state update.
+- For a ManningResistance, `profile_width` and `profile_slope` are not both zero after a control state update.
 
 ## Control
 
@@ -105,8 +123,7 @@ Each node page documents its own parameters; this overview lists the checks that
 - Subnetwork IDs are positive integers, and all nodes in a subnetwork are connected when allocation is active.
 - The nodes that connect the primary network to a secondary network are Pumps or Outlets with `allocation_controlled` set to `true`. Flow is only from the primary network into a secondary network, not between secondary networks.
 - A Pump or Outlet that is allocation controlled has a finite `max_flow_rate`, also in every control state.
-- The demands of a UserDemand are non-negative.
-- For a UserDemand, `return_factor` is between 0 and 1, and `return_factor` and `min_level` are equal for all demand priorities. The `min_level` of a UserDemand that takes water from a Basin is empty or not below the Basin bottom.
+- For a UserDemand, `return_factor` and `min_level` are equal for all demand priorities. The `min_level` of a UserDemand that takes water from a Basin is empty or not below the Basin bottom.
 - For a LevelDemand, the minimum and maximum levels of subsequent demand priorities define nested windows.
 
 ## Junction

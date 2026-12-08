@@ -23,7 +23,7 @@ $$
     \text{coefficient}_1 * f_1(\text{weight}_1 * \text{variable}_1 + \text{offset}_1) + \text{coefficient}_2 * f_2(\text{weight}_2 * \text{variable}_2 + \text{offset}_2) + \ldots,
 $$
 
-which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a timeseries, a look ahead $\Delta t$ can be supplied.
+which can be for instance an average or a difference of variables, but also contain non-linear terms. If a variable comes from a timeseries, a time shift $\Delta t$ can be supplied.
 
 The function $f$ is set per row with `function`, and can be one of
 
@@ -52,7 +52,7 @@ table_from_schema(
         :compound_variable_id => "empty for the compound variable the node listens to, otherwise the ID of a compound variable that other rows refer to",
         :listen_node_id => "a Junction only with variable \"flow_rate\", required unless `variable` is `one` or `compound_variable.<id>`, then it must be empty",
         :variable => "must be \"level\", \"flow_rate\", \"one\" or `compound_variable.<id>` with the `compound_variable_id` of another compound variable of this node, not creating a cycle",
-        :look_ahead => "only on transient boundary conditions, non-negative",
+        :time_shift => "only on transient boundary conditions",
         :function => "must be \"identity\", \"exponential\", \"inverse\" or \"power(n)\" with `n` a number; the argument must be in the domain of the function",
     ),
 )

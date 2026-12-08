@@ -1171,7 +1171,7 @@ listen_node_id: The node the variable is obtained from, or the listening node it
     and for the constant `one`
 variable: The name of the variable
 weight: Factor multiplying the variable inside f
-look_ahead: Look ahead in time for time series variables
+time_shift: Shift in time (in seconds, positive or negative) at which time series variables are evaluated
 type: The type of `variable`, to not compare strings when evaluating the subvariable
 func: The function f
 coefficient: Factor multiplying the outcome of f
@@ -1184,7 +1184,7 @@ power: The exponent for f = Power
     listen_node_id::NodeID
     variable::String
     weight::Float64
-    look_ahead::Float64
+    time_shift::Float64
     type::ListenVariableType.T = listen_variable_type(variable)
     func::VariableFunction.T = VariableFunction.Identity
     coefficient::Float64 = 1.0

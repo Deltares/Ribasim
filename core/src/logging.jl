@@ -41,7 +41,15 @@ function log_startup(config, toml_path::AbstractString)::Nothing
     model_version = config.ribasim_version
     ribasim_version = ribasim_version
     if model_version != ribasim_version
-        @warn "Version mismatch, this will likely fail. Ribasim only supports running simulations with the same Ribasim version it was generated with." model_version ribasim_version
+        message = string(
+            "Version mismatch, this will likely fail. ",
+            "Ribasim only supports running simulations with the same Ribasim version it was generated with. ",
+            "To migrate the model, read it with the Ribasim Python package of the new version ",
+            "and write it out again: ",
+            "`ribasim.Model.read(\"$(basename(toml_path))\").write(\"migrated/ribasim.toml\")`. ",
+            "See https://ribasim.org/guide/updating-ribasim.html",
+        )
+        @warn message model_version ribasim_version
     end
     ribasim_home = dirname(Sys.BINDIR)
     @info "Starting a Ribasim simulation at $(now())." toml_path ribasim_version ribasim_home starttime endtime threads

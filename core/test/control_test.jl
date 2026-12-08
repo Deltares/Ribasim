@@ -69,7 +69,7 @@ end
     model = Ribasim.run(toml_path)
     (; discrete_control, flow_boundary) = model.integrator.p.p_independent
 
-    Δt = discrete_control.compound_variables[1][1].subvariables[1].look_ahead
+    Δt = discrete_control.compound_variables[1][1].subvariables[1].time_shift
 
     t = Ribasim.tsaves(model)
     t_control = discrete_control.record.time[2]
@@ -92,7 +92,7 @@ end
     model = Ribasim.run(toml_path)
     (; discrete_control, level_boundary) = model.integrator.p.p_independent
 
-    Δt = discrete_control.compound_variables[1][1].subvariables[1].look_ahead
+    Δt = discrete_control.compound_variables[1][1].subvariables[1].time_shift
 
     t = Ribasim.tsaves(model)
     t_control = discrete_control.record.time[2]
@@ -242,13 +242,13 @@ end
         listen_node_id = NodeID(:FlowBoundary, 2, p_independent),
         variable = "flow_rate",
         weight = 0.5,
-        look_ahead = 0.0,
+        time_shift = 0.0,
     )
     @test compound_variable.subvariables[2] == SubVariable(;
         listen_node_id = NodeID(:FlowBoundary, 3, p_independent),
         variable = "flow_rate",
         weight = 0.5,
-        look_ahead = 0.0,
+        time_shift = 0.0,
     )
     @test record.time ≈ [0.0, model.integrator.t / 2] rtol = 1.0e-2
     @test record.truth_state == ["F", "T"]
@@ -326,11 +326,11 @@ end
     throws(() -> parse_compound(5), "Invalid `variable`.")
     throws(() -> parse_compound(7), "Invalid `variable`.")
     throws(() -> parse_compound(8), "Invalid `variable`.")
-    throws(() -> parse_compound(9), "Invalid `look_ahead`.")
+    throws(() -> parse_compound(9), "Invalid `time_shift`.")
     throws(() -> parse_compound(10), "Invalid `listen_node_id`.")
     throws(() -> parse_compound(11), "Invalid `listen_node_id`.")
     throws(() -> parse_compound(13), "Invalid `listen_node_id`.")
-    throws(() -> parse_compound(14), "Invalid `look_ahead`.")
+    throws(() -> parse_compound(14), "Invalid `time_shift`.")
 
     node_id = NodeID(:FlowBoundary, 2, p.p_independent)
     @test parse_subvariable_function("identity", node_id) == (VariableFunction.Identity, 1.0)
@@ -778,7 +778,7 @@ end
         function value(listen_node_id, variable; weight = 1.0)
             compound_variable = CompoundVariable(;
                 node_id = NodeID(:DiscreteControl, 1, 1),
-                subvariables = [SubVariable(; listen_node_id, variable, weight, look_ahead = 0.0)],
+                subvariables = [SubVariable(; listen_node_id, variable, weight, time_shift = 0.0)],
             )
             return compound_variable_value(compound_variable, current_storage, flow, p, 0.0)
         end

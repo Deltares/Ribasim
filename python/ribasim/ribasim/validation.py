@@ -186,3 +186,57 @@ link_neighbor_amount: dict[str, dict[str, list[int]]] = {
         "UserDemand": [0, 9223372036854775807, 0, 0],
     },
 }
+
+# Rules checked per table on its rows, from the checks that core and the schemas share
+row_checks: dict[str, list[str]] = {
+    "Basin / concentration": [
+        r"`drainage` is at least 0",
+        r"`precipitation` is at least 0",
+        r"`surface_runoff` is at least 0",
+    ],
+    "Basin / concentration_external, Basin / concentration_state, FlowBoundary / concentration, LevelBoundary / concentration": [
+        r"`concentration` is at least 0",
+    ],
+    "Basin / static, Basin / time": [
+        r"`precipitation` is at least 0",
+        r"`surface_runoff` is at least 0",
+        r"`potential_evaporation` is at least 0",
+        r"`drainage` is at least 0",
+        r"`infiltration` is at least 0",
+    ],
+    "ContinuousControl / variable, DiscreteControl / variable": [
+        r"`variable` is one of `level`, `storage`, `flow_rate`, `one`, `concentration.<substance>`, `concentration_external.<substance>` or `compound_variable.<id>`",
+    ],
+    "DiscreteControl / condition": [
+        r"`threshold_low` is at most `threshold_high`",
+    ],
+    "FlowBoundary / static": [
+        r"`flow_rate` is at least 0",
+    ],
+    "FlowBoundary / time": [
+        r"`flow_rate` is at least 0",
+        r"`interpolation` is one of `block`, `linear`",
+    ],
+    "Junction / static": [
+        r"`fraction` is between 0 and 1",
+    ],
+    "LevelDemand / static, LevelDemand / time": [
+        r"`min_level` is at most `max_level`",
+    ],
+    "ManningResistance / static": [
+        r"`profile_width` and `profile_slope` are not all 0",
+    ],
+    "Outlet / static, Pump / static": [
+        r"`flow_rate` is at least 0",
+        r"`min_flow_rate` is at most `max_flow_rate`, unless a control state leaves one of them empty",
+        r"`max_flow_rate` is finite if `allocation_controlled` is true",
+    ],
+    "Outlet / time, Pump / time": [
+        r"`flow_rate` is at least 0",
+        r"`min_flow_rate` is at most `max_flow_rate`",
+    ],
+    "UserDemand / static, UserDemand / time": [
+        r"`return_factor` is between 0 and 1",
+        r"`demand` is at least 0",
+    ],
+}
