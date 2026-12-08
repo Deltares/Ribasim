@@ -747,7 +747,8 @@ end
     end
     presolve = zeros(UInt8, 1024)
     Ribasim.HiGHS.Highs_getStringOptionValue(lp.highs.ptr, "presolve", presolve)
-    @test GC.@preserve presolve unsafe_string(pointer(presolve)) == "choose"
+    # HiGHS writes the value with a terminating zero
+    @test String(presolve[1:(findfirst(iszero, presolve) - 1)]) == "choose"
 end
 
 @testitem "FlowDemand on a node with negative physical flow" begin
