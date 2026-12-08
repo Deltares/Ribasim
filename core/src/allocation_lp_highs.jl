@@ -22,7 +22,7 @@ mutable struct AllocationLPHighs
         # On Windows HiGHS.jl sets the threads to half the logical processors, against a hang of
         # HiGHS (ERGO-Code/HiGHS#1257). HiGHS fixes its thread scheduler at the first solve, and
         # a later solve that asks for another number of threads fails, so the same value keeps
-        # the HiGHS of JuMP working in the same process.
+        # another HiGHS in the same process working, like one used through JuMP.
         if Sys.iswindows()
             set_allocation_lp_option!(highs, "threads", max(1, div(length(Sys.cpu_info()), 2)))
         end

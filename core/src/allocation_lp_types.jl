@@ -4,7 +4,7 @@ HiGHS C API: a column-wise sparse matrix with named blocks of columns and rows.
 
     min cᵀx  subject to  row_lower ≤ A x ≤ row_upper,  col_lower ≤ x ≤ col_upper
 
-The pattern is built once, from the same data as the JuMP formulation in `allocation_init.jl`.
+The pattern is built once, from the subnetwork and its nodes, see `AllocationModel`.
 It is the union over everything that can happen: an entry that is zero now but can be nonzero
 later is stored, since the pattern can't change after the LP is passed to HiGHS. Entries that
 only get their value when the simulation data is transferred are stored as 0.0 here.
@@ -57,7 +57,7 @@ column (see `AllocationLPKey`) is a node, a link, or one of these with a demand 
     flow_change_slack_positive  # allocation controlled node
 end
 
-"The blocks of rows (constraints), named after the constraints of the JuMP formulation"
+"The blocks of rows (constraints)"
 @enumx AllocationLPRow begin
     volume_conservation  # Basin
     flow_conservation_pump  # Pump

@@ -1,6 +1,6 @@
 """
 Optimize the stages of the allocation LP in order, each within the optimal solutions of the
-previous retained stages. These follow `optimize_multi_objective!`.
+previous retained stages.
 
 The previous stages are handed over by fixing the columns with a nonzero reduced cost at their
 bounds, see `select_allocation_lp_columns_to_fix!`. If a stage can't be solved like that, the
@@ -113,8 +113,13 @@ Select the columns to fix at a bound, so that the next stages can't make the sta
 optimized worse. With the reduced costs d of the optimal solution x*, the cost of a feasible x
 which satisfies the rows exactly, like x*, is larger than the optimal value by d'(x - x*). None of
 the terms is negative, so x is optimal if and only if every column with a nonzero reduced cost is
-at the same bound as in x*. See `select_variables_to_fix!` for the reasoning about the tolerance:
-the columns that can change the cost least, by |d_j| (u_j - l_j), are not fixed, as long as
+at the same bound as in x*. The rows only hold up to the feasibility tolerance, so with large duals
+the cost can still become somewhat worse.
+
+A reduced cost within the dual feasibility tolerance counts as zero. A column with a small reduced
+cost and a small range between its bounds can change the cost by less than the tolerance, so fixing
+it would let the next stages make no use of it for a gain below the accuracy of the solver.
+Therefore the columns that can change the cost least, by |d_j| (u_j - l_j), are not fixed, as long as
 together they can make it worse by at most the tolerance relative to the optimal value.
 """
 function select_allocation_lp_columns_to_fix!(lp::AllocationLP)::Nothing
