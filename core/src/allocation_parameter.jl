@@ -66,7 +66,9 @@ LP and for diagnostics.
 
 """
 The blocks of columns (variables), in the order in which they are stored. The identifier of a
-column (see `AllocationLPKey`) is a node, a link, or one of these with a demand priority.
+column (see `AllocationLPKey`) is a node, a link, or one of these with a demand priority. An inlet
+is a link from the primary network into a secondary network: the connection between these
+subnetworks, through which the secondary network gets water from the primary network.
 """
 @enumx AllocationLPColumnBlock begin
     basin_storage_change  # Basin
@@ -83,9 +85,9 @@ column (see `AllocationLPKey`) is a node, a link, or one of these with a demand 
     level_demand_error_lower_second  # (Basin with a LevelDemand, priority)
     level_demand_error_upper_first  # (Basin with a LevelDemand, priority)
     level_demand_error_upper_second  # (Basin with a LevelDemand, priority)
-    secondary_network_allocated  # (inlet link, priority)
-    secondary_network_error_first  # (inlet link, priority)
-    secondary_network_error_second  # (inlet link, priority)
+    secondary_network_allocated  # (inlet between subnetworks, priority)
+    secondary_network_error_first  # (inlet between subnetworks, priority)
+    secondary_network_error_second  # (inlet between subnetworks, priority)
     average_flow_unit_error  # priority
     average_storage_unit_error_lower  # priority
     average_storage_unit_error_upper  # priority
@@ -94,7 +96,8 @@ end
 
 """
 The blocks of rows (constraints). Most are equalities; the inequalities are listed in
-`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
+`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. An inlet is a link from the primary
+network into a secondary network, see `AllocationLPColumnBlock`.
 """
 @enumx AllocationLPRowBlock begin
     volume_conservation  # Basin
@@ -123,12 +126,12 @@ The blocks of rows (constraints). Most are equalities; the inequalities are list
     flow_demand_relative_error_constraint  # (node with a FlowDemand, priority)
     storage_constraint_lower  # (Basin with a LevelDemand, priority)
     storage_constraint_upper  # (Basin with a LevelDemand, priority)
-    secondary_network_allocated_sum_constraint  # inlet link
-    secondary_network_relative_error_constraint  # (inlet link, priority)
+    secondary_network_allocated_sum_constraint  # inlet between subnetworks
+    secondary_network_relative_error_constraint  # (inlet between subnetworks, priority)
     average_flow_unit_error_constraint  # priority
     user_demand_fairness_error_constraint  # (UserDemand, priority)
     flow_demand_fairness_error_constraint  # (node with a FlowDemand, priority)
-    secondary_network_demand_fairness_error_constraint  # (inlet link, priority)
+    secondary_network_demand_fairness_error_constraint  # (inlet between subnetworks, priority)
     average_storage_unit_error_constraint  # (priority, side)
     level_demand_fairness_error_constraint  # (Basin with a LevelDemand, priority, side)
     flow_change_constraint  # (allocation controlled node, sign)
@@ -184,10 +187,15 @@ keeps the containers of identifiers type stable. Constructed from the natural id
 `AllocationLPKey((node_id, demand_priority))`.
 """
 @kwdef struct AllocationLPKey
+    # Which of the fields below make up the identifier
     kind::AllocationLPKeyKind.T
+    # The node, or the start of the link
     node::NodeID = ALLOCATION_LP_NO_NODE
+    # The end of the link
     other_node::NodeID = ALLOCATION_LP_NO_NODE
     demand_priority::Int32 = 0
+    # The side of a level demand (1 for lower, 2 for upper), the sign of a flow change constraint
+    # or the index of a stage
     index::Int = 0
 end
 
@@ -324,29 +332,37 @@ A retained stage may not be made worse by the next ones, which is done by fixing
 bounds, or as a fallback by switching on its row `objective_constraint`, see `optimize_allocation_lp!`.
 """
 @kwdef struct AllocationLPStage
+    # The kind of objective, for messages and for the collection of secondary network demands
     type::AllocationObjectiveType.T
+    # The demand priority of a demand objective, otherwise 0
     demand_priority::Int32 = 0
+    # The index of the demand priority among all demand priorities of the model, otherwise 0
     demand_priority_idx::Int = 0
+    # Whether the next stages may not make this stage worse
     retain::Bool = true
     # Whether this is the last expression of its objective
     last_of_objective::Bool = true
+    # Where the costs come from: static, or per allocation timestep from the demands
     cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
+    # The columns with a cost
     columns::Vector{Int}
+    # The cost of each column in `columns`
     coefficients::Vector{Float64}
     # The column of the first error of the demand that each cost follows, if not static
-    source_columns::Vector{Int} = Int[]
+    source_columns::Vector{Int} = []
     # The row `objective_constraint` of a retained stage, otherwise 0, and the index in
     # `nonzeros(A)` of each column in that row
     row::Int = 0
-    row_slots::Vector{Int} = Int[]
+    row_slots::Vector{Int} = []
 end
 
 """
 A stage of the lexicographic optimization while the LP is set up, see `AllocationLPStage`. Columns
-and entries are stored as the indices of their blocks and the positions in them, like the entries
-of `AllocationLPBuilder`.
+are stored as the indices of their blocks and the positions in them, like the entries of
+`AllocationLPBuilder`, since the positions of the blocks in the LP are not known yet.
 """
 @kwdef struct AllocationLPBuilderStage
+    # See `AllocationLPStage`
     type::AllocationObjectiveType.T
     demand_priority::Int32 = 0
     demand_priority_idx::Int = 0
@@ -354,158 +370,189 @@ of `AllocationLPBuilder`.
     last_of_objective::Bool = true
     cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
     # (column block, position) of the columns with a cost
-    columns::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
-    coefficients::Vector{Float64} = Float64[]
+    columns::Vector{Tuple{Int, Int}} = []
+    # The cost of each column in `columns`
+    coefficients::Vector{Float64} = []
     # (column block, position) of the first error of the demand that each cost follows, if not static
-    sources::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
+    sources::Vector{Tuple{Int, Int}} = []
 end
+
+"""
+The entries of the matrix in one row block and one column block, while the LP is set up: per
+entry the position of its row in the row block, the position of its column in the column block,
+and its value. The sizes of the blocks are not known until all columns and rows are added, so the
+entries become a sparse matrix when the LP is assembled, see `allocation_lp_matrix!`.
+"""
+const AllocationLPBlockEntries = Vector{Tuple{Int, Int, Float64}}
 
 """
 Collects the identifiers of the columns and rows of each block, and the entries of the matrix,
 while the LP is being set up. The position of an identifier in its block is stored when it is
-added, so an entry is stored as the indices of its row block and column block and the positions
-in them. These become row and column indices when the sizes of all blocks are known.
+added, so an entry is stored by its row block and column block and the positions in them. These
+become row and column indices when the sizes of all blocks are known.
 """
 @kwdef struct AllocationLPBuilder
     # The subnetwork that the LP is built for
-    subnetwork_id::Int32 = Int32(0)
-    node_ids_in_subnetwork::NodeIDsInSubnetwork =
-        NodeIDsInSubnetwork((NodeID[] for _ in 1:fieldcount(NodeIDsInSubnetwork))...)
-    flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
+    subnetwork_id::Int32 = 0
+    # Per node type the nodes of that type in the subnetwork
+    node_ids_in_subnetwork::NodeIDsInSubnetwork = NodeIDsInSubnetwork()
+    # The flow links with at least one node in the subnetwork, which get a flow column
+    flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = []
+    # Per column block the identifiers of its columns, in the order of the columns
     column_keys::AllocationLPKeys = allocation_lp_keys(length(ALLOCATION_LP_COLUMN_NAMES))
+    # Per row block the identifiers of its rows, in the order of the rows
     row_keys::AllocationLPKeys = allocation_lp_keys(length(ALLOCATION_LP_ROW_NAMES))
+    # Per column block the position of each identifier in the block
     column_position::AllocationLPPositions =
         allocation_lp_positions(length(ALLOCATION_LP_COLUMN_NAMES))
+    # Per row block the position of each identifier in the block
     row_position::AllocationLPPositions = allocation_lp_positions(length(ALLOCATION_LP_ROW_NAMES))
-    # (row block, position in row block, column block, position in column block, value)
-    entries::Vector{Tuple{Int, Int, Int, Int, Float64}} =
-        Tuple{Int, Int, Int, Int, Float64}[]
-    stages::Vector{AllocationLPBuilderStage} = AllocationLPBuilderStage[]
+    # Per (row block, column block) the entries of the matrix in these blocks
+    entries::Dict{Tuple{AllocationLPRowBlock.T, AllocationLPColumnBlock.T}, AllocationLPBlockEntries} =
+        Dict()
+    # The stages of the lexicographic optimization, in order
+    stages::Vector{AllocationLPBuilderStage} = []
 end
 
 """
 The allocation of one subnetwork: its nodes, its state between allocation timesteps, and its LP.
-
-subnetwork_id: The ID of this subnetwork
-node_ids_in_subnetwork: Per node type a vector of the nodes of that type in the subnetwork
-has_demand_priority: Per demand priority in the whole model whether a demand of this priority is present in this
-    subnetwork
-explicit_positive_forcing_volume: Per Basin, the computable cumulative forcing over the coming allocation timestep
-implicit_negative_forcing_volume: Per Basin, the predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
-user_demand_supplied_volume: Per UserDemand and per inflow link, the net volume supplied since the latest intervention
-flow_demand_inflow_links: Per node with a FlowDemand, the link of which the flow counts as supplied
-flow_demand_supplied_volume: Per node with a FlowDemand, the net volume supplied since the latest intervention
-secondary_network_inlets: The links from the primary network into this secondary network (empty for the primary network)
-secondary_network_demand: Per inlet and demand priority, the demand of this secondary network from the primary network
-flow_links_subnetwork: The physical layer flow links from which at least one node has this allocation model's subnetwork ID
-scaling: The flow and storage scaling factors to make the optimization problem more numerically stable
-level_demand_area_sum: Per demand priority, the sum of the current areas of the Basins with a LevelDemand
-level_demand_count: Per demand priority, the number of Basins with a LevelDemand
-level_demand_area_scale: Per demand priority, the mean current area of the Basins with a LevelDemand
-user_demand_total: Per UserDemand, the sum of its demands over the demand priorities
-flow_unit_demand_total: Per demand priority, the sum of the demands in flow units (UserDemand, FlowDemand
-    and secondary networks), which normalizes them
-flow_unit_demand: Per column, the demand in flow units of the column of its first error, see
-    `AllocationLPCostSource`
+Every field follows from the `builder` and a few arguments, see `AllocationModel(subnetwork_id,
+p_independent)`. All memory is allocated here, so an allocation timestep doesn't allocate.
 
 The LP is the sparse matrix `A` and where the blocks of columns and rows are. They follow from the
-`builder`, which keeps the identifiers of the columns and rows. `A` is the source of truth. Only `A.nzval` changes after assembly. HiGHS
-wants 0-based start and index vectors, which are copied once in `a_start0` and `a_index0`.
-Everything else follows from `A` and the identifiers of the columns and rows.
-
-The equalities have equal `row_lower` and `row_upper`, the inequalities an infinite bound on one
-side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. They are two vectors since
-that is what HiGHS takes.
+`builder`, which keeps the identifiers of the columns and rows. Only `A.nzval` changes after
+assembly. The equalities have equal `row_lower` and `row_upper`, the inequalities an infinite
+bound on one side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
 """
 @kwdef struct AllocationModel
     # The builder of the LP, from which the subnetwork and the LP follow
     builder::AllocationLPBuilder
+    # The ID of this subnetwork
     subnetwork_id::Int32 = builder.subnetwork_id
+    # Per node type the nodes of that type in the subnetwork
     node_ids_in_subnetwork::NodeIDsInSubnetwork = builder.node_ids_in_subnetwork
-    has_demand_priority::Vector{Bool} = Bool[]
+    # Per demand priority of the whole model, whether this subnetwork has a demand of it
+    has_demand_priority::Vector{Bool} = []
+
+    # The state between allocation timesteps
+    # Per Basin, the forcing over the allocation timestep that is known beforehand
+    # (precipitation, drainage, surface runoff)
     explicit_positive_forcing_volume::Vector{Float64} =
         zeros(length(node_ids_in_subnetwork.basin_ids_subnetwork))
-    implicit_negative_forcing_volume::Vector{Float64} =
-        zeros(length(node_ids_in_subnetwork.basin_ids_subnetwork))
+    # Per Basin, the forcing over the allocation timestep that depends on the storage (evaporation
+    # and infiltration), without a reduction by the low storage factor
+    implicit_negative_forcing_volume::Vector{Float64} = copy(explicit_positive_forcing_volume)
+    # Per UserDemand and per inflow link, the net volume supplied since the latest intervention
     user_demand_supplied_volume::Vector{Vector{Float64}} =
-        [Float64[] for _ in node_ids_in_subnetwork.user_demand_ids_subnetwork]
-    flow_demand_inflow_links::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
+        [[] for _ in node_ids_in_subnetwork.user_demand_ids_subnetwork]
+    # Per node with a FlowDemand, the link of which the flow counts as supplied
+    flow_demand_inflow_links::Vector{Tuple{NodeID, NodeID}} = []
+    # Per node with a FlowDemand, the net volume supplied since the latest intervention
     flow_demand_supplied_volume::Vector{Float64} =
         zeros(length(node_ids_in_subnetwork.node_ids_subnetwork_with_flow_demand))
-    secondary_network_inlets::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
+    # The inlets of this secondary network: the links from the primary network into it, which
+    # connect the two subnetworks. Empty for the primary network.
+    secondary_network_inlets::Vector{Tuple{NodeID, NodeID}} = []
+    # Per inlet and demand priority, the demand of this secondary network from the primary network
     secondary_network_demand::Matrix{Float64} =
         zeros(length(secondary_network_inlets), length(has_demand_priority))
+    # The flow links with at least one node in this subnetwork
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = builder.flow_links_subnetwork
+    # The flow and storage scaling factors, which keep the values of the LP near 1
     scaling::ScalingFactors = ScalingFactors()
-    # A buffer for the flows that scale a subnetwork without a Basin, see `typical_boundary_flow`
-    boundary_flows::Vector{Float64} = Float64[]
+
+    # Buffers which are filled per allocation timestep
+    # The flows that scale a subnetwork without a Basin, see `typical_boundary_flow`
+    boundary_flows::Vector{Float64} = []
+    # Per demand priority, the sum of the current areas of the Basins with a LevelDemand
     level_demand_area_sum::Vector{Float64} = zeros(length(has_demand_priority))
+    # Per demand priority, the number of Basins with a LevelDemand
     level_demand_count::Vector{Int} = zeros(Int, length(has_demand_priority))
-    level_demand_area_scale::Vector{Float64} = zeros(length(has_demand_priority))
+    # Per demand priority, the mean current area of the Basins with a LevelDemand
+    level_demand_area_scale::Vector{Float64} = copy(level_demand_area_sum)
+    # Per UserDemand, the sum of its demands over the demand priorities
     user_demand_total::Vector{Float64} =
         zeros(length(node_ids_in_subnetwork.user_demand_ids_subnetwork))
-    flow_unit_demand_total::Vector{Float64} = zeros(length(has_demand_priority))
+    # Per demand priority, the sum of the demands in flow units (UserDemand, FlowDemand and
+    # secondary networks), which normalizes them
+    flow_unit_demand_total::Vector{Float64} = copy(level_demand_area_sum)
+
     # The LP
+    # Per block the identifiers of its columns and rows
     column_keys::AllocationLPKeys = builder.column_keys
     row_keys::AllocationLPKeys = builder.row_keys
-    # The position of an identifier in its block, for the set up and diagnostics
+    # Per block the position of each identifier in it, for the set up and diagnostics
     column_position::AllocationLPPositions = builder.column_position
     row_position::AllocationLPPositions = builder.row_position
+    # The matrix, whose pattern doesn't change after it is assembled
     A::SparseMatrixCSC{Float64, HiGHS.HighsInt} = allocation_lp_matrix!(builder)
+    # The 0-based start of each column in `nonzeros(A)` and row index of each entry, for HiGHS
     a_start0::Vector{HiGHS.HighsInt} = A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
     a_index0::Vector{HiGHS.HighsInt} = rowvals(A) .- HiGHS.HighsInt(1)
+    # The range of each block of columns and rows
     column_axes::AllocationLPColumnAxes = allocation_lp_axes(AllocationLPColumnAxes, column_keys)
     row_axes::AllocationLPRowAxes = allocation_lp_axes(AllocationLPRowAxes, row_keys)
+    # The bounds of the columns and rows; HiGHS takes the lower and upper bounds as two vectors
     col_lower::AllocationLPColumnVector{Float64} = allocation_lp_static_col_lower(column_axes)
     col_upper::AllocationLPColumnVector{Float64} = allocation_lp_static_col_upper(column_axes)
     row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_lower(row_axes)
     row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_upper(row_axes)
+    # The cost of each column in the stage that is optimized
     col_cost::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
-    flow_unit_demand::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
-    # The solution, see `solve_allocation_lp!`
-    col_value::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
-    col_dual::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
+    # Per column, the demand in flow units of the column of its first error, see
+    # `AllocationLPCostSource`
+    flow_unit_demand::AllocationLPColumnVector{Float64} = copy(col_cost)
+    # The solution of the latest solve: the values and reduced costs of the columns, and the values
+    # and duals of the rows, see `solve_allocation_lp!`
+    col_value::AllocationLPColumnVector{Float64} = copy(col_cost)
+    col_dual::AllocationLPColumnVector{Float64} = copy(col_cost)
     row_value::AllocationLPRowVector{Float64} = allocation_lp_vector(row_axes, 0.0)
-    row_dual::AllocationLPRowVector{Float64} = allocation_lp_vector(row_axes, 0.0)
+    row_dual::AllocationLPRowVector{Float64} = copy(row_value)
+    # The instance of HiGHS that solves this LP
     highs::AllocationLPHighs = AllocationLPHighs()
     # The feasibility tolerance of the latest solve, which a retry loosens
     feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
-    stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, A)
-    # The state of the lexicographic optimization, see `optimize_allocation_lp!`: the value of
-    # each stage in the latest solution, the retained stages that were solved, those of which the
-    # row `objective_constraint` is switched on, the columns and rows to fix before the next stage
-    # with the bound to fix them at, and their bounds before they were fixed
-    stage_values::Vector{Float64} = zeros(length(stages))
-    retained_stages::Vector{Int} = Int[]
-    constrained_stages::Vector{Int} = Int[]
-    columns_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
-    rows_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
-    bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = Tuple{Int, Float64, Float64}[]
-    row_bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} =
-        Tuple{Int, Float64, Float64}[]
-    # Buffers of `select_allocation_lp_bounds_to_fix!`, so that it doesn't allocate
-    cost_changes::Vector{Float64} = Float64[]
-    cost_change_order::Vector{Int} = Int[]
-    sort_scratch::Vector{Int} = Int[]
-    fix_bound::Vector{Bool} = Bool[]
-    # The flows per link of the physical layer while they are saved, see `save_allocation_lp_flows!`
-    horizontal_flow_record::OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum} =
-        OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum}()
-end
 
+    # The lexicographic optimization, see `optimize_allocation_lp!`
+    # The stages, in the order in which they are optimized
+    stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, A)
+    # The value of each stage in the latest solution
+    stage_values::Vector{Float64} = zeros(length(stages))
+    # The retained stages that were solved
+    retained_stages::Vector{Int} = []
+    # The retained stages of which the row `objective_constraint` is switched on
+    constrained_stages::Vector{Int} = []
+    # The columns and rows to fix before the next stage, with the bound to fix them at
+    columns_to_fix::Vector{Tuple{Int, Float64}} = []
+    rows_to_fix::Vector{Tuple{Int, Float64}} = []
+    # The fixed columns and rows, with their bounds before they were fixed
+    bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
+    row_bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
+    # Buffers of `select_allocation_lp_bounds_to_fix!`, so that it doesn't allocate
+    cost_changes::Vector{Float64} = []
+    cost_change_order::Vector{Int} = []
+    sort_scratch::Vector{Int} = []
+    fix_bound::Vector{Bool} = []
+
+    # The flows per link of the physical layer while they are saved, see `save_allocation_lp_flows!`
+    horizontal_flow_record::OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum} = OrderedDict()
+end
 """
 The allocation models of all subnetworks, and which of them are secondary networks and which is the
 primary network, which is known when the model is initialized.
 """
 @kwdef struct AllocationNetworks
+    # The allocation models of all subnetworks
     allocation_models::Vector{AllocationModel}
-    # The indices of the secondary networks, in the order of their subnetwork IDs
+    # The indices of the secondary networks in `allocation_models`, in the order of their
+    # subnetwork IDs
     secondary_indices::Vector{Int} = sort!(
         findall(model -> !is_primary_network(model.subnetwork_id), allocation_models);
         by = i -> allocation_models[i].subnetwork_id,
     )
+    # The secondary networks, in the same order
     secondary_networks::Vector{AllocationModel} = allocation_models[secondary_indices]
-    # The index of the primary network, or 0 if there is none
+    # The index of the primary network in `allocation_models`, or 0 if there is none
     primary_index::Int =
         something(findfirst(model -> is_primary_network(model.subnetwork_id), allocation_models), 0)
 end
