@@ -43,24 +43,24 @@ The row bounds give the kind of constraint:
 
 - an **equality** $\sum_j A_{ij} x_j = b$ has $r_{l,i} = r_{u,i} = b$;
 - an **inequality** $\sum_j A_{ij} x_j \ge b$ has $r_{l,i} = b$ and $r_{u,i} = \infty$, and one with $\le b$ has $r_{l,i} = -\infty$ and $r_{u,i} = b$;
-- a **free row**, with $r_{l,i} = -\infty$ and $r_{u,i} = \infty$, doesn't restrict anything. This is how a constraint is switched off when it doesn't hold, see [Control States](#control-states).
+- a **free row**, with $r_{l,i} = -\infty$ and $r_{u,i} = \infty$, doesn't restrict anything. This is how a constraint is switched off when it doesn't hold, see [Control by allocation](#control-by-allocation).
 
 Every inequality of the allocation LP bounds its row on one side only, so its other bound is infinite. HiGHS also supports a row with a finite bound on both sides, but allocation doesn't need one.
 
-The columns (variables) and rows (constraints) of $A$ are grouped in **blocks**, one per kind of variable or constraint. Each block is a contiguous range of columns or rows. For example, the LP of the test model `minimal_subnetwork`, a subnetwork with a Pump and UserDemand nodes, has entries in these blocks (× marks the entries, all other blocks are empty):
+The columns (variables) and rows (constraints) of $A$ are grouped in **blocks**, one per kind of variable or constraint. Each block is a contiguous range of columns or rows. For example, the LP of the test model `minimal_subnetwork`, a subnetwork with a Pump and UserDemand nodes, has entries in these blocks; all other blocks are empty:
 
-| row block \\ column block | `flow` | `basin_storage_change` | `low_storage_factor` | `user_demand_allocated` | `user_demand_error_first` | `user_demand_error_second` | `average_flow_unit_error` | `flow_change` | bounds |
-|---|---|---|---|---|---|---|---|---|---|
-| `volume_conservation` | × | × | × | | | | | | $=$ |
-| `flow_conservation_pump` | × | | | | | | | | $=$ |
-| `pump_constraint` | × | × | × | | | | | | $=$ or free |
-| `user_demand_allocated_sum_constraint` | × | | | × | | | | | $=$ |
-| `user_demand_relative_error_constraint` | | | | × | × | | | | $\ge$ |
-| `user_demand_return_flow` | × | | | | | | | | $=$ |
-| `average_flow_unit_error_constraint` | | | | | × | | × | | $=$ |
-| `user_demand_fairness_error_constraint` | | | | | × | × | × | | $\ge$ |
-| `flow_change_constraint` | × | | | | | | | × | $\ge$ or free |
-| `objective_constraint` | × | | × | | × | × | | × | free, or $\le$ in the [fallback](#lexicographic-optimization) |
+| Row block | Column blocks with entries | Bounds |
+|---|---|---|
+| `volume_conservation` | `flow`, `basin_storage_change`, `low_storage_factor` | $=$ |
+| `flow_conservation_pump` | `flow` | $=$ |
+| `pump_constraint` | `flow`, `basin_storage_change`, `low_storage_factor` | $=$ or free |
+| `user_demand_allocated_sum_constraint` | `flow`, `user_demand_allocated` | $=$ |
+| `user_demand_relative_error_constraint` | `user_demand_allocated`, `user_demand_error_first` | $\ge$ |
+| `user_demand_return_flow` | `flow` | $=$ |
+| `average_flow_unit_error_constraint` | `user_demand_error_first`, `average_flow_unit_error` | $=$ |
+| `user_demand_fairness_error_constraint` | `user_demand_error_first`, `user_demand_error_second`, `average_flow_unit_error` | $\ge$ |
+| `flow_change_constraint` | `flow`, `flow_change` | $\ge$ or free |
+| `objective_constraint` | the columns with a cost in a stage: `low_storage_factor`, `flow`, `user_demand_error_first`, `user_demand_error_second`, `flow_change` | free, or $\le$ in the [fallback](#lexicographic-optimization) |
 
 Within a block, each column or row belongs to one node, link or demand, like one row `volume_conservation` per Basin. The LP of this model is in `core/test/data/allocation_problems/minimal_subnetwork`, with all its rows and entries, see [Debugging Tips](#debugging-tips).
 
@@ -102,7 +102,13 @@ print_source(:AllocationLPKey)
 
 ### Setting up the LP
 
-The LP is set up by an `AllocationLPBuilder`, which collects the identifiers of the columns and rows per block, and the entries of the matrix. The position of an identifier in its block is stored when it is added, so an entry is stored as the indices of its blocks and the positions in them:
+The LP is set up by an `AllocationLPBuilder`, which collects the identifiers of the columns and rows per block, and the entries of the matrix. The position of an identifier in its block is stored when it is added, so an entry is stored per pair of a row block and a column block, by the positions of its row and column in these blocks. The sizes of the blocks are only known when all columns and rows are added, which is when the entries become the sparse matrix $A$:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPBlockEntries)
+```
 
 ```{julia}
 #| echo: false
@@ -130,7 +136,7 @@ When all blocks are complete, `allocation_lp_matrix!` assembles the sparse matri
 
 ### Why the pattern never changes
 
-The sparsity pattern of $A$ is the **union over everything that can happen** in the simulation: an entry that is zero now but can be nonzero later is stored, and so is a row that only holds in some control states. For example a Pump has both the row of its linearized flow-level relation and a flow change row; which of these holds depends on whether it is controlled by allocation, see [Control states](#control-states). Because of this, the pattern never has to change after the LP is set up, and
+The sparsity pattern of $A$ is the **union over everything that can happen** in the simulation: an entry that is zero now but can be nonzero later is stored, and so is a row that only holds when a node is, or isn't, controlled by allocation. For example a Pump has both the row of its linearized flow-level relation and a flow change row; which of these holds depends on whether it is controlled by allocation, see [Control by allocation](#control-by-allocation). Because of this, the pattern never has to change after the LP is set up, and
 
 - the memory of the LP is allocated once, at initialization;
 - setting the values per allocation timestep is writing into vectors, without allocating memory on the heap;
@@ -219,7 +225,7 @@ $$0 \le F^p_v \le d_v^p$$
 
 **In the LP:**
 
-- Column blocks `user_demand_allocated`, `flow_demand_allocated` and `secondary_network_allocated`, identified by the node or the inlet link of the secondary network and the demand priority
+- Column blocks `user_demand_allocated`, `flow_demand_allocated` and `secondary_network_allocated`, identified by the node or the inlet of the secondary network and the demand priority. An inlet is a link from the primary network into a secondary network, the connection between these subnetworks
 - Only for the priorities that the node has a demand of: `allocation_lp_demand_keys` iterates over `DemandPriorityIterator(node_id, p_independent)`
 - Added by `add_allocation_lp_user_demand!`, `add_allocation_lp_flow_demand!` and `add_allocation_lp_secondary_network_demand!`
 - The upper bound is the demand, set per allocation timestep by `set_allocation_lp_demands!`
@@ -240,7 +246,7 @@ $$E^p_v \ge 0, \quad \overline{E}^p_v \ge 0$$
 
 ## Constraints
 
-Most constraints are equalities. An inequality, like the error constraints below, is a row with a bound on one side only: $a^T x \ge b$ has the lower bound $b$ and an infinite upper bound. A constraint that doesn't hold in the current control state gets two infinite bounds, so restricting the problem only takes changes of bounds.
+Most constraints are equalities. An inequality, like the error constraints below, is a row with a bound on one side only: $a^T x \ge b$ has the lower bound $b$ and an infinite upper bound. A constraint that doesn't hold, like the flow-level relation of a node that is controlled by allocation, gets two infinite bounds, so restricting the problem only takes changes of bounds.
 
 ### Flow Conservation
 
@@ -317,7 +323,7 @@ $$Q^{n+1} \approx Q^n + \frac{\partial Q}{\partial h_a}(h_a^{n+1} - h_a^n) + \fr
 - Row blocks `linear_resistance_constraint`, `manning_resistance_constraint`, `tabulated_rating_curve_constraint`, `pump_constraint` and `outlet_constraint`
 - Added by `add_allocation_lp_linearized_connector_node!`, only for nodes whose Basins are in the subnetwork (`allocation_lp_has_basins`)
 - The values are set by `set_allocation_lp_linearized_connectors!` from the linearization of the flows, see [Connector node updates](#connector-node-updates-linearization)
-- For a Pump, Outlet and TabulatedRatingCurve that are controlled by allocation, these rows are free, see [Control states](#control-states)
+- For a Pump, Outlet and TabulatedRatingCurve that are controlled by allocation, these rows are free, see [Control by allocation](#control-by-allocation)
 
 An allocation controlled TabulatedRatingCurve has the capacity row `tabulated_rating_curve_capacity_constraint` instead: $Q \le$ the linearized capacity $Q(h_a)$, a `≤` row.
 
@@ -407,7 +413,7 @@ where $w_i$ is the route priority weight (cost) for node $i$.
 
 **In the LP:**
 
-- A stage with static costs on the `flow` columns, added by `add_allocation_lp_objectives!`; the route priorities of the inlets of a secondary network and of the nodes in the subnetwork add up when a link has both
+- A stage with static costs on the `flow` columns, added by `add_allocation_lp_objectives!`; the route priorities of the inlets of a secondary network (the links from the primary network into it) and of the nodes in the subnetwork add up when a link has both
 - Optimized after all demand objectives, so it only affects routing, not how much is allocated
 - Higher weight = less preferred route (higher cost)
 
@@ -421,7 +427,7 @@ over the allocation controlled nodes $i$, ordered by node type and node ID.
 
 - The column block `flow_change` and the `≥` rows `flow_change_constraint`, one for each sign: `flow_change - sign Q ≥ -sign previous_flow`, see `add_allocation_lp_flow_change!` [above](#setting-up-the-lp)
 - The previous flow is `flow_rate` of the node, which is where allocation writes its result; it is set as right-hand side by `set_allocation_lp_flow_change_rhs!`
-- The weights are set by `set_allocation_lp_control_states!`, since they depend on which nodes are controlled by allocation
+- The weights are set by `set_allocation_lp_allocation_control!`, since they depend on which nodes are controlled by allocation
 - Optimized last, so it only chooses between solutions that are equally good for all other objectives. The slightly increasing weights make the objective itself generically have a unique optimum
 
 ### Low Storage Factor Objective
@@ -554,14 +560,14 @@ The costs of the demand stages follow from the same demands:
 print_source(Ribasim.update_allocation_lp_stage_costs!)
 ```
 
-## Control States
+## Control by allocation
 
-A Pump, Outlet or TabulatedRatingCurve can switch between control by allocation and its linearized flow-level relation by a DiscreteControl state. The LP has the rows of both, so its pattern doesn't depend on the control states. `set_allocation_lp_control_states!` frees the rows of the state that doesn't hold by setting both their bounds to infinity, and fixes the columns that only these rows use at 0:
+A Pump, Outlet or TabulatedRatingCurve is either controlled by allocation, which sets its flow rate, or follows its linearized flow-level relation. Its `allocation_controlled` says which, and a DiscreteControl node can switch it. The LP has the rows of both, so its pattern doesn't depend on which nodes are controlled by allocation. `set_allocation_lp_allocation_control!` frees the rows that don't hold by setting both their bounds to infinity, and fixes the columns that only these rows use at 0:
 
 ```{julia}
 #| echo: false
 #| output: asis
-print_source(Ribasim.set_allocation_lp_control_states!)
+print_source(Ribasim.set_allocation_lp_allocation_control!)
 ```
 
 ## Flow capacity bounds {#flow-capacity-bounds}
@@ -843,7 +849,7 @@ The primary network (subnetwork_id = 1) represents the main water system. It:
 
 - Contains its own demand nodes
 - Connects to secondary networks via Pump or Outlet nodes
-- Treats each secondary network as a demand per inlet link and demand priority, the column blocks `secondary_network_*`
+- Treats each secondary network as a demand per inlet and demand priority: an inlet is a link from the primary network into the secondary network, through which it gets water from the primary network, the column blocks `secondary_network_*`
 
 ## Secondary Networks
 
