@@ -641,28 +641,11 @@ function connector_flow_capacity_bounds(
     )::Tuple{Float64, Float64}
     (; tabulated_rating_curve, pump, outlet) = p.p_independent
 
-    if node_id.type ∈ (NodeType.Pump, NodeType.Outlet)
-        node = (node_id.type == NodeType.Pump) ? pump : outlet
-        # Without allocation control the flow follows from the linearized flow-level relation,
-        # whose reduction factors can bring it below min_flow_rate
-        if node.allocation_controlled[node_id.idx]
-            min_flow_rate = node.min_flow_rate[node_id.idx]
-            max_flow_rate = node.max_flow_rate[node_id.idx]
-            # Take the tightest bounds over the allocation time step, since allocation
-            # assigns a single flow rate for the whole step
-            lower = max(0.0, min_flow_rate(t), min_flow_rate(t + Δt_allocation))
-            upper = min(max_flow_rate(t), max_flow_rate(t + Δt_allocation))
-            # The physical layer applies the level based reduction factors after clamping
-            # to these bounds, so allocation cannot realize more than this. Like in the
-            # linearized connector rows, LevelBoundary levels are read at the end of the
-            # timestep, while Basin levels are those at its start.
-            factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
-            # Treat what is left of the capacity as closed when it is negligible
-            if factor < 1 && factor * upper < MIN_SCALED_CAPACITY * scaling_flow
-                return (0.0, 0.0)
-            end
-            return (factor * lower, factor * upper)
-        end
+    # One call per node type: a variable that holds either a Pump or an Outlet allocates
+    if node_id.type == NodeType.Pump
+        return connector_flow_capacity_bounds(pump, node_id, p, t, Δt_allocation, scaling_flow)
+    elseif node_id.type == NodeType.Outlet
+        return connector_flow_capacity_bounds(outlet, node_id, p, t, Δt_allocation, scaling_flow)
     elseif node_id.type == NodeType.TabulatedRatingCurve &&
             tabulated_rating_curve.allocation_controlled[node_id.idx]
         # The upper bound is the tabulated_rating_curve_capacity_constraint
@@ -677,6 +660,35 @@ function connector_flow_capacity_bounds(
     end
 
     return (-Inf, Inf)
+end
+
+function connector_flow_capacity_bounds(
+        node::Union{Pump, Outlet},
+        node_id::NodeID,
+        p::Parameters,
+        t::Float64,
+        Δt_allocation::Float64,
+        scaling_flow::Float64,
+    )::Tuple{Float64, Float64}
+    # Without allocation control the flow follows from the linearized flow-level relation,
+    # whose reduction factors can bring it below min_flow_rate
+    node.allocation_controlled[node_id.idx] || return (-Inf, Inf)
+    min_flow_rate = node.min_flow_rate[node_id.idx]
+    max_flow_rate = node.max_flow_rate[node_id.idx]
+    # Take the tightest bounds over the allocation time step, since allocation
+    # assigns a single flow rate for the whole step
+    lower = max(0.0, min_flow_rate(t), min_flow_rate(t + Δt_allocation))
+    upper = min(max_flow_rate(t), max_flow_rate(t + Δt_allocation))
+    # The physical layer applies the level based reduction factors after clamping
+    # to these bounds, so allocation cannot realize more than this. Like in the
+    # linearized connector rows, LevelBoundary levels are read at the end of the
+    # timestep, while Basin levels are those at its start.
+    factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
+    # Treat what is left of the capacity as closed when it is negligible
+    if factor < 1 && factor * upper < MIN_SCALED_CAPACITY * scaling_flow
+        return (0.0, 0.0)
+    end
+    return (factor * lower, factor * upper)
 end
 
 """

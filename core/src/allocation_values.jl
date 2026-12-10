@@ -17,7 +17,7 @@ function set_allocation_lp_values!(
         Δt_allocation::Float64,
         linearization::FlowLinearization,
         t_known::Float64;
-        secondary_networks = AllocationModel[],
+        secondary_networks = (),
     )::Nothing
     # The flow bounds come before the simulation data, which fixes the flows of the FlowBoundaries
     update_allocation_lp_flow_bounds!(allocation_model, p, t, Δt_allocation)
@@ -527,14 +527,15 @@ function set_allocation_lp_flow_change_rhs!(
 
     for key in allocation_lp_keys(allocation_model, AllocationLPRow.flow_change_constraint)
         node_id, sign = key.node, key.index
-        node = if node_id.type == NodeType.Pump
-            pump
+        # The flow rate per node type: a variable that holds one of these node types allocates
+        flow_rate = if node_id.type == NodeType.Pump
+            pump.flow_rate[node_id.idx]
         elseif node_id.type == NodeType.Outlet
-            outlet
+            outlet.flow_rate[node_id.idx]
         else
-            tabulated_rating_curve
+            tabulated_rating_curve.flow_rate[node_id.idx]
         end
-        previous_flow = node.flow_rate[node_id.idx] / scaling.flow
+        previous_flow = flow_rate / scaling.flow
         # flow_change - slack - sign * flow == -sign * previous_flow
         set_allocation_lp_rhs!(allocation_model, (AllocationLPRow.flow_change_constraint, (node_id, sign)), -sign * previous_flow)
     end
