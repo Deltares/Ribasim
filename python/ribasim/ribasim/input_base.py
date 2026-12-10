@@ -707,7 +707,7 @@ class TableModel[TableT: _BaseSchema](FileModel, ChildModel):
                     # see https://www.sqlite.org/lang_datefunc.html
                     parse_dates={"time": {"format": "ISO8601"}},
                 )
-                df.set_index("fid", inplace=True)
+                df = df.set_index("fid")
             else:
                 df = None
 
@@ -728,7 +728,7 @@ class TableModel[TableT: _BaseSchema](FileModel, ChildModel):
         """
         if self.df is not None:
             df = self.df.sort_values(self._sort_keys, ignore_index=True)
-            df.index.rename("fid", inplace=True)
+            df.index.name = "fid"
             self.df = df  # trigger validation and thus index coercion to int32
 
     @classmethod
@@ -804,7 +804,7 @@ class SpatialTableModel[TableT: _BaseSchema](TableModel[TableT]):
         # Only sort the index (node_id / link_id) since this needs to be sorted in a GeoPackage.
         # Under most circumstances, this retains the input order,
         # making the link_id as stable as possible; useful for post-processing.
-        self.df.sort_index(inplace=True)  # ty: ignore[missing-union-attribute]
+        self.df = self.df.sort_index()  # ty: ignore[missing-union-attribute]
 
     @classmethod
     def _from_db(cls, path: Path, table: str):

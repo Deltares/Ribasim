@@ -102,11 +102,11 @@ def plot_spatial(model, tracer="Initial", versus=None, limit=0.001, ax=None):
         vtable = table[table["substance"] == versus]
         if len(vtable) == 0:
             raise ValueError(f"No data found for versus tracer {versus}")
-        vtable.set_index("node_id", inplace=True)
+        vtable = vtable.set_index("node_id")
     table = table[table["substance"] == tracer]
     if len(table) == 0:
         raise ValueError(f"No data found for tracer {tracer}")
-    table.set_index("node_id", inplace=True)
+    table = table.set_index("node_id")
 
     nodes = model.node.df
     nodes = nodes[nodes.index.isin(table.index)]

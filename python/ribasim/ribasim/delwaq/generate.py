@@ -716,7 +716,7 @@ def generate(
     # Map link_id to the new link_id and merge any duplicate flows
     flows["riba_link_id"] = flows["link_id"]
     flows["link_id"] = flows["link_id"].map(link_mapping)
-    flows.dropna(subset=["link_id"], inplace=True)
+    flows = flows.dropna(subset=["link_id"])
     flows["link_id"] = flows["link_id"].astype("int32")
     nflows = flows.groupby(["time", "link_id"]).sum().reset_index()
     if term_flows is not None:
@@ -743,23 +743,16 @@ def generate(
             ["node_id", "time", boundary_type]
         ].rename(columns={boundary_type: "flow_rate"})
         df["link_id"] = df.node_id.map(lookups[boundary_type])
-        df.drop(
-            columns=["node_id"],
-            inplace=True,
-            errors="ignore",
-        )
+        df = df.drop(columns=["node_id"], errors="ignore")
         dfs.append(df)
 
     nflows = _concat([nflows, *dfs], ignore_index=True)
 
     # Save flows to Delwaq format
-    nflows.sort_values(by=["time", "link_id"], inplace=True)
+    nflows = nflows.sort_values(by=["time", "link_id"])
     # nflows.to_csv(output_path / "flows.csv", index=False)  # not needed
     assert (nflows.groupby("time").size() == total_exchanges).all()
-    nflows.drop(
-        columns=["link_id", "riba_link_id"],
-        inplace=True,
-    )
+    nflows = nflows.drop(columns=["link_id", "riba_link_id"])
     write_flows(output_path / "ribasim.flo", nflows, timestep)
     write_flows(
         output_path / "ribasim.are", nflows, timestep
@@ -774,7 +767,7 @@ def generate(
     volumes.loc[:, "node_id"] = mapped_node_id.astype("int32")
     volumes = volumes.sort_values(by=["time", "node_id"])
     # volumes.to_csv(output_path / "volumes.csv", index=False)  # not needed
-    volumes.drop(columns=["node_id", "riba_node_id"], inplace=True)
+    volumes = volumes.drop(columns=["node_id", "riba_node_id"])
     write_volumes(output_path / "ribasim.vol", volumes, timestep)
 
     # Length file
@@ -859,14 +852,14 @@ def generate(
     bnd["bid"] = np.minimum(bnd["from_node_id"], bnd["to_node_id"])
     # copy is to avoid false positive SettingWithCopyWarning on pandas 2
     bnd = bnd[bnd["bid"] < 0].copy()
-    bnd.sort_values(by="bid", ascending=False, inplace=True)
+    bnd = bnd.sort_values(by="bid", ascending=False)
     bnd["node_type"] = [G.nodes(data="type")[bid] for bid in bnd["bid"]]
     bnd["node_id"] = [G.nodes(data="id")[bid] for bid in bnd["bid"]]
     bnd["fid"] = list(map(_boundary_name, bnd["node_id"], bnd["node_type"]))
     bnd["comment"] = ""
     bnd.to_csv(output_path / "bndlist.csv", index=False)
     bnd = bnd[["fid", "comment", "node_type"]]
-    bnd.drop_duplicates(subset="fid", inplace=True)
+    bnd = bnd.drop_duplicates(subset="fid")
     assert bnd["fid"].is_unique
 
     bnd.to_csv(

@@ -31,7 +31,6 @@ select = [
 ]
 ignore = [
     "E501",   # line-too-long
-    "PD002",  # inplace argument
     "S101",   # assert - used extensively in tests and validation
 ]
 fixable = ["ALL"]
