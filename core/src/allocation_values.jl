@@ -4,8 +4,10 @@ matrix, the bounds of the rows and the bounds of the columns. The pattern of the
 doesn't change, see `AllocationModel`.
 
 In order, these are the flow bounds, the data of the simulation (`set_allocation_lp_simulation_data!`),
-the demands (`set_allocation_lp_demands!`), the flow bounds of the demand nodes, the normalization of
-the flow demands (`normalize_allocation_lp_flow_demand!`), the control states and the stage costs.
+the demands (`set_allocation_lp_demands!`), the flow bounds of the UserDemands, the normalization of
+the demands in flow units (`normalize_allocation_lp_flow_demand!`), the control states and the stage
+costs. The bounds, coefficients and costs that follow from the demands are derived from the demands
+directly, not read back from the LP.
 
 Not yet set are the values that follow from the solutions of other subnetworks, which are the
 secondary network demands in the primary network and the allocated flows to the secondary networks.
@@ -26,7 +28,6 @@ function set_allocation_lp_values!(
     )
     set_allocation_lp_demands!(allocation_model, p, t, Δt_allocation, secondary_networks)
     update_allocation_lp_user_demand_flow_bounds!(allocation_model, p, t)
-    update_allocation_lp_flow_demand_bounds!(allocation_model, p.p_independent)
     normalize_allocation_lp_flow_demand!(allocation_model)
     set_allocation_lp_control_states!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
@@ -154,28 +155,30 @@ function set_allocation_lp_control_states!(
 end
 
 """
-Update the costs of the stages of the lexicographic optimization which follow entries of the
-matrix, see `AllocationLPCostSource`.
+Update the costs of the stages of the lexicographic optimization which follow the demands in flow
+units, see `AllocationLPCostSource`.
 """
 function update_allocation_lp_stage_costs!(allocation_model::AllocationModel)::Nothing
-    entries = nonzeros(allocation_model.A)
+    (; flow_unit_demand, flow_unit_demand_total) = allocation_model
     for stage in allocation_model.stages
-        (; cost_source, coefficients, source_slots) = stage
+        (; cost_source, coefficients, source_columns, demand_priority_idx) = stage
         cost_source == AllocationLPCostSource.static && continue
-        for (k, slot) in enumerate(source_slots)
-            value = entries[slot]
-            coefficients[k] = if cost_source == AllocationLPCostSource.minus_entry
-                -value
+        total = flow_unit_demand_total[demand_priority_idx]
+        for (k, column) in enumerate(source_columns)
+            d = flow_unit_demand[column]
+            coefficients[k] = if cost_source == AllocationLPCostSource.normalized_demand
+                # As in `normalize_allocation_lp_flow_demand!`
+                iszero(total) ? d : d / total
             else
-                iszero(value) ? 0.0 : 1.0
+                iszero(d) ? 0.0 : 1.0
             end
         end
     end
     return nothing
 end
 
-# Setting and getting single values. These look up the position of the identifiers, which
-# is fast enough for a single value but will be replaced by precomputed positions.
+# Setting and getting single values. These look up the position of the identifiers in a `Dict`,
+# which doesn't allocate and takes a small part of an allocation step compared to HiGHS.
 
 "The index in `A.nzval` of the entry in a row and column, or 0 if it isn't stored in the matrix"
 function allocation_lp_slot(A::SparseMatrixCSC, row::Int, column::Int)::Int
@@ -217,16 +220,6 @@ Base.@constprop :aggressive function get_allocation_lp_coefficient(
         column,
     )::Float64
     return nonzeros(allocation_model.A)[allocation_lp_slot(allocation_model, row, column)]
-end
-
-Base.@constprop :aggressive function add_to_allocation_lp_coefficient!(
-        allocation_model::AllocationModel,
-        row,
-        column,
-        addition::Float64,
-    )::Nothing
-    nonzeros(allocation_model.A)[allocation_lp_slot(allocation_model, row, column)] += addition
-    return nothing
 end
 
 "Set the right hand side of a row"
@@ -543,8 +536,9 @@ function set_allocation_lp_flow_change_rhs!(
 end
 
 """
-Set the demands in the LP: the upper bounds of what is allocated to a demand, the errors with respect
-to the demand and the sum of the demands which defines the average error.
+Set the demands in the LP: the upper bounds of what is allocated to a demand and the errors with
+respect to the demand. The demands in flow units are kept per column and summed per demand priority
+and per UserDemand, for the normalization, the stage costs and the flow bounds of the UserDemands.
 """
 function set_allocation_lp_demands!(
         allocation_model::AllocationModel,
@@ -553,22 +547,18 @@ function set_allocation_lp_demands!(
         Δt_allocation::Float64,
         secondary_networks,
     )::Nothing
-    (; node_ids_in_subnetwork) = allocation_model
+    (; node_ids_in_subnetwork, user_demand_total, flow_unit_demand_total) = allocation_model
     (; user_demand, flow_demand, level_demand) = p.p_independent
 
-    # The average errors are the sums over the demands, which are added up below. Every objective
-    # has its last stage once.
+    fill!(user_demand_total, 0.0)
+    fill!(flow_unit_demand_total, 0.0)
+
+    # The coefficients of the average storage errors are the numbers of Basins with a LevelDemand,
+    # set below for the priorities that have one. Every objective has its last stage once.
     for stage in allocation_model.stages
         stage.last_of_objective || continue
         (; type, demand_priority) = stage
-        if type == AllocationObjectiveType.demand_flow
-            set_allocation_lp_coefficient!(
-                allocation_model,
-                (AllocationLPRow.average_flow_unit_error_constraint, demand_priority),
-                (AllocationLPColumn.average_flow_unit_error, demand_priority),
-                0.0,
-            )
-        elseif type == AllocationObjectiveType.demand_storage
+        if type == AllocationObjectiveType.demand_storage
             for side in (:lower, :upper)
                 set_allocation_lp_coefficient!(
                     allocation_model,
@@ -617,7 +607,7 @@ function set_allocation_lp_demands!(
     )::Nothing
     (; demand_priorities_all) = p.p_independent.allocation
     (; has_demand_priority, demand, demand_interpolation) = node
-    (; scaling) = allocation_model
+    (; scaling, user_demand_total, flow_unit_demand, flow_unit_demand_total) = allocation_model
     is_flow_demand = (node isa FlowDemand)
 
     allocated_block = blocks.allocated
@@ -633,7 +623,7 @@ function set_allocation_lp_demands!(
         stage_idx = findfirst(stage -> stage.demand_priority == demand_priority, allocation_model.stages)
         (allocation_model.stages[stage_idx].type != AllocationObjectiveType.demand_flow) && continue
 
-        for node_id in demand_node_ids_subnetwork
+        for (i, node_id) in enumerate(demand_node_ids_subnetwork)
             !has_demand_priority[node_id.idx, demand_priority_idx] && continue
 
             # Update transient demands, using the demand value at the beginning of the allocation time step
@@ -650,7 +640,23 @@ function set_allocation_lp_demands!(
             d = demand[node_id.idx, demand_priority_idx] / scaling.flow
 
             # Demand is upper bound of what is allocated
-            set_allocation_lp_bounds!(allocation_model, (allocated_block, key), 0.0, d)
+            lower = 0.0
+            if is_flow_demand &&
+                    demand_priority_idx == findfirst(view(has_demand_priority, node_id.idx, :))
+                # Flow through a node with a flow demand can still be negative, so allow the
+                # allocated amount for the earliest priority to account for this
+                flow_lower, flow_upper = get_allocation_lp_bounds(
+                    allocation_model, (AllocationLPColumn.flow, node.inflow_link[node_id.idx].link)
+                )
+                lower = isfinite(flow_lower) ? min(0.0, flow_lower) : -Inf
+                set_allocation_lp_bounds!(
+                    allocation_model,
+                    (AllocationLPColumn.flow_demand_extra, node_id_with_demand),
+                    0.0,
+                    isfinite(flow_upper) ? max(0.0, flow_upper) : Inf,
+                )
+            end
+            set_allocation_lp_bounds!(allocation_model, (allocated_block, key), lower, d)
 
             # d * error - slack + allocated = d, so the error is at least the fraction of the
             # demand which is not allocated
@@ -658,12 +664,9 @@ function set_allocation_lp_demands!(
             set_allocation_lp_coefficient!(allocation_model, row, (error_block, key), d)
             set_allocation_lp_rhs!(allocation_model, row, d)
 
-            # The definition of the average relative flow unit error
-            average_row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
-            set_allocation_lp_coefficient!(allocation_model, average_row, (error_block, key), -d)
-            add_to_allocation_lp_coefficient!(
-                allocation_model, average_row, (AllocationLPColumn.average_flow_unit_error, demand_priority), d
-            )
+            flow_unit_demand[allocation_lp_column(allocation_model, error_block, key)] = d
+            flow_unit_demand_total[demand_priority_idx] += d
+            is_flow_demand || (user_demand_total[i] += d)
         end
     end
     return nothing
@@ -849,17 +852,13 @@ function update_allocation_lp_user_demand_flow_bounds!(
         p::Parameters,
         t::Float64,
     )::Nothing
-    (; node_ids_in_subnetwork) = allocation_model
+    (; node_ids_in_subnetwork, user_demand_total) = allocation_model
     (; user_demand_ids_subnetwork) = node_ids_in_subnetwork
     (; p_independent) = p
     (; user_demand, level_difference_threshold) = p_independent
 
-    for node_id in user_demand_ids_subnetwork
-        total_demand = 0.0
-        for demand_priority in DemandPriorityIterator(node_id, p_independent)
-            _, upper = get_allocation_lp_bounds(allocation_model, (AllocationLPColumn.user_demand_allocated, (node_id, demand_priority)))
-            total_demand += upper
-        end
+    for (i, node_id) in enumerate(user_demand_ids_subnetwork)
+        total_demand = user_demand_total[i]
         min_level = user_demand.min_level[node_id.idx]
         for link_metadata in user_demand.inflow_links[node_id.idx]
             # The physical layer reduces the abstraction from a Basin in the
@@ -892,65 +891,34 @@ function update_allocation_lp_user_demand_flow_bounds!(
     return nothing
 end
 
-function update_allocation_lp_flow_demand_bounds!(
-        allocation_model::AllocationModel,
-        p_independent::ParametersIndependent,
-    )::Nothing
-    (; node_ids_subnetwork_with_flow_demand) = allocation_model.node_ids_in_subnetwork
-    (; graph) = p_independent
-
-    for node_id in node_ids_subnetwork_with_flow_demand
-        flow_lower_bound, flow_upper_bound =
-            get_allocation_lp_bounds(allocation_model, (AllocationLPColumn.flow, inflow_link(graph, node_id).link))
-        earliest_priority = first(DemandPriorityIterator(node_id, p_independent))
-
-        # Flow through a node with a flow demand can still be negative, so allow the allocated
-        # amount for the earliest priority to account for this.
-        allocated = (AllocationLPColumn.flow_demand_allocated, (node_id, earliest_priority))
-        _, allocated_upper = get_allocation_lp_bounds(allocation_model, allocated)
-        set_allocation_lp_bounds!(
-            allocation_model, allocated, isfinite(flow_lower_bound) ? min(0.0, flow_lower_bound) : -Inf, allocated_upper
-        )
-
-        extra = (AllocationLPColumn.flow_demand_extra, node_id)
-        set_allocation_lp_bounds!(
-            allocation_model, extra, 0.0, isfinite(flow_upper_bound) ? max(0.0, flow_upper_bound) : Inf
-        )
-    end
-    return nothing
-end
-
 """
 Normalize each flow-demand priority's first objective and average-error constraint, so that the
-demand priorities weigh the same whatever the size of their demands.
+demand priorities weigh the same whatever the size of their demands: the coefficient of a first
+error in the row of the average error is minus its demand divided by the total demand.
 """
 function normalize_allocation_lp_flow_demand!(
         allocation_model::AllocationModel,
     )::Nothing
+    (; A, column_axes, flow_unit_demand, flow_unit_demand_total) = allocation_model
+    entries = nonzeros(A)
     # Every objective has its last stage once
     for stage in allocation_model.stages
         stage.last_of_objective || continue
-        (; type, demand_priority) = stage
+        (; type, demand_priority, demand_priority_idx) = stage
         type == AllocationObjectiveType.demand_flow || continue
 
-        row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
-        average = (AllocationLPColumn.average_flow_unit_error, demand_priority)
-        total_demand = get_allocation_lp_coefficient(allocation_model, row, average)
-        if iszero(total_demand)
-            # Keep the constraint valid when this priority has no current demand.
-            set_allocation_lp_coefficient!(allocation_model, row, average, 1.0)
-            continue
-        end
-
-        # The coefficients of the errors in this row are minus the demands
+        total = flow_unit_demand_total[demand_priority_idx]
+        row = allocation_lp_row(allocation_model, AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
         for error_block in ALLOCATION_LP_FLOW_ERROR_BLOCKS
-            for key in allocation_lp_keys(allocation_model, error_block)
+            # The columns of a block follow the order of its keys
+            columns = column_axes[allocation_lp_block_index(error_block)]
+            for (column, key) in zip(columns, allocation_lp_keys(allocation_model, error_block))
                 key.demand_priority == demand_priority || continue
-                minus_demand = get_allocation_lp_coefficient(allocation_model, row, (error_block, key))
-                set_allocation_lp_coefficient!(allocation_model, row, (error_block, key), minus_demand / total_demand)
+                d = flow_unit_demand[column]
+                # Without a demand in this priority the weights are not normalized
+                entries[allocation_lp_slot(A, row, column)] = iszero(total) ? -d : -d / total
             end
         end
-        set_allocation_lp_coefficient!(allocation_model, row, average, 1.0)
     end
     return nothing
 end

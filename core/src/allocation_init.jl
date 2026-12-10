@@ -181,8 +181,8 @@ end
 
 """
 Add a stage of the lexicographic optimization, with the cost of each column in `terms`, a
-vector of `column => cost`. If the costs are not static, `sources` holds the `(row, column)` of
-the entry of the matrix that each cost follows, see `AllocationLPCostSource`. A retained stage
+vector of `column => cost`. If the costs are not static, `sources` holds the column of the first
+error of the demand that each cost follows, see `AllocationLPCostSource`. A retained stage
 gets a row `objective_constraint`, with an entry for each column of the stage.
 """
 function add_allocation_lp_stage!(
@@ -205,10 +205,7 @@ function add_allocation_lp_stage!(
         cost_source,
         columns = Tuple{Int, Int}[allocation_lp_position(builder, column) for (column, _) in terms],
         coefficients = Float64[cost for (_, cost) in terms],
-        sources = NTuple{4, Int}[
-            (allocation_lp_position(builder, row)..., allocation_lp_position(builder, column)...)
-                for (row, column) in sources
-        ],
+        sources = Tuple{Int, Int}[allocation_lp_position(builder, column) for column in sources],
     )
     push!(builder.stages, stage)
 
@@ -315,10 +312,7 @@ function allocation_lp_stages(
         else
             0
         end
-        source_slots = Int[
-            allocation_lp_slot(A, row_offsets[r] + i, column_offsets[c] + j) for
-                (r, i, c, j) in stage.sources
-        ]
+        source_columns = Int[column_offsets[block] + position for (block, position) in stage.sources]
         row_slots = stage.retain ? Int[allocation_lp_slot(A, row, c) for c in columns] : Int[]
         # The other fields carry over from the stage of the builder
         shared = Base.structdiff(getproperties(stage), NamedTuple{(:columns, :coefficients, :sources)})
@@ -328,7 +322,7 @@ function allocation_lp_stages(
                 shared...,
                 columns,
                 coefficients = copy(stage.coefficients),
-                source_slots,
+                source_columns,
                 row,
                 row_slots,
             ),
@@ -930,10 +924,6 @@ end
 "A column of a stage with its cost, see `add_allocation_lp_stage!`"
 const AllocationLPTerm = Pair{Tuple{AllocationLPColumn.T, AllocationLPKey}, Float64}
 
-"The row and column of the entry of the matrix that a cost follows, see `add_allocation_lp_stage!`"
-const AllocationLPEntrySource =
-    Tuple{Tuple{AllocationLPRow.T, AllocationLPKey}, Tuple{AllocationLPColumn.T, AllocationLPKey}}
-
 "The first errors of the demands in flow units: UserDemand, FlowDemand and secondary networks"
 const ALLOCATION_LP_FLOW_ERROR_BLOCKS =
     (AllocationLPColumn.user_demand_error_first, AllocationLPColumn.flow_demand_error_first, AllocationLPColumn.secondary_network_error_first)
@@ -988,7 +978,8 @@ function add_allocation_lp_demand_objectives!(
     add_allocation_lp_rows!(builder, AllocationLPRow.average_flow_unit_error_constraint, priorities_flow_unit)
     for demand_priority in priorities_flow_unit
         row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.average_flow_unit_error, demand_priority))
+        # average - Σ normalized demand × error_first = 0, see `normalize_allocation_lp_flow_demand!`
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.average_flow_unit_error, demand_priority), 1.0)
         for block in flow_error_blocks, key in allocation_lp_keys(builder, block)
             key.demand_priority == demand_priority &&
                 add_allocation_lp_entry!(builder, row, (block, key), -1.0)
@@ -1164,9 +1155,8 @@ end
 
 """
 The stages of a priority with demands in flow units. The first maximizes what is allocated, with
-the demand of each error normalized by the total demand as weight, which is minus its entry in
-the row of the average error. The second distributes it fairly, counting the errors of nonzero
-demands only, for which the entry of the demand in the row of the relative error is nonzero.
+the demand of each error normalized by the total demand as weight. The second distributes it
+fairly, counting the errors of nonzero demands only.
 """
 function add_allocation_lp_flow_demand_stages!(
         builder::AllocationLPBuilder,
@@ -1174,17 +1164,15 @@ function add_allocation_lp_flow_demand_stages!(
         has_inlet_stage::Bool,
         stage_kwargs::NamedTuple,
     )::Nothing
-    first_terms, first_sources = AllocationLPTerm[], AllocationLPEntrySource[]
-    second_terms, second_sources = AllocationLPTerm[], AllocationLPEntrySource[]
-    average_row =
-        (AllocationLPRow.average_flow_unit_error_constraint, AllocationLPKey(demand_priority))
+    first_terms, second_terms = AllocationLPTerm[], AllocationLPTerm[]
+    # The costs of both stages follow the demand of the first error
+    sources = Tuple{AllocationLPColumn.T, AllocationLPKey}[]
     for blocks in ALLOCATION_LP_FLOW_DEMAND_BLOCKS
         for key in allocation_lp_keys(builder, blocks.error_first)
             key.demand_priority == demand_priority || continue
             push!(first_terms, (blocks.error_first, key) => 0.0)
-            push!(first_sources, (average_row, (blocks.error_first, key)))
             push!(second_terms, (blocks.error_second, key) => 0.0)
-            push!(second_sources, ((blocks.relative_error_constraint, key), (blocks.error_first, key)))
+            push!(sources, (blocks.error_first, key))
         end
     end
 
@@ -1193,8 +1181,8 @@ function add_allocation_lp_flow_demand_stages!(
         builder;
         type,
         terms = first_terms,
-        cost_source = AllocationLPCostSource.minus_entry,
-        sources = first_sources,
+        cost_source = AllocationLPCostSource.normalized_demand,
+        sources,
         last_of_objective = false,
         stage_kwargs...,
     )
@@ -1202,8 +1190,8 @@ function add_allocation_lp_flow_demand_stages!(
         builder;
         type,
         terms = second_terms,
-        cost_source = AllocationLPCostSource.nonzero_entry,
-        sources = second_sources,
+        cost_source = AllocationLPCostSource.nonzero_demand,
+        sources,
         last_of_objective = !has_inlet_stage,
         stage_kwargs...,
     )
