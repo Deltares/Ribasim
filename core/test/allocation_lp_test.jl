@@ -23,10 +23,10 @@
         users = (:senior, :junior, :unused)
         links = [(Ribasim.NodeID(:Basin, i, i), Ribasim.NodeID(:Pump, 10 + i, i)) for i in 1:3]
         builder = Ribasim.AllocationLPBuilder(; subnetwork_id = Int32(1))
-        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, links)
-        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, links[1:1])
+        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumnBlock.flow, links)
+        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRowBlock.junction_outflow, links[1:1])
         for link in links
-            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, links[1]), (Ribasim.AllocationLPColumn.flow, link), 1.0)
+            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRowBlock.junction_outflow, links[1]), (Ribasim.AllocationLPColumnBlock.flow, link), 1.0)
         end
         for stage in stages
             user_costs, retain = length(stage) == 3 ? ([stage[1] => stage[2]], stage[3]) : stage
@@ -34,17 +34,17 @@
                 builder;
                 type = Ribasim.AllocationObjectiveType.none,
                 terms = [
-                    (Ribasim.AllocationLPColumn.flow, links[findfirst(==(user), users)]) => cost
+                    (Ribasim.AllocationLPColumnBlock.flow, links[findfirst(==(user), users)]) => cost
                         for (user, cost) in user_costs
                 ],
                 retain,
             )
         end
         lp = Ribasim.AllocationModel(; builder)
-        row = Ribasim.allocation_lp_row(lp, Ribasim.AllocationLPRow.junction_outflow, links[1])
+        row = Ribasim.allocation_lp_row(lp, Ribasim.AllocationLPRowBlock.junction_outflow, links[1])
         lp.row_lower[row] = 10.0
         lp.row_upper[row] = 10.0
-        columns = [Ribasim.allocation_lp_column(lp, Ribasim.AllocationLPColumn.flow, link) for link in links]
+        columns = [Ribasim.allocation_lp_column(lp, Ribasim.AllocationLPColumnBlock.flow, link) for link in links]
         lp.col_lower[columns] .= 0.0
         lp.col_upper[columns] .= (6.0, 8.0, unused_upper)
         return lp, columns
@@ -67,10 +67,10 @@ end
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
     function builder_with_entries(n_entries)
         builder = AllocationLPBuilder()
-        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
-        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
+        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumnBlock.flow, [link])
+        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRowBlock.junction_outflow, [link])
         for _ in 1:n_entries
-            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
+            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRowBlock.junction_outflow, link), (Ribasim.AllocationLPColumnBlock.flow, link), 1.0)
         end
         return builder
     end
@@ -81,9 +81,9 @@ end
     @test_throws ErrorException AllocationModel(; builder = builder_with_entries(2))
 
     # An identifier can only be added once to a block, and an entry needs its row and column
-    @test_throws ErrorException Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
+    @test_throws ErrorException Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumnBlock.flow, [link])
     @test_throws KeyError Ribasim.add_allocation_lp_entry!(
-        AllocationLPBuilder(), (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0
+        AllocationLPBuilder(), (Ribasim.AllocationLPRowBlock.junction_outflow, link), (Ribasim.AllocationLPColumnBlock.flow, link), 1.0
     )
 end
 
@@ -94,9 +94,9 @@ end
     # min x subject to x = 3
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
     builder = AllocationLPBuilder()
-    Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
-    Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
-    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
+    Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumnBlock.flow, [link])
+    Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRowBlock.junction_outflow, [link])
+    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRowBlock.junction_outflow, link), (Ribasim.AllocationLPColumnBlock.flow, link), 1.0)
     lp = AllocationModel(; builder)
     lp.row_lower .= 3.0
     lp.row_upper .= 3.0
@@ -196,7 +196,7 @@ end
 
 @testitem "Allocation LP follows a switch of allocation control without a new pattern" setup = [AllocationLPTestUtils] begin
     import BasicModelInterface as BMI
-    using Ribasim: NodeID, AllocationLPRow, AllocationLPColumn, allocation_lp_row, allocation_lp_column
+    using Ribasim: NodeID, AllocationLPRowBlock, AllocationLPColumnBlock, allocation_lp_row, allocation_lp_column
 
     toml_path = normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
     config = Ribasim.Config(toml_path; results_dir = mktempdir())
@@ -221,9 +221,9 @@ end
         Ribasim.set_allocation_lp_values!(lp, p, t, Δt, linearization, t)
 
         # The law row of the Pump is free with control by allocation, its flow change rows without
-        law_row = allocation_lp_row(lp, AllocationLPRow.pump_constraint, pump_id)
+        law_row = allocation_lp_row(lp, AllocationLPRowBlock.pump_constraint, pump_id)
         @test (lp.row_lower[law_row] == -Inf) == controlled
-        flow_change = allocation_lp_column(lp, AllocationLPColumn.flow_change, pump_id)
+        flow_change = allocation_lp_column(lp, AllocationLPColumnBlock.flow_change, pump_id)
         @test (lp.col_upper[flow_change] == 0.0) == !controlled
 
         # The optimal value of every retained stage equals the one of an LP set up with this
@@ -248,7 +248,7 @@ end
 @testitem "Allocation LP failure reports the rows and bounds that contradict each other" begin
     import BasicModelInterface as BMI
     using Logging
-    using Ribasim: AllocationFailure, AllocationLPColumn, NodeID, HiGHS
+    using Ribasim: AllocationFailure, AllocationLPColumnBlock, NodeID, HiGHS
 
     toml_path =
         normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
@@ -263,7 +263,7 @@ end
     # The FlowBoundary takes more out of Basin #2 than it holds, and the Pump can't reverse
     Ribasim.release_allocation_lp_stages!(lp)
     link = (NodeID(:FlowBoundary, 1, p_independent), NodeID(:Basin, 2, p_independent))
-    column = Ribasim.allocation_lp_column(lp, AllocationLPColumn.flow, link)
+    column = Ribasim.allocation_lp_column(lp, AllocationLPColumnBlock.flow, link)
     lp.col_lower[column] = lp.col_upper[column] = -1.0e3
     status = Ribasim.solve_allocation_lp!(lp)
     @test status == HiGHS.kHighsModelStatusInfeasible

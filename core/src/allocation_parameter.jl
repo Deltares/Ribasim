@@ -68,7 +68,7 @@ LP and for diagnostics.
 The blocks of columns (variables), in the order in which they are stored. The identifier of a
 column (see `AllocationLPKey`) is a node, a link, or one of these with a demand priority.
 """
-@enumx AllocationLPColumn begin
+@enumx AllocationLPColumnBlock begin
     basin_storage_change  # Basin
     low_storage_factor  # Basin
     flow  # link
@@ -96,7 +96,7 @@ end
 The blocks of rows (constraints). Most are equalities; the inequalities are listed in
 `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
 """
-@enumx AllocationLPRow begin
+@enumx AllocationLPRowBlock begin
     volume_conservation  # Basin
     flow_conservation_pump  # Pump
     flow_conservation_outlet  # Outlet
@@ -138,8 +138,8 @@ The blocks of rows (constraints). Most are equalities; the inequalities are list
     objective_constraint  # stage index
 end
 
-const ALLOCATION_LP_COLUMN_NAMES = Tuple(Symbol.(instances(AllocationLPColumn.T)))
-const ALLOCATION_LP_ROW_NAMES = Tuple(Symbol.(instances(AllocationLPRow.T)))
+const ALLOCATION_LP_COLUMN_NAMES = Tuple(Symbol.(instances(AllocationLPColumnBlock.T)))
+const ALLOCATION_LP_ROW_NAMES = Tuple(Symbol.(instances(AllocationLPRowBlock.T)))
 
 """
 The blocks of rows that are inequalities `aᵀx ≥ b`: their right hand side is the lower bound and
@@ -148,26 +148,26 @@ allocated, at least their deviation from the average, and the flow change at lea
 the flow in either direction.
 """
 const ALLOCATION_LP_ROWS_GREATER = (
-    AllocationLPRow.user_demand_relative_error_constraint,
-    AllocationLPRow.flow_demand_relative_error_constraint,
-    AllocationLPRow.secondary_network_relative_error_constraint,
-    AllocationLPRow.storage_constraint_lower,
-    AllocationLPRow.storage_constraint_upper,
-    AllocationLPRow.user_demand_fairness_error_constraint,
-    AllocationLPRow.flow_demand_fairness_error_constraint,
-    AllocationLPRow.secondary_network_demand_fairness_error_constraint,
-    AllocationLPRow.level_demand_fairness_error_constraint,
-    AllocationLPRow.flow_change_constraint,
+    AllocationLPRowBlock.user_demand_relative_error_constraint,
+    AllocationLPRowBlock.flow_demand_relative_error_constraint,
+    AllocationLPRowBlock.secondary_network_relative_error_constraint,
+    AllocationLPRowBlock.storage_constraint_lower,
+    AllocationLPRowBlock.storage_constraint_upper,
+    AllocationLPRowBlock.user_demand_fairness_error_constraint,
+    AllocationLPRowBlock.flow_demand_fairness_error_constraint,
+    AllocationLPRowBlock.secondary_network_demand_fairness_error_constraint,
+    AllocationLPRowBlock.level_demand_fairness_error_constraint,
+    AllocationLPRowBlock.flow_change_constraint,
 )
 
 """
 The blocks of rows that are inequalities `aᵀx ≤ b`: their right hand side is the upper bound and
 their lower bound is minus infinite. The flow through a TabulatedRatingCurve is at most its capacity.
 """
-const ALLOCATION_LP_ROWS_LESS = (AllocationLPRow.tabulated_rating_curve_capacity_constraint,)
+const ALLOCATION_LP_ROWS_LESS = (AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint,)
 
 "The index of a block among the blocks of columns or rows"
-allocation_lp_block_index(block::Union{AllocationLPColumn.T, AllocationLPRow.T})::Int =
+allocation_lp_block_index(block::Union{AllocationLPColumnBlock.T, AllocationLPRowBlock.T})::Int =
     Int(block) + 1
 
 "What an identifier of a column or row consists of, see `AllocationLPKey`"
