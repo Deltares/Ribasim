@@ -6,18 +6,41 @@ using Ribasim
 
 """
 The lines of `file` from `first_line` up to where they form one complete expression, which is
-the definition that starts on that line.
+the definition that starts on that line, together with its docstring if it has one.
 """
 function complete_definition(file::String, first_line::Integer)::String
     lines = readlines(file)
+    start = docstring_start(lines, first_line)
     for last_line in first_line:length(lines)
-        text = join(lines[first_line:last_line], '\n')
+        text = join(lines[start:last_line], '\n')
         expr = Meta.parse(text; raise = false)
         if !(expr isa Expr && expr.head in (:incomplete, :error))
             return text
         end
     end
     error("There is no complete definition in $file from line $first_line.")
+end
+
+"""
+The first line of the docstring right above the definition on `first_line`, or `first_line` if it
+has none. A docstring is a triple-quoted string or a string on one line.
+"""
+function docstring_start(lines::Vector{String}, first_line::Integer)::Int
+    first_line > 1 || return first_line
+    above = strip(lines[first_line - 1])
+    if endswith(above, "\"\"\"")
+        # The opening quotes of a docstring of more lines, or both on one line
+        if length(above) > 3 && startswith(above, "\"\"\"")
+            return first_line - 1
+        end
+        for line in (first_line - 2):-1:1
+            startswith(strip(lines[line]), "\"\"\"") && return line
+        end
+        error("The docstring above line $first_line has no opening quotes.")
+    elseif length(above) ≥ 2 && startswith(above, '"') && endswith(above, '"')
+        return first_line - 1
+    end
+    return first_line
 end
 
 """
