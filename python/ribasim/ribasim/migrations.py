@@ -47,7 +47,7 @@ def linkschema_migration(gdf: GeoDataFrame, schema_version: int) -> GeoDataFrame
     if schema_version < 3 and "subnetwork_id" in gdf.columns:
         gdf = gdf.drop(columns="subnetwork_id", errors="ignore")
     if schema_version < 4 and gdf.index.name == "edge_id":
-        gdf.index.rename("link_id", inplace=True)
+        gdf = gdf.rename_axis(index="link_id")
     if schema_version < 4 and "edge_type" in gdf.columns:
         gdf = _rename_column(gdf, "edge_type", "link_type")
     return gdf

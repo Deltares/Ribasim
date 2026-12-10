@@ -728,7 +728,7 @@ class TableModel[TableT: _BaseSchema](FileModel, ChildModel):
         """
         if self.df is not None:
             df = self.df.sort_values(self._sort_keys, ignore_index=True)
-            df.index.rename("fid", inplace=True)
+            df.index.name = "fid"
             self.df = df  # trigger validation and thus index coercion to int32
 
     @classmethod
