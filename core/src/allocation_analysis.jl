@@ -6,10 +6,10 @@ function allocation_lp_names(allocation_model::AllocationModel)::Tuple{Vector{St
     n_row, n_column = size(allocation_model.A)
     column_names = Vector{String}(undef, n_column)
     row_names = Vector{String}(undef, n_row)
-    for block in instances(AllocationLPColumn.T), key in allocation_lp_keys(allocation_model, block)
+    for block in instances(AllocationLPColumnBlock.T), key in allocation_lp_keys(allocation_model, block)
         column_names[allocation_lp_column(allocation_model, block, key)] = allocation_lp_name(block, key)
     end
-    for block in instances(AllocationLPRow.T), key in allocation_lp_keys(allocation_model, block)
+    for block in instances(AllocationLPRowBlock.T), key in allocation_lp_keys(allocation_model, block)
         row_names[allocation_lp_row(allocation_model, block, key)] = allocation_lp_name(block, key)
     end
     return column_names, row_names

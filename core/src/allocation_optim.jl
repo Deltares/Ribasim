@@ -401,7 +401,7 @@ function collect_allocation_lp_secondary_network_demand!(
     for (i, link) in enumerate(primary_network_connections)
         demand_of_previous_priority =
             demand_priority_idx > 1 ? secondary_network_demand[i, demand_priority_idx - 1] : 0.0
-        flow = allocation_model.col_value[allocation_lp_column(allocation_model, AllocationLPColumn.flow, link)]
+        flow = allocation_model.col_value[allocation_lp_column(allocation_model, AllocationLPColumnBlock.flow, link)]
         secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priority
     end
     return nothing
@@ -487,7 +487,7 @@ function preprocess_allocation_lp_demand_collection!(
     )::Nothing
     (; subnetwork_id) = allocation_model
     for link in p_independent.allocation.primary_network_connections[subnetwork_id]
-        column = (AllocationLPColumn.flow, link)
+        column = (AllocationLPColumnBlock.flow, link)
         lower, upper = get_allocation_lp_bounds(allocation_model, column)
         set_allocation_lp_bounds!(allocation_model, column, max(0.0, lower), upper)
     end
@@ -544,9 +544,9 @@ function allocate_allocation_lp_flows_to_subnetworks!(
         allocation_model = allocation_models[i]
         scale = primary_model.scaling.flow / allocation_model.scaling.flow
         for link in primary_network_connections[allocation_model.subnetwork_id]
-            column = allocation_lp_column(primary_model, AllocationLPColumn.flow, link)
+            column = allocation_lp_column(primary_model, AllocationLPColumnBlock.flow, link)
             allocated = primary_model.col_value[column] * scale
-            set_allocation_lp_bounds!(allocation_model, (AllocationLPColumn.flow, link), allocated, allocated)
+            set_allocation_lp_bounds!(allocation_model, (AllocationLPColumnBlock.flow, link), allocated, allocated)
         end
     end
     return nothing

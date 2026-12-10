@@ -119,12 +119,12 @@ function add_allocation_lp_keys!(
 end
 
 "The identifiers of a block of columns, while the LP is set up"
-allocation_lp_keys(builder::AllocationLPBuilder, block::AllocationLPColumn.T)::Vector{AllocationLPKey} =
+allocation_lp_keys(builder::AllocationLPBuilder, block::AllocationLPColumnBlock.T)::Vector{AllocationLPKey} =
     builder.column_keys[allocation_lp_block_index(block)]
 
 function add_allocation_lp_columns!(
         builder::AllocationLPBuilder,
-        block::AllocationLPColumn.T,
+        block::AllocationLPColumnBlock.T,
         keys,
     )::Nothing
     i = allocation_lp_block_index(block)
@@ -133,7 +133,7 @@ end
 
 function add_allocation_lp_rows!(
         builder::AllocationLPBuilder,
-        block::AllocationLPRow.T,
+        block::AllocationLPRowBlock.T,
         keys,
     )::Nothing
     i = allocation_lp_block_index(block)
@@ -146,8 +146,8 @@ coefficient is set when the simulation data is transferred.
 """
 function add_allocation_lp_entry!(
         builder::AllocationLPBuilder,
-        row::Tuple{AllocationLPRow.T, Any},
-        column::Tuple{AllocationLPColumn.T, Any},
+        row::Tuple{AllocationLPRowBlock.T, Any},
+        column::Tuple{AllocationLPColumnBlock.T, Any},
         value::Float64 = 0.0,
     )::Nothing
     push!(
@@ -164,7 +164,7 @@ end
 "The index of the block and the position in it of a column, which must have been added"
 function allocation_lp_position(
         builder::AllocationLPBuilder,
-        (block, key)::Tuple{AllocationLPColumn.T, Any},
+        (block, key)::Tuple{AllocationLPColumnBlock.T, Any},
     )::Tuple{Int, Int}
     i = allocation_lp_block_index(block)
     return i, builder.column_position[i][AllocationLPKey(key)]
@@ -173,7 +173,7 @@ end
 "The index of the block and the position in it of a row, which must have been added"
 function allocation_lp_position(
         builder::AllocationLPBuilder,
-        (block, key)::Tuple{AllocationLPRow.T, Any},
+        (block, key)::Tuple{AllocationLPRowBlock.T, Any},
     )::Tuple{Int, Int}
     i = allocation_lp_block_index(block)
     return i, builder.row_position[i][AllocationLPKey(key)]
@@ -211,8 +211,8 @@ function add_allocation_lp_stage!(
 
     if retain
         stage_idx = length(builder.stages)
-        row = (AllocationLPRow.objective_constraint, stage_idx)
-        add_allocation_lp_rows!(builder, AllocationLPRow.objective_constraint, (stage_idx,))
+        row = (AllocationLPRowBlock.objective_constraint, stage_idx)
+        add_allocation_lp_rows!(builder, AllocationLPRowBlock.objective_constraint, (stage_idx,))
         for (column, _) in terms
             add_allocation_lp_entry!(builder, row, column)
         end
@@ -221,21 +221,21 @@ function add_allocation_lp_stage!(
 end
 
 "The identifiers of a block of columns"
-allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPColumn.T)::Vector{AllocationLPKey} =
+allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPColumnBlock.T)::Vector{AllocationLPKey} =
     allocation_model.column_keys[allocation_lp_block_index(block)]
 
 "The identifiers of a block of rows"
-allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPRow.T)::Vector{AllocationLPKey} =
+allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPRowBlock.T)::Vector{AllocationLPKey} =
     allocation_model.row_keys[allocation_lp_block_index(block)]
 
 "The index of a column in the whole LP"
-function allocation_lp_column(allocation_model::AllocationModel, block::AllocationLPColumn.T, key)::Int
+function allocation_lp_column(allocation_model::AllocationModel, block::AllocationLPColumnBlock.T, key)::Int
     i = allocation_lp_block_index(block)
     return first(allocation_model.column_axes[i]) - 1 + allocation_model.column_position[i][AllocationLPKey(key)]
 end
 
 "The index of a row in the whole LP"
-function allocation_lp_row(allocation_model::AllocationModel, block::AllocationLPRow.T, key)::Int
+function allocation_lp_row(allocation_model::AllocationModel, block::AllocationLPRowBlock.T, key)::Int
     i = allocation_lp_block_index(block)
     return first(allocation_model.row_axes[i]) - 1 + allocation_model.row_position[i][AllocationLPKey(key)]
 end
@@ -301,7 +301,7 @@ function allocation_lp_stages(
     )::Vector{AllocationLPStage}
     column_offsets = allocation_lp_offsets(builder.column_keys)
     row_offsets = allocation_lp_offsets(builder.row_keys)
-    objective_row = allocation_lp_block_index(AllocationLPRow.objective_constraint)
+    objective_row = allocation_lp_block_index(AllocationLPRowBlock.objective_constraint)
     objective_row_position = builder.row_position[objective_row]
 
     stages = AllocationLPStage[]
@@ -338,7 +338,7 @@ allocation step, or have a right hand side of 0.
 """
 function allocation_lp_static_row_lower(row_axes)::AllocationLPRowVector{Float64}
     row_lower = allocation_lp_vector(row_axes, 0.0)
-    for block in (AllocationLPRow.objective_constraint, ALLOCATION_LP_ROWS_LESS...)
+    for block in (AllocationLPRowBlock.objective_constraint, ALLOCATION_LP_ROWS_LESS...)
         view(getdata(row_lower), row_axes[allocation_lp_block_index(block)]) .= -Inf
     end
     return row_lower
@@ -347,7 +347,7 @@ end
 "The upper bounds of the rows by definition, see `allocation_lp_static_row_lower`"
 function allocation_lp_static_row_upper(row_axes)::AllocationLPRowVector{Float64}
     row_upper = allocation_lp_vector(row_axes, 0.0)
-    for block in (AllocationLPRow.objective_constraint, ALLOCATION_LP_ROWS_GREATER...)
+    for block in (AllocationLPRowBlock.objective_constraint, ALLOCATION_LP_ROWS_GREATER...)
         view(getdata(row_upper), row_axes[allocation_lp_block_index(block)]) .= Inf
     end
     return row_upper
@@ -372,13 +372,13 @@ function allocation_lp_static_col_upper(column_axes)::AllocationLPColumnVector{F
     view(getdata(col_upper), column_axes.low_storage_factor) .= 1.0
     # Errors are fractions of the demand
     for block in (
-            AllocationLPColumn.user_demand_error_first,
-            AllocationLPColumn.user_demand_error_second,
-            AllocationLPColumn.flow_demand_error_first,
-            AllocationLPColumn.flow_demand_error_second,
-            AllocationLPColumn.secondary_network_error_first,
-            AllocationLPColumn.secondary_network_error_second,
-            AllocationLPColumn.average_flow_unit_error,
+            AllocationLPColumnBlock.user_demand_error_first,
+            AllocationLPColumnBlock.user_demand_error_second,
+            AllocationLPColumnBlock.flow_demand_error_first,
+            AllocationLPColumnBlock.flow_demand_error_second,
+            AllocationLPColumnBlock.secondary_network_error_first,
+            AllocationLPColumnBlock.secondary_network_error_second,
+            AllocationLPColumnBlock.average_flow_unit_error,
         )
         view(getdata(col_upper), column_axes[allocation_lp_block_index(block)]) .= 1.0
     end
@@ -416,16 +416,16 @@ allocation_lp_level_blocks(side::Symbol) =
 
 const ALLOCATION_LP_LEVEL_BLOCKS = (
     lower = (
-        error_first = AllocationLPColumn.level_demand_error_lower_first,
-        error_second = AllocationLPColumn.level_demand_error_lower_second,
-        storage_constraint = AllocationLPRow.storage_constraint_lower,
-        average = AllocationLPColumn.average_storage_unit_error_lower,
+        error_first = AllocationLPColumnBlock.level_demand_error_lower_first,
+        error_second = AllocationLPColumnBlock.level_demand_error_lower_second,
+        storage_constraint = AllocationLPRowBlock.storage_constraint_lower,
+        average = AllocationLPColumnBlock.average_storage_unit_error_lower,
     ),
     upper = (
-        error_first = AllocationLPColumn.level_demand_error_upper_first,
-        error_second = AllocationLPColumn.level_demand_error_upper_second,
-        storage_constraint = AllocationLPRow.storage_constraint_upper,
-        average = AllocationLPColumn.average_storage_unit_error_upper,
+        error_first = AllocationLPColumnBlock.level_demand_error_upper_first,
+        error_second = AllocationLPColumnBlock.level_demand_error_upper_second,
+        storage_constraint = AllocationLPRowBlock.storage_constraint_upper,
+        average = AllocationLPColumnBlock.average_storage_unit_error_upper,
     ),
 )
 
@@ -435,25 +435,25 @@ secondary networks. A tuple of named tuples of one type, so a loop over them is 
 """
 const ALLOCATION_LP_FLOW_DEMAND_BLOCKS = (
     (
-        allocated = AllocationLPColumn.user_demand_allocated,
-        error_first = AllocationLPColumn.user_demand_error_first,
-        error_second = AllocationLPColumn.user_demand_error_second,
-        relative_error_constraint = AllocationLPRow.user_demand_relative_error_constraint,
-        fairness_constraint = AllocationLPRow.user_demand_fairness_error_constraint,
+        allocated = AllocationLPColumnBlock.user_demand_allocated,
+        error_first = AllocationLPColumnBlock.user_demand_error_first,
+        error_second = AllocationLPColumnBlock.user_demand_error_second,
+        relative_error_constraint = AllocationLPRowBlock.user_demand_relative_error_constraint,
+        fairness_constraint = AllocationLPRowBlock.user_demand_fairness_error_constraint,
     ),
     (
-        allocated = AllocationLPColumn.flow_demand_allocated,
-        error_first = AllocationLPColumn.flow_demand_error_first,
-        error_second = AllocationLPColumn.flow_demand_error_second,
-        relative_error_constraint = AllocationLPRow.flow_demand_relative_error_constraint,
-        fairness_constraint = AllocationLPRow.flow_demand_fairness_error_constraint,
+        allocated = AllocationLPColumnBlock.flow_demand_allocated,
+        error_first = AllocationLPColumnBlock.flow_demand_error_first,
+        error_second = AllocationLPColumnBlock.flow_demand_error_second,
+        relative_error_constraint = AllocationLPRowBlock.flow_demand_relative_error_constraint,
+        fairness_constraint = AllocationLPRowBlock.flow_demand_fairness_error_constraint,
     ),
     (
-        allocated = AllocationLPColumn.secondary_network_allocated,
-        error_first = AllocationLPColumn.secondary_network_error_first,
-        error_second = AllocationLPColumn.secondary_network_error_second,
-        relative_error_constraint = AllocationLPRow.secondary_network_relative_error_constraint,
-        fairness_constraint = AllocationLPRow.secondary_network_demand_fairness_error_constraint,
+        allocated = AllocationLPColumnBlock.secondary_network_allocated,
+        error_first = AllocationLPColumnBlock.secondary_network_error_first,
+        error_second = AllocationLPColumnBlock.secondary_network_error_second,
+        relative_error_constraint = AllocationLPRowBlock.secondary_network_relative_error_constraint,
+        fairness_constraint = AllocationLPRowBlock.secondary_network_demand_fairness_error_constraint,
     ),
 )
 
@@ -463,9 +463,9 @@ function add_allocation_lp_basin!(
     )::Nothing
     (; flow_links_subnetwork, node_ids_in_subnetwork) = builder
     (; basin_ids_subnetwork) = node_ids_in_subnetwork
-    add_allocation_lp_columns!(builder, AllocationLPColumn.basin_storage_change, basin_ids_subnetwork)
-    add_allocation_lp_columns!(builder, AllocationLPColumn.low_storage_factor, basin_ids_subnetwork)
-    add_allocation_lp_columns!(builder, AllocationLPColumn.flow, flow_links_subnetwork)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.basin_storage_change, basin_ids_subnetwork)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.low_storage_factor, basin_ids_subnetwork)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.flow, flow_links_subnetwork)
     return nothing
 end
 
@@ -487,40 +487,40 @@ function add_allocation_lp_conservation!(
         builder, node, single_outflow_rows, junction_rows, graph, subnetwork_id
     )
     flow_conservation!(
-        pump, AllocationLPRow.flow_conservation_pump, AllocationLPRow.flow_conservation_junction_pump
+        pump, AllocationLPRowBlock.flow_conservation_pump, AllocationLPRowBlock.flow_conservation_junction_pump
     )
     flow_conservation!(
         outlet,
-        AllocationLPRow.flow_conservation_outlet,
-        AllocationLPRow.flow_conservation_junction_outlet,
+        AllocationLPRowBlock.flow_conservation_outlet,
+        AllocationLPRowBlock.flow_conservation_junction_outlet,
     )
     flow_conservation!(
         linear_resistance,
-        AllocationLPRow.flow_conservation_linear_resistance,
-        AllocationLPRow.flow_conservation_junction_linear_resistance,
+        AllocationLPRowBlock.flow_conservation_linear_resistance,
+        AllocationLPRowBlock.flow_conservation_junction_linear_resistance,
     )
     flow_conservation!(
         manning_resistance,
-        AllocationLPRow.flow_conservation_manning_resistance,
-        AllocationLPRow.flow_conservation_junction_manning_resistance,
+        AllocationLPRowBlock.flow_conservation_manning_resistance,
+        AllocationLPRowBlock.flow_conservation_junction_manning_resistance,
     )
     flow_conservation!(
         tabulated_rating_curve,
-        AllocationLPRow.flow_conservation_tabulated_rating_curve,
-        AllocationLPRow.flow_conservation_junction_tabulated_rating_curve,
+        AllocationLPRowBlock.flow_conservation_tabulated_rating_curve,
+        AllocationLPRowBlock.flow_conservation_junction_tabulated_rating_curve,
     )
 
     # ΔS - Δt (f_pos - f_neg α + Σ Q_in - Σ Q_out) = 0, with the coefficients set per step
-    add_allocation_lp_rows!(builder, AllocationLPRow.volume_conservation, basin_ids_subnetwork)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.volume_conservation, basin_ids_subnetwork)
     for basin_id in basin_ids_subnetwork
-        row = (AllocationLPRow.volume_conservation, basin_id)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.basin_storage_change, basin_id), 1.0)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.low_storage_factor, basin_id))
+        row = (AllocationLPRowBlock.volume_conservation, basin_id)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.basin_storage_change, basin_id), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.low_storage_factor, basin_id))
         for other_id in basin.inflow_ids[basin_id.idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, (other_id, basin_id)))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, (other_id, basin_id)))
         end
         for other_id in basin.outflow_ids[basin_id.idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, (basin_id, other_id)))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, (basin_id, other_id)))
         end
     end
     return nothing
@@ -533,8 +533,8 @@ into a Junction passes its flow on to it, in a row of its own.
 function add_allocation_lp_flow_conservation!(
         builder::AllocationLPBuilder,
         node::AbstractParameterNode,
-        single_outflow_rows::AllocationLPRow.T,
-        junction_rows::AllocationLPRow.T,
+        single_outflow_rows::AllocationLPRowBlock.T,
+        junction_rows::AllocationLPRowBlock.T,
         graph::MetaGraph,
         subnetwork_id::Int32,
     )::Nothing
@@ -545,8 +545,8 @@ function add_allocation_lp_flow_conservation!(
     add_allocation_lp_rows!(builder, single_outflow_rows, node_ids_single_outflow)
     for id in node_ids_single_outflow
         row = (single_outflow_rows, id)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, inflow_link[id.idx].link), 1.0)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, outflow_link[id.idx].link), -1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, inflow_link[id.idx].link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, outflow_link[id.idx].link), -1.0)
     end
 
     junction_links = Tuple{NodeID, NodeID}[
@@ -555,9 +555,9 @@ function add_allocation_lp_flow_conservation!(
     add_allocation_lp_rows!(builder, junction_rows, junction_links)
     for link in junction_links
         row = (junction_rows, link)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link), 1.0)
         add_allocation_lp_entry!(
-            builder, row, (AllocationLPColumn.flow, inflow_link[link[1].idx].link), -1.0
+            builder, row, (AllocationLPColumnBlock.flow, inflow_link[link[1].idx].link), -1.0
         )
     end
     return nothing
@@ -570,7 +570,7 @@ downstream one depending on the flow direction. So both are stored.
 """
 function add_allocation_lp_linearized_connector_node!(
         builder::AllocationLPBuilder,
-        block::AllocationLPRow.T,
+        block::AllocationLPRowBlock.T,
         node::AbstractParameterNode,
         node_ids::Vector{NodeID},
     )::Nothing
@@ -578,14 +578,14 @@ function add_allocation_lp_linearized_connector_node!(
     add_allocation_lp_rows!(builder, block, node_ids)
     for node_id in node_ids
         row = (block, node_id)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, inflow_link[node_id.idx].link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, inflow_link[node_id.idx].link), 1.0)
 
         upstream_node = inflow_link[node_id.idx].link[1]
         downstream_node = downstream_level_id[node_id.idx]
         for basin_id in (upstream_node, downstream_node)
             basin_id.is_basin || continue
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.low_storage_factor, basin_id))
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.basin_storage_change, basin_id))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.low_storage_factor, basin_id))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.basin_storage_change, basin_id))
         end
     end
     return nothing
@@ -602,7 +602,7 @@ function allocation_lp_has_basins(
         node_id::NodeID,
     )::Bool
     basin_positions =
-        builder.column_position[allocation_lp_block_index(AllocationLPColumn.basin_storage_change)]
+        builder.column_position[allocation_lp_block_index(AllocationLPColumnBlock.basin_storage_change)]
     for basin_id in (node.inflow_link[node_id.idx].link[1], node.downstream_level_id[node_id.idx])
         basin_id.is_basin && !haskey(basin_positions, AllocationLPKey(basin_id)) && return false
     end
@@ -636,39 +636,39 @@ function add_allocation_lp_connectors!(
     connector!(block, node, node_ids) =
         add_allocation_lp_linearized_connector_node!(builder, block, node, node_ids)
     connector!(
-        AllocationLPRow.linear_resistance_constraint,
+        AllocationLPRowBlock.linear_resistance_constraint,
         linear_resistance,
         linear_resistance_ids_subnetwork,
     )
     connector!(
-        AllocationLPRow.manning_resistance_constraint,
+        AllocationLPRowBlock.manning_resistance_constraint,
         manning_resistance,
         manning_resistance_ids_subnetwork,
     )
     with_basins(node, node_ids) = filter(id -> allocation_lp_has_basins(builder, node, id), node_ids)
     connector!(
-        AllocationLPRow.tabulated_rating_curve_constraint,
+        AllocationLPRowBlock.tabulated_rating_curve_constraint,
         tabulated_rating_curve,
         with_basins(tabulated_rating_curve, tabulated_rating_curve_ids_subnetwork),
     )
-    connector!(AllocationLPRow.pump_constraint, pump, with_basins(pump, pump_ids_subnetwork))
-    connector!(AllocationLPRow.outlet_constraint, outlet, with_basins(outlet, outlet_ids_subnetwork))
+    connector!(AllocationLPRowBlock.pump_constraint, pump, with_basins(pump, pump_ids_subnetwork))
+    connector!(AllocationLPRowBlock.outlet_constraint, outlet, with_basins(outlet, outlet_ids_subnetwork))
 
     # Q ≤ capacity(h_a) + ∂q/∂S_a ΔS_a, for a TabulatedRatingCurve controlled by allocation.
     # This needs the upstream Basin, if any, to be in the subnetwork.
     basin_positions =
-        builder.column_position[allocation_lp_block_index(AllocationLPColumn.basin_storage_change)]
+        builder.column_position[allocation_lp_block_index(AllocationLPColumnBlock.basin_storage_change)]
     ids = filter(tabulated_rating_curve_ids_subnetwork) do id
         upstream_id = tabulated_rating_curve.inflow_link[id.idx].link[1]
         upstream_id.type != NodeType.Basin || haskey(basin_positions, AllocationLPKey(upstream_id))
     end
-    add_allocation_lp_rows!(builder, AllocationLPRow.tabulated_rating_curve_capacity_constraint, ids)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint, ids)
     for node_id in ids
-        row = (AllocationLPRow.tabulated_rating_curve_capacity_constraint, node_id)
+        row = (AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint, node_id)
         link = tabulated_rating_curve.inflow_link[node_id.idx].link
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link), 1.0)
         link[1].type == NodeType.Basin &&
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.basin_storage_change, link[1]))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.basin_storage_change, link[1]))
     end
     return nothing
 end
@@ -689,17 +689,17 @@ function add_allocation_lp_junction!(
         link_metadata.link for id in junction_ids_subnetwork for
             link_metadata in outflow_links[id.idx] if link_metadata.link[2].type != NodeType.UserDemand
     ]
-    add_allocation_lp_rows!(builder, AllocationLPRow.junction_outflow, links)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.junction_outflow, links)
     for link in links
-        row = (AllocationLPRow.junction_outflow, link)
+        row = (AllocationLPRowBlock.junction_outflow, link)
         fraction = outflow_link_fraction(junction, link)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link), 1.0)
         for link_metadata in inflow_links[link[1].idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link_metadata.link), -fraction)
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link_metadata.link), -fraction)
         end
         if user_demand_id[link[1].idx].type == NodeType.UserDemand
             add_allocation_lp_entry!(
-                builder, row, (AllocationLPColumn.flow, (link[1], user_demand_id[link[1].idx])), fraction
+                builder, row, (AllocationLPColumnBlock.flow, (link[1], user_demand_id[link[1].idx])), fraction
             )
         end
     end
@@ -753,42 +753,42 @@ function add_allocation_lp_user_demand!(
 
     keys = allocation_lp_demand_keys(user_demand_ids_subnetwork, p_independent)
     for block in (
-            AllocationLPColumn.user_demand_allocated,
-            AllocationLPColumn.user_demand_error_first,
-            AllocationLPColumn.user_demand_error_second,
+            AllocationLPColumnBlock.user_demand_allocated,
+            AllocationLPColumnBlock.user_demand_error_first,
+            AllocationLPColumnBlock.user_demand_error_second,
         )
         add_allocation_lp_columns!(builder, block, keys)
     end
 
     # Σ Q_in - Σ allocated = 0
-    add_allocation_lp_rows!(builder, AllocationLPRow.user_demand_allocated_sum_constraint, user_demand_ids_subnetwork)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.user_demand_allocated_sum_constraint, user_demand_ids_subnetwork)
     for node_id in user_demand_ids_subnetwork
-        row = (AllocationLPRow.user_demand_allocated_sum_constraint, node_id)
+        row = (AllocationLPRowBlock.user_demand_allocated_sum_constraint, node_id)
         for link_metadata in inflow_links[node_id.idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link_metadata.link), 1.0)
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link_metadata.link), 1.0)
         end
         for demand_priority in DemandPriorityIterator(node_id, p_independent)
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.user_demand_allocated, (node_id, demand_priority)), -1.0)
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.user_demand_allocated, (node_id, demand_priority)), -1.0)
         end
     end
 
     # d error + allocated ≥ d
-    add_allocation_lp_rows!(builder, AllocationLPRow.user_demand_relative_error_constraint, keys)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.user_demand_relative_error_constraint, keys)
     for key in keys
-        row = (AllocationLPRow.user_demand_relative_error_constraint, key)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.user_demand_error_first, key))
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.user_demand_allocated, key), 1.0)
+        row = (AllocationLPRowBlock.user_demand_relative_error_constraint, key)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.user_demand_error_first, key))
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.user_demand_allocated, key), 1.0)
     end
 
     # The return flow is a fraction of the total inflow
     ids_single_outflow =
         filter(id -> !outflow_link[id.idx].link[2].is_routed, user_demand_ids_subnetwork)
-    add_allocation_lp_rows!(builder, AllocationLPRow.user_demand_return_flow, ids_single_outflow)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.user_demand_return_flow, ids_single_outflow)
     for node_id in ids_single_outflow
-        row = (AllocationLPRow.user_demand_return_flow, node_id)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, outflow_link[node_id.idx].link), 1.0)
+        row = (AllocationLPRowBlock.user_demand_return_flow, node_id)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, outflow_link[node_id.idx].link), 1.0)
         for link_metadata in inflow_links[node_id.idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link_metadata.link))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link_metadata.link))
         end
     end
 
@@ -796,12 +796,12 @@ function add_allocation_lp_user_demand!(
         outflow_link[id.idx].link for id in user_demand_ids_subnetwork if
             outflow_link[id.idx].link[2].is_routed
     ]
-    add_allocation_lp_rows!(builder, AllocationLPRow.user_demand_return_flow_junction, junction_links)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.user_demand_return_flow_junction, junction_links)
     for link in junction_links
-        row = (AllocationLPRow.user_demand_return_flow_junction, link)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link), 1.0)
+        row = (AllocationLPRowBlock.user_demand_return_flow_junction, link)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link), 1.0)
         for link_metadata in inflow_links[link[1].idx]
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link_metadata.link))
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link_metadata.link))
         end
     end
     return nothing
@@ -816,33 +816,33 @@ function add_allocation_lp_flow_demand!(
 
     keys = allocation_lp_demand_keys(node_ids_subnetwork_with_flow_demand, p_independent)
     for block in (
-            AllocationLPColumn.flow_demand_allocated,
-            AllocationLPColumn.flow_demand_error_first,
-            AllocationLPColumn.flow_demand_error_second,
+            AllocationLPColumnBlock.flow_demand_allocated,
+            AllocationLPColumnBlock.flow_demand_error_first,
+            AllocationLPColumnBlock.flow_demand_error_second,
         )
         add_allocation_lp_columns!(builder, block, keys)
     end
-    add_allocation_lp_columns!(builder, AllocationLPColumn.flow_demand_extra, node_ids_subnetwork_with_flow_demand)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.flow_demand_extra, node_ids_subnetwork_with_flow_demand)
 
     # Q - extra - Σ allocated = 0
     add_allocation_lp_rows!(
-        builder, AllocationLPRow.flow_demand_allocated_sum_constraint, node_ids_subnetwork_with_flow_demand
+        builder, AllocationLPRowBlock.flow_demand_allocated_sum_constraint, node_ids_subnetwork_with_flow_demand
     )
     for node_id in node_ids_subnetwork_with_flow_demand
-        row = (AllocationLPRow.flow_demand_allocated_sum_constraint, node_id)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, inflow_link(graph, node_id).link), 1.0)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow_demand_extra, node_id), -1.0)
+        row = (AllocationLPRowBlock.flow_demand_allocated_sum_constraint, node_id)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, inflow_link(graph, node_id).link), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow_demand_extra, node_id), -1.0)
         for demand_priority in DemandPriorityIterator(node_id, p_independent)
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow_demand_allocated, (node_id, demand_priority)), -1.0)
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow_demand_allocated, (node_id, demand_priority)), -1.0)
         end
     end
 
     # d error + allocated ≥ d
-    add_allocation_lp_rows!(builder, AllocationLPRow.flow_demand_relative_error_constraint, keys)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.flow_demand_relative_error_constraint, keys)
     for key in keys
-        row = (AllocationLPRow.flow_demand_relative_error_constraint, key)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow_demand_error_first, key))
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow_demand_allocated, key), 1.0)
+        row = (AllocationLPRowBlock.flow_demand_relative_error_constraint, key)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow_demand_error_first, key))
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow_demand_allocated, key), 1.0)
     end
     return nothing
 end
@@ -865,7 +865,7 @@ function add_allocation_lp_level_demand!(
         for key in keys
             row = (storage_constraint, key)
             add_allocation_lp_entry!(builder, row, (error_first, key), 1.0)
-            add_allocation_lp_entry!(builder, row, (AllocationLPColumn.basin_storage_change, first(key)), sign)
+            add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.basin_storage_change, first(key)), sign)
         end
     end
     return nothing
@@ -887,40 +887,40 @@ function add_allocation_lp_secondary_network_demand!(
 
     keys = allocation_lp_demand_keys(connecting_links, p_independent)
     for block in (
-            AllocationLPColumn.secondary_network_allocated,
-            AllocationLPColumn.secondary_network_error_first,
-            AllocationLPColumn.secondary_network_error_second,
+            AllocationLPColumnBlock.secondary_network_allocated,
+            AllocationLPColumnBlock.secondary_network_error_first,
+            AllocationLPColumnBlock.secondary_network_error_second,
         )
         add_allocation_lp_columns!(builder, block, keys)
     end
 
-    add_allocation_lp_rows!(builder, AllocationLPRow.secondary_network_allocated_sum_constraint, connecting_links)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.secondary_network_allocated_sum_constraint, connecting_links)
     for link in connecting_links
-        row = (AllocationLPRow.secondary_network_allocated_sum_constraint, link)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, link), 1.0)
+        row = (AllocationLPRowBlock.secondary_network_allocated_sum_constraint, link)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, link), 1.0)
         for demand_priority in allocation_lp_inlet_priorities(link, p_independent)
             add_allocation_lp_entry!(
-                builder, row, (AllocationLPColumn.secondary_network_allocated, (link, demand_priority)), -1.0
+                builder, row, (AllocationLPColumnBlock.secondary_network_allocated, (link, demand_priority)), -1.0
             )
         end
     end
 
     # d error + allocated ≥ d
-    add_allocation_lp_rows!(builder, AllocationLPRow.secondary_network_relative_error_constraint, keys)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.secondary_network_relative_error_constraint, keys)
     for key in keys
-        row = (AllocationLPRow.secondary_network_relative_error_constraint, key)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.secondary_network_error_first, key))
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.secondary_network_allocated, key), 1.0)
+        row = (AllocationLPRowBlock.secondary_network_relative_error_constraint, key)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.secondary_network_error_first, key))
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.secondary_network_allocated, key), 1.0)
     end
     return nothing
 end
 
 "A column of a stage with its cost, see `add_allocation_lp_stage!`"
-const AllocationLPTerm = Pair{Tuple{AllocationLPColumn.T, AllocationLPKey}, Float64}
+const AllocationLPTerm = Pair{Tuple{AllocationLPColumnBlock.T, AllocationLPKey}, Float64}
 
 "The first errors of the demands in flow units: UserDemand, FlowDemand and secondary networks"
 const ALLOCATION_LP_FLOW_ERROR_BLOCKS =
-    (AllocationLPColumn.user_demand_error_first, AllocationLPColumn.flow_demand_error_first, AllocationLPColumn.secondary_network_error_first)
+    (AllocationLPColumnBlock.user_demand_error_first, AllocationLPColumnBlock.flow_demand_error_first, AllocationLPColumnBlock.secondary_network_error_first)
 
 """
 The priorities with flow unit demands (UserDemand, FlowDemand, secondary network) and with
@@ -933,7 +933,7 @@ function allocation_lp_priority_units(
 
     has_priority(block, demand_priority) =
         any(key -> key.demand_priority == demand_priority, allocation_lp_keys(builder, block))
-    level_error_blocks = (AllocationLPColumn.level_demand_error_lower_first, AllocationLPColumn.level_demand_error_upper_first)
+    level_error_blocks = (AllocationLPColumnBlock.level_demand_error_lower_first, AllocationLPColumnBlock.level_demand_error_upper_first)
 
     priorities_flow_unit = Int32[]
     priorities_storage_unit = Int32[]
@@ -968,12 +968,12 @@ function add_allocation_lp_demand_objectives!(
         allocation_lp_priority_units(builder, demand_priorities_all)
     flow_error_blocks = ALLOCATION_LP_FLOW_ERROR_BLOCKS
 
-    add_allocation_lp_columns!(builder, AllocationLPColumn.average_flow_unit_error, priorities_flow_unit)
-    add_allocation_lp_rows!(builder, AllocationLPRow.average_flow_unit_error_constraint, priorities_flow_unit)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.average_flow_unit_error, priorities_flow_unit)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.average_flow_unit_error_constraint, priorities_flow_unit)
     for demand_priority in priorities_flow_unit
-        row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
+        row = (AllocationLPRowBlock.average_flow_unit_error_constraint, demand_priority)
         # average - Σ normalized demand × error_first = 0, see `normalize_allocation_lp_flow_demand!`
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.average_flow_unit_error, demand_priority), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.average_flow_unit_error, demand_priority), 1.0)
         for block in flow_error_blocks, key in allocation_lp_keys(builder, block)
             key.demand_priority == demand_priority &&
                 add_allocation_lp_entry!(builder, row, (block, key), -1.0)
@@ -989,7 +989,7 @@ function add_allocation_lp_demand_objectives!(
             for (column, value) in (
                     ((blocks.error_second, key), 1.0),
                     ((blocks.error_first, key), -1.0),
-                    ((AllocationLPColumn.average_flow_unit_error, key.demand_priority), 1.0),
+                    ((AllocationLPColumnBlock.average_flow_unit_error, key.demand_priority), 1.0),
                 )
                 add_allocation_lp_entry!(builder, row, column, value)
             end
@@ -1005,8 +1005,8 @@ function add_allocation_lp_demand_objectives!(
 
         # n average - Σ error_first = 0, per priority
         for demand_priority in priorities_storage_unit
-            row = (AllocationLPRow.average_storage_unit_error_constraint, (demand_priority, side))
-            add_allocation_lp_rows!(builder, AllocationLPRow.average_storage_unit_error_constraint, [row[2]])
+            row = (AllocationLPRowBlock.average_storage_unit_error_constraint, (demand_priority, side))
+            add_allocation_lp_rows!(builder, AllocationLPRowBlock.average_storage_unit_error_constraint, [row[2]])
             add_allocation_lp_entry!(builder, row, (average, demand_priority))
             for key in allocation_lp_keys(builder, error_first)
                 key.demand_priority == demand_priority &&
@@ -1016,9 +1016,9 @@ function add_allocation_lp_demand_objectives!(
 
         # error_second - ratio error_first + average ≥ 0
         fairness_keys = [(node_id, demand_priority, side) for (node_id, demand_priority) in level_keys]
-        add_allocation_lp_rows!(builder, AllocationLPRow.level_demand_fairness_error_constraint, fairness_keys)
+        add_allocation_lp_rows!(builder, AllocationLPRowBlock.level_demand_fairness_error_constraint, fairness_keys)
         for (node_id, demand_priority, _) in fairness_keys
-            row = (AllocationLPRow.level_demand_fairness_error_constraint, (node_id, demand_priority, side))
+            row = (AllocationLPRowBlock.level_demand_fairness_error_constraint, (node_id, demand_priority, side))
             key = (node_id, demand_priority)
             for (column, value) in (
                     ((error_second, key), 1.0),
@@ -1047,13 +1047,13 @@ function add_allocation_lp_flow_change!(
     node_ids =
         vcat(pump_ids_subnetwork, outlet_ids_subnetwork, tabulated_rating_curve_ids_subnetwork)
 
-    add_allocation_lp_columns!(builder, AllocationLPColumn.flow_change, node_ids)
+    add_allocation_lp_columns!(builder, AllocationLPColumnBlock.flow_change, node_ids)
     rows = [(node_id, sign) for node_id in node_ids for sign in (-1, 1)]
-    add_allocation_lp_rows!(builder, AllocationLPRow.flow_change_constraint, rows)
+    add_allocation_lp_rows!(builder, AllocationLPRowBlock.flow_change_constraint, rows)
     for (node_id, sign) in rows
-        row = (AllocationLPRow.flow_change_constraint, (node_id, sign))
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow_change, node_id), 1.0)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.flow, inflow_link(graph, node_id).link), -Float64(sign))
+        row = (AllocationLPRowBlock.flow_change_constraint, (node_id, sign))
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow_change, node_id), 1.0)
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumnBlock.flow, inflow_link(graph, node_id).link), -Float64(sign))
     end
     return nothing
 end
@@ -1077,7 +1077,7 @@ function add_allocation_lp_objectives!(
     add_allocation_lp_stage!(
         builder;
         type = AllocationObjectiveType.low_storage_factor,
-        terms = [(AllocationLPColumn.low_storage_factor, id) => -1.0 for id in allocation_lp_keys(builder, AllocationLPColumn.low_storage_factor)],
+        terms = [(AllocationLPColumnBlock.low_storage_factor, id) => -1.0 for id in allocation_lp_keys(builder, AllocationLPColumnBlock.low_storage_factor)],
     )
 
     priorities_flow_unit, priorities_storage_unit =
@@ -1099,7 +1099,7 @@ function add_allocation_lp_objectives!(
                 builder;
                 type = is_flow_unit ? AllocationObjectiveType.demand_flow :
                     AllocationObjectiveType.demand_storage,
-                terms = [(AllocationLPColumn.flow, link) => 1.0 for link in connections],
+                terms = [(AllocationLPColumnBlock.flow, link) => 1.0 for link in connections],
                 retain = false,
                 stage_kwargs...,
             )
@@ -1123,7 +1123,7 @@ function add_allocation_lp_objectives!(
     add_allocation_lp_stage!(
         builder;
         type = AllocationObjectiveType.route_priorities,
-        terms = [(AllocationLPColumn.flow, link) => cost for (link, cost) in route_priority_costs],
+        terms = [(AllocationLPColumnBlock.flow, link) => cost for (link, cost) in route_priority_costs],
     )
 
     # Stay close to the flows of the previous allocation step, through the nodes that are controlled
@@ -1132,8 +1132,8 @@ function add_allocation_lp_objectives!(
         builder;
         type = AllocationObjectiveType.flow_change,
         terms = [
-            (AllocationLPColumn.flow_change, key) => 0.0 for
-                key in allocation_lp_keys(builder, AllocationLPColumn.flow_change)
+            (AllocationLPColumnBlock.flow_change, key) => 0.0 for
+                key in allocation_lp_keys(builder, AllocationLPColumnBlock.flow_change)
         ],
     )
     return nothing
@@ -1152,7 +1152,7 @@ function add_allocation_lp_flow_demand_stages!(
     )::Nothing
     first_terms, second_terms = AllocationLPTerm[], AllocationLPTerm[]
     # The costs of both stages follow the demand of the first error
-    sources = Tuple{AllocationLPColumn.T, AllocationLPKey}[]
+    sources = Tuple{AllocationLPColumnBlock.T, AllocationLPKey}[]
     for blocks in ALLOCATION_LP_FLOW_DEMAND_BLOCKS
         for key in allocation_lp_keys(builder, blocks.error_first)
             key.demand_priority == demand_priority || continue
