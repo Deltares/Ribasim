@@ -1,212 +1,242 @@
 ---
 title: "Allocation"
+engine: julia
 ---
+
+```{julia}
+#| echo: false
+#| output: false
+# The code on this page is read from the source of Ribasim when the docs are rendered, see
+# utils/docs_source.jl. A lookup that fails, like of a renamed function, fails the docs build.
+include("../../utils/docs_source.jl")
+```
 
 # Introduction
 
-This document provides a comprehensive technical reference for the allocation implementation in Ribasim. It bridges the gap between the mathematical formulation described in the [concept documentation](/concept/allocation.qmd) and the actual code implementation using JuMP.jl.
+This document is the technical reference for the allocation implementation in Ribasim. It connects the mathematical formulation in the [concept documentation](/concept/allocation.qmd) to the code that implements it.
 
-The allocation algorithm solves linear optimization problems to distribute water among competing demands. This document explains:
+Allocation solves a sequence of linear programs (LPs) per subnetwork to distribute water over competing demands. The LP of a subnetwork is a sparse matrix with blocks of columns and rows, together with bounds and costs. Which entries of this matrix can be nonzero is fixed once, when the model is initialized. Every allocation timestep, only the numbers change: the coefficients in the matrix, the bounds and the costs. The LP is then passed to [HiGHS](https://highs.dev) and solved through its C API, without a modeling layer like JuMP in between. This document explains:
 
-1. How mathematical formulations translate to JuMP code
-2. Problem Building (placeholder initialization → real value updates)
-3. Integration between the physical layer and optimization layer
-4. Data structures and indexing patterns
-5. Implementation details for each node type
+1. How the LP is laid out, and why its structure never changes after it is set up
+2. Which functions set which values per allocation timestep, and in which order
+3. How each part of the mathematical formulation maps to blocks of columns and rows
+4. The lexicographic optimization of the objectives, and how a stage is handed over to the next
+5. The coupling between the primary network and the secondary networks
+6. The diagnostics of an optimization that fails
+
+The code shown on this page is read from the source files of Ribasim when the documentation is rendered. The public documentation is rendered from the `main` branch, so it shows the code on `main`.
 
 # Architecture Overview
 
-## Problem Building
+## A static LP
 
-The allocation optimization problems are build using a **two-phase approach**:
+The LP of a subnetwork is
 
-### Phase 1: Problem Structure Initialization (allocation_init.jl)
+$$\min c^T x \quad \text{subject to} \quad r_l \le Ax \le r_u, \quad l \le x \le u,$$
 
-During initialization, JuMP variables and constraints are created with **placeholder values**. These placeholders define the structure and relationships but not the actual values:
+in the format of the HiGHS C API: a column-wise sparse matrix $A$ (`SparseMatrixCSC`), and vectors for the cost $c$, the column bounds $l, u$ and the row bounds $r_l, r_u$.
 
-```julia
-# Example from add_basin! function
-current_storage = 1000.0 # Placeholder value
-max_storage = 5000.0 # Placeholder value
-problem[:basin_storage_change] = JuMP.@variable(
-    problem,
-    -current_storage / scaling.storage ≤
-    basin_storage_change[node_id = basin_ids_subnetwork] ≤
-    (max_storage - current_storage) / scaling.storage
-)
+- A **column** $j$ of $A$ belongs to a variable $x_j$, like the flow over a link. Its bounds $l_j \le x_j \le u_j$ are its lower and upper bound; a bound of $\pm\infty$ means there is none.
+- A **row** $i$ of $A$ is a constraint: a linear combination of the variables, $\sum_j A_{ij} x_j$, which must lie between the row bounds $r_{l,i}$ and $r_{u,i}$. Most columns don't appear in a row, so $A$ is sparse.
+
+The row bounds give the kind of constraint:
+
+- an **equality** $\sum_j A_{ij} x_j = b$ has $r_{l,i} = r_{u,i} = b$;
+- an **inequality** $\sum_j A_{ij} x_j \ge b$ has $r_{l,i} = b$ and $r_{u,i} = \infty$, and one with $\le b$ has $r_{l,i} = -\infty$ and $r_{u,i} = b$;
+- a **free row**, with $r_{l,i} = -\infty$ and $r_{u,i} = \infty$, doesn't restrict anything. This is how a constraint is switched off when it doesn't hold, see [Control States](#control-states).
+
+Every inequality of the allocation LP bounds its row on one side only, so its other bound is infinite. HiGHS also supports a row with a finite bound on both sides, but allocation doesn't need one.
+
+The columns (variables) and rows (constraints) of $A$ are grouped in **blocks**, one per kind of variable or constraint. Each block is a contiguous range of columns or rows. For example, the LP of the test model `minimal_subnetwork`, a subnetwork with a Pump and UserDemand nodes, has entries in these blocks (× marks the entries, all other blocks are empty):
+
+| row block \\ column block | `flow` | `basin_storage_change` | `low_storage_factor` | `user_demand_allocated` | `user_demand_error_first` | `user_demand_error_second` | `average_flow_unit_error` | `flow_change` | bounds |
+|---|---|---|---|---|---|---|---|---|---|
+| `volume_conservation` | × | × | × | | | | | | $=$ |
+| `flow_conservation_pump` | × | | | | | | | | $=$ |
+| `pump_constraint` | × | × | × | | | | | | $=$ or free |
+| `user_demand_allocated_sum_constraint` | × | | | × | | | | | $=$ |
+| `user_demand_relative_error_constraint` | | | | × | × | | | | $\ge$ |
+| `user_demand_return_flow` | × | | | | | | | | $=$ |
+| `average_flow_unit_error_constraint` | | | | | × | | × | | $=$ |
+| `user_demand_fairness_error_constraint` | | | | | × | × | × | | $\ge$ |
+| `flow_change_constraint` | × | | | | | | | × | $\ge$ or free |
+| `objective_constraint` | × | | × | | × | × | | × | free, or $\le$ in the [fallback](#lexicographic-optimization) |
+
+Within a block, each column or row belongs to one node, link or demand, like one row `volume_conservation` per Basin. The LP of this model is in `core/test/data/allocation_problems/minimal_subnetwork`, with all its rows and entries, see [Debugging Tips](#debugging-tips).
+
+The blocks are enum values, in the order in which they are stored in $A$. The names `AllocationLPColumnBlock` and `AllocationLPRowBlock` reflect that each value is a range of columns or rows:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPColumnBlock)
 ```
 
-**Why placeholders?** JuMP requires the problem structure (variables, constraints, objective) to be defined upfront. The actual physical values (water levels, flows, demands) are not yet known during initialization and will change at each allocation timestep.
-
-### Phase 2: Real Value Updates (allocation_optim.jl)
-
-Before each optimization, the `set_simulation_data!` functions update constraints with **real values** from the physical layer:
-
-```julia
-# From set_simulation_data! for Basin
-for basin_id in basin_ids_subnetwork
-    basin_idx = basin_id.idx
-    current_storage_basin = current_storage[basin_idx]
-
-    # Update the variable bounds with actual storage values
-    storage_change_variable = storage_change[basin_id]
-    JuMP.set_lower_bound(
-        storage_change_variable,
-        -current_storage_basin / scaling.storage
-    )
-    # ... more updates
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPRowBlock)
 ```
 
-This pattern allows efficient repeated optimization: the problem structure remains fixed while only the constraint coefficients and bounds are updated.
+The rows are equalities, except for the blocks that are inequalities with a lower bound or an upper bound only:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:ALLOCATION_LP_ROWS_GREATER)
+```
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:ALLOCATION_LP_ROWS_LESS)
+```
+
+Within a block, a column or row is identified by an `AllocationLPKey`: a node, a link, or one of these with a demand priority, a side of a level demand or a sign. One concrete type for all blocks keeps the containers of identifiers type stable, which the compiled core needs.
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPKey)
+```
+
+### Setting up the LP
+
+The LP is set up by an `AllocationLPBuilder`, which collects the identifiers of the columns and rows per block, and the entries of the matrix. The position of an identifier in its block is stored when it is added, so an entry is stored as the indices of its blocks and the positions in them:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPBuilder)
+```
+
+`build_allocation_lp!` adds everything, per kind of node and per kind of objective:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.build_allocation_lp!)
+```
+
+The functions it calls add columns, rows and entries with `add_allocation_lp_columns!`, `add_allocation_lp_rows!` and `add_allocation_lp_entry!`. An entry that only gets its value per allocation timestep is added as 0.0. For example the flow change of the nodes that can be controlled by allocation, which is described [below](#flow-change-objective):
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.add_allocation_lp_flow_change!)
+```
+
+When all blocks are complete, `allocation_lp_matrix!` assembles the sparse matrix. A duplicate entry is an error, since `sparse` would silently add the two.
+
+### Why the pattern never changes
+
+The sparsity pattern of $A$ is the **union over everything that can happen** in the simulation: an entry that is zero now but can be nonzero later is stored, and so is a row that only holds in some control states. For example a Pump has both the row of its linearized flow-level relation and a flow change row; which of these holds depends on whether it is controlled by allocation, see [Control states](#control-states). Because of this, the pattern never has to change after the LP is set up, and
+
+- the memory of the LP is allocated once, at initialization;
+- setting the values per allocation timestep is writing into vectors, without allocating memory on the heap;
+- the per-timestep code only depends on the types of the blocks, not on the model, so it is type stable.
+
+Everything that is stored in an `AllocationModel` has a concrete type that doesn't depend on the model, since a block that a subnetwork doesn't have is an empty block.
+
+## Values per allocation timestep
+
+Before the LP of a subnetwork is optimized, `set_allocation_lp_values!` writes the values of the current state of the simulation into it: the coefficients in `nonzeros(A)`, the bounds of the columns and the bounds of the rows.
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.set_allocation_lp_values!)
+```
+
+Single values are set by identifier, with `set_allocation_lp_coefficient!`, `set_allocation_lp_bounds!` and `set_allocation_lp_rhs!`. These look up the position of the identifier in a `Dict`, which doesn't allocate and takes a small part of an allocation timestep compared to HiGHS. The right-hand side of a row is set on the side that its block has:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.set_allocation_lp_rhs!)
+```
+
+Where values follow from other values, they are derived from the data directly, not read back from the LP. For instance the demands are summed while they are set, for the normalization of the objectives, see [Demands](#demands).
 
 ## Physical Layer Integration
 
-The allocation layer operates on a **linearized** version of the physical layer. Here's how physical quantities map to optimization variables:
+The allocation layer operates on a **linearized** version of the physical layer.
 
 ### Basin Levels and Storage
 
 In the physical layer, basin level $h$ is a nonlinear function of storage $S$ determined by the basin profile (area-storage relationship). For optimization, we linearize around the current state:
 
-**Mathematical formulation:**
 $$h^{n+1} \approx h^n + \frac{1}{A^n}(S^{n+1} - S^n)$$
 
-where $A^n$ is the basin area at the current timestep.
-
-**Code implementation:**
-
-```julia
-# In set_simulation_data! for Basin
-# Get linearization point
-h_n = basin.current_level[basin_idx]
-A_n = current_area[basin_idx]  # Area at current level
-S_n = current_storage[basin_idx]
-
-# Define the decision variable for storage change
-# ΔS = S^{n+1} - S^n (scaled)
-storage_change = problem[:basin_storage_change]
-
-# The level at end of timestep is:
-# h^{n+1} = h^n + (1/A^n) * ΔS
-# This relationship is embedded in constraint coefficients (see below)
-```
+where $A^n$ is the basin area at the current timestep. The storage change $\Delta S = S^{n+1} - S^n$ of a Basin is the column block `basin_storage_change`, so the level change $\Delta S / A^n$ enters the LP through coefficients of these columns.
 
 ### Connector Nodes (Flow as Function of Levels)
 
 Nodes like TabulatedRatingCurve, LinearResistance, and ManningResistance have flow $Q$ that depends on upstream level $h_a$ and downstream level $h_b$:
 
-**Mathematical formulation:**
 $$Q^{n+1} \approx Q^n + \frac{\partial Q}{\partial h_a}(h_a - h_a^n) + \frac{\partial Q}{\partial h_b}(h_b - h_b^n)$$
 
 For a basin downstream: $h_b^{n+1} - h_b^n \approx \frac{1}{A_b}(S_b^{n+1} - S_b^n)$
-
-**Code implementation:**
 
 `linearize_flows!` formulates the flows with the same functions as the physical layer, and differentiates them with respect to the up- and downstream storage. Since
 
 $$\frac{\partial Q}{\partial S} = \frac{\partial Q}{\partial h} \frac{\partial h}{\partial S},$$
 
-the coefficient of a storage change follows directly from the storage derivative, see `set_storage_derivative!`. Only the capacity of an allocation controlled TabulatedRatingCurve is a function of the level, so there $\partial Q / \partial h$ is divided by the area of the inflow Basin.
+the coefficient of a storage change follows directly from the storage derivative, see `set_allocation_lp_storage_derivative!`. Only the capacity of an allocation controlled TabulatedRatingCurve is a function of the level, so there $\partial Q / \partial h$ is divided by the area of the inflow Basin.
 
 # Mathematical Formulation to Code Mapping
 
+Each part of the formulation below is followed by where it is in the LP: its blocks, the function that adds it when the LP is set up (`add_allocation_lp_*!`), and the function that sets its values per allocation timestep.
+
 ## Decision Variables
+
+All variables are scaled, see [Scaling for Numerical Stability](#scaling-for-numerical-stability): flows are divided by `scaling.flow`, storages by `scaling.storage`.
 
 ### Flow Variables
 
-**Mathematical formulation:**
 For each link $(i,j)$ in the network, a flow variable $Q_{ij}$ represents the volumetric flow rate.
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_flow!
-problem[:flow] = JuMP.@variable(problem, flow[link = flow_links_subnetwork])
-```
-
-**Key points:**
-- Indexed by `link::Tuple{NodeID, NodeID}` representing (source, destination)
-- Declared without bounds; the capacities depend on the allocation timestep and the current physical state, and are therefore set before every optimization by `update_flow_variable_bounds!` (see [Flow capacity bounds](#flow-capacity-bounds))
-- Scaled by `scaling.flow` for numerical stability
-- Stored in sparse array for efficient access: `problem[:flow][link]`
+- Column block `flow`, identified by the link `(from_node, to_node)`, for the links with at least one node in the subnetwork (`flow_links_subnetwork`)
+- Added by `add_allocation_lp_basin!`
+- Bounded per allocation timestep by the capacities of the nodes they connect, see [Flow capacity bounds](#flow-capacity-bounds); a FlowBoundary flow is fixed at the boundary flow rate
 
 ### Basin Storage Change Variables
 
-**Mathematical formulation:**
 For each basin $b$, a storage change variable $\Delta S_b = S_b^{n+1} - S_b^n$ represents the change in storage over the allocation timestep.
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_basin!
-problem[:basin_storage_change] = JuMP.@variable(
-    problem,
-    -current_storage / scaling.storage ≤
-    basin_storage_change[node_id = basin_ids_subnetwork] ≤
-    (max_storage - current_storage) / scaling.storage
-)
-```
-
-**Key points:**
-- Lower bound prevents storage from going negative
-- Upper bound prevents exceeding maximum basin capacity
-- Placeholder values replaced before each optimization
-- Scaled by `scaling.storage` for numerical conditioning
+- Column block `basin_storage_change`, identified by the Basin
+- Added by `add_allocation_lp_basin!`, together with `low_storage_factor` (see [Volume Conservation](#volume-conservation-basin-water-balance))
+- The lower bound is minus the current storage, so the storage can't become negative; there is no upper bound, since Basin profiles extrapolate above their top. Set by `set_allocation_lp_simulation_data!` for the Basins, see [Basin updates](#basin-updates)
 
 ### Allocated Flow Variables (Demand Nodes)
 
-**Mathematical formulation:**
 For each demand node $v$ and priority $p \in P_v$:
 $$0 \le F^p_v \le d_v^p$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_user_demand!
-user_demand_allocated = JuMP.@variable(
-    problem,
-    0 ≤
-        user_demand_allocated[
-            node_id = user_demand_ids_subnetwork,
-            DemandPriorityIterator(node_id, p_independent),
-        ] ≤
-        d
-)
-```
+- Column blocks `user_demand_allocated`, `flow_demand_allocated` and `secondary_network_allocated`, identified by the node or the inlet link of the secondary network and the demand priority
+- Only for the priorities that the node has a demand of: `allocation_lp_demand_keys` iterates over `DemandPriorityIterator(node_id, p_independent)`
+- Added by `add_allocation_lp_user_demand!`, `add_allocation_lp_flow_demand!` and `add_allocation_lp_secondary_network_demand!`
+- The upper bound is the demand, set per allocation timestep by `set_allocation_lp_demands!`
 
-**Key points:**
-- Doubly-indexed by `(node_id, demand_priority)`
-- `DemandPriorityIterator(node_id, p_independent)` yields only the priorities for which this node actually has a demand, so no variables are created for unused combinations
-- Bounded by the demand value (a placeholder `d`, updated before optimization by `set_demands!`)
-- Similar structures for FlowDemand and for secondary network connections
+A FlowDemand also has a column `flow_demand_extra`: the flow through the node beyond its demands.
 
 ### Error Variables
 
-**Mathematical formulation:**
 For UserDemand/FlowDemand:
 $$E^p_v \ge 0, \quad \overline{E}^p_v \ge 0$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_user_demand!
-user_demand_error = JuMP.@variable(
-    problem,
-    0 ≤
-        user_demand_error[
-            node_id = user_demand_ids_subnetwork,
-            DemandPriorityIterator(node_id, p_independent),
-            [:first, :second],
-        ] ≤
-        1
-)
-```
-
-**Key points:**
-- Triple-indexed: `(node_id, demand_priority, objective_ord)`
-- `objective_ord = :first`: relative error $E^p_v$ used by the first (demand) objective
-- `objective_ord = :second`: fairness error $\overline{E}^p_v$ used by the second objective
-- Bounded between 0 and 1 because these are relative errors
+- Column blocks `*_error_first` for the relative error $E^p_v$ of the first objective, and `*_error_second` for the fairness error $\overline{E}^p_v$ of the second objective, for UserDemand, FlowDemand and secondary networks
+- For LevelDemand, `level_demand_error_lower_*` and `level_demand_error_upper_*`, for the storage below the minimum level and above the maximum level
+- The errors of the flow demands are bounded by 1, since they are relative errors; the bounds are static, see `allocation_lp_static_col_upper`
+- The averages $G^p$ of the errors per priority are the columns `average_flow_unit_error`, and `average_storage_unit_error_lower` and `_upper`
 
 ## Constraints
 
@@ -214,30 +244,16 @@ Most constraints are equalities. An inequality, like the error constraints below
 
 ### Flow Conservation
 
-**Mathematical formulation:**
 For conservative nodes (pumps, outlets, resistances), inflow equals outflow:
 $$Q_{\text{in}} = Q_{\text{out}}$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_flow_conservation!
-problem[Symbol(constraint_name)] = JuMP.@constraint(
-    problem,
-    [node_id = node_ids],
-    flow[inflow_link[node_id.idx].link] == flow[outflow_link[node_id.idx].link],
-    base_name = "flow_conservation_$node_name"
-)
-```
-
-**Key points:**
-- Simple equality constraint between two flow variables
-- Applied to Pump, Outlet, LinearResistance, ManningResistance, TabulatedRatingCurve
-- Ensures mass conservation through the node
+- Row blocks `flow_conservation_*` per node type, and `flow_conservation_junction_*` for a connector node that flows into a Junction
+- Added by `add_allocation_lp_flow_conservation!`, with static coefficients ±1
 
 ### Volume Conservation (Basin Water Balance)
 
-**Mathematical formulation:**
 $$\frac{dS}{dt} = \sum_{k=1}^{N_l} Q_k + f_{\text{pos}} - f_{\text{neg}}$$
 
 Discretized with a semi-implicit (linearized) scheme, not a fully implicit Euler step.
@@ -249,174 +265,90 @@ $$\frac{S^{n+1} - S^n}{\Delta t} = \sum_{k} Q_k^{n+1} + f_{\text{pos}} - f^{n+1}
 Or in terms of storage change $\Delta S = S^{n+1} - S^n$:
 $$\Delta S = \Delta t \left(\sum_{k} Q_k^{n+1} + f_{\text{pos}} - f^{n+1}_{\text{neg}}\right)$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_conservation!
-problem[:volume_conservation] = JuMP.@constraint(
-    problem,
-    [node_id = basin_ids_subnetwork],
-    storage_change[node_id] ==
-        scaling.flow / scaling.storage *
-        (
-        f_pos - f_neg * low_storage_factor[node_id] + inflow_sum[node_id] -
-            outflow_sum[node_id]
-    ),
-    base_name = "volume_conservation"
-)
-```
-
-**Key points:**
+- Row block `volume_conservation`, identified by the Basin
+- Added by `add_allocation_lp_conservation!`; the coefficients of the flows ($\mp \Delta t$ in scaled units), of `low_storage_factor` ($f_{\text{neg}} \Delta t$) and the right-hand side ($f_{\text{pos}} \Delta t$) are set by `set_allocation_lp_simulation_data!` for the Basins, see [Basin updates](#basin-updates)
 - The `low_storage_factor` linearizes the state-dependent negative forcing (evaporation, infiltration) to prevent negative storage, without requiring a nonlinear (fully implicit) solve
-- Forcing terms (`f_pos`, `f_neg`) represent precipitation, drainage, surface runoff, evaporation and infiltration
-- The coefficient `scaling.flow / scaling.storage` converts the scaled flow rates to a scaled storage change over the allocation timestep
-- Updated each optimization with current forcing values
 
 ### UserDemand Allocated Sum
 
-**Mathematical formulation:**
 The sum of allocated flows over all priorities equals the total inflow, summed over all inflow links of the UserDemand node:
 $$\sum_{b \in \text{in}(v)} F_{(b, v)} = \sum_{p \in P_v} F^p_v$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_user_demand!
-problem[:user_demand_allocated_sum_constraint] = JuMP.@constraint(
-    problem,
-    [node_id = user_demand_ids_subnetwork],
-    sum(flow[link_metadata.link] for link_metadata in inflow_links[node_id.idx]) == sum(
-        user_demand_allocated[node_id, demand_priority] for
-            demand_priority in DemandPriorityIterator(node_id, p_independent)
-    );
-    base_name = "user_demand_allocated_sum_constraint"
-)
-```
-
-**Key points:**
-- Ensures only demanded water enters UserDemand nodes
-- A UserDemand node can have multiple inflow links, so the left-hand side is a sum
-- Sum on the right is over priorities where the node has a demand
-- Links the flow variables to the allocated flow variables
+- Row block `user_demand_allocated_sum_constraint`, identified by the UserDemand; `flow_demand_allocated_sum_constraint` for a FlowDemand, where the flow is the sum of the allocated flows and `flow_demand_extra`; `secondary_network_allocated_sum_constraint` for an inlet of a secondary network
+- Added with static coefficients ±1
 
 ### Error Constraints
 
-**Mathematical formulation:**
 For UserDemand/FlowDemand:
 $$d_v^p \cdot E_v^p \ge d_v^p - F_v^p$$
 
-**Code implementation:**
-
-```julia
-# From add_user_demand!
-problem[:user_demand_relative_error_constraint] = JuMP.@constraint(
-    problem,
-    [
-        node_id = user_demand_ids_subnetwork,
-        demand_priority = DemandPriorityIterator(node_id, p_independent),
-    ],
-    d * user_demand_error[node_id, demand_priority, :first] -
-        add_slack!(problem, "user_demand_relative_error_slack[$node_id,$demand_priority]") ==
-        d - user_demand_allocated[node_id, demand_priority],
-    base_name = "user_demand_relative_error_constraint"
-)
-```
-
-**Key points:**
-- Multiplication by demand `d` makes this effectively an absolute error
-- The error variable is forced to be at least the unmet demand fraction
-- Updated before each optimization with current demands
-
 For LevelDemand:
-
-**Mathematical formulation:**
 $$E^p_{b, \text{lower}} \ge s(h^p_{b, \min}) - (s(h_b^\text{init}) + \Delta S_b)$$
 
-**Code implementation:**
+and likewise for the upper side.
 
-```julia
-# From add_level_demand!
-problem[:storage_constraint_lower] = JuMP.@constraint(
-    problem,
-    [
-        node_id = basin_ids_subnetwork_with_level_demand,
-        demand_priority = DemandPriorityIterator(node_id, p_independent),
-    ],
-    level_demand_error[node_id, demand_priority, :lower, :first] -
-        storage_slack_lower[node_id, demand_priority] ==
-        minimum_storage - (starting_storage + storage_change[node_id]),
-    base_name = "storage_constraint_lower"
-)
-```
+**In the LP:**
 
-**Key points:**
-- The error represents the storage deficit below the minimum level
-- `level_demand_error` is indexed by `(node_id, demand_priority, side, objective_ord)` with `side ∈ (:lower, :upper)`
-- Separate constraints exist for the upper side, and the demands themselves only appear as constraint constants (they are not decision variables)
-- Without a level on a side the constraint must not restrict the error. Its right hand side is then $-\infty$, which leaves the row free
+- Row blocks `*_relative_error_constraint` for the flow demands, `d error + allocated ≥ d`, and `storage_constraint_lower` and `_upper` for the level demands; all are `≥` rows, see `ALLOCATION_LP_ROWS_GREATER`
+- The demand $d$ is both a coefficient and the right-hand side, set by `set_allocation_lp_demands!`. Multiplication by the demand makes this effectively an absolute error
+- Without a level on a side the constraint must not restrict the error. Its right-hand side is then $-\infty$, which leaves the row free
 
 ### Return Flow Constraints
 
-**Mathematical formulation:**
 For UserDemand with return factor $r_i(t)$:
 $$Q_{\text{out}} = r_i \sum_{b \in \text{in}(v)} Q_{(b, v)}$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_user_demand!
-problem[:user_demand_return_flow] = JuMP.@constraint(
-    problem,
-    [node_id = user_demand_ids_subnetwork],
-    flow[outflow_link[node_id.idx].link] ==
-        return_factor * sum(flow[lm.link] for lm in inflow_links[node_id.idx]),
-    base_name = "user_demand_return_flow"
-)
-```
-
-**Key points:**
-- `return_factor` is a placeholder, updated before optimization with the value at the start of the allocation timestep (a rate)
-- Links the total inflow and the outflow of a UserDemand node
-- Models consumptive use (when the return factor < 1)
+- Row block `user_demand_return_flow`, or `user_demand_return_flow_junction` for a return flow into a Junction
+- The coefficients $-r_i$ of the inflows are set by `set_allocation_lp_simulation_data!` for the UserDemands, with the return factor at the start of the allocation timestep
 
 ### Linearized Connector Node Constraints
 
-**Mathematical formulation:**
 For nodes like TabulatedRatingCurve:
 $$Q^{n+1} \approx Q^n + \frac{\partial Q}{\partial h_a}(h_a^{n+1} - h_a^n) + \frac{\partial Q}{\partial h_b}(h_b^{n+1} - h_b^n)$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_linearized_connector_node!
-problem[Symbol(constraint_name)] = JuMP.@constraint(
-    problem,
-    [node_id = node_ids_subnetwork],
-    flow[inflow_link[node_id.idx].link] ==
-        q0 +  # Flow at linearization point
-        (upstream_is_basin ?
-            (∂q∂h_upstream / A_upstream) * storage_change[upstream_id] :
-            0.0) +
-        (downstream_is_basin ?
-            (∂q∂h_downstream / A_downstream) * storage_change[downstream_id] :
-            0.0),
-    base_name = constraint_name
-)
-```
+- Row blocks `linear_resistance_constraint`, `manning_resistance_constraint`, `tabulated_rating_curve_constraint`, `pump_constraint` and `outlet_constraint`
+- Added by `add_allocation_lp_linearized_connector_node!`, only for nodes whose Basins are in the subnetwork (`allocation_lp_has_basins`)
+- The values are set by `set_allocation_lp_linearized_connectors!` from the linearization of the flows, see [Connector node updates](#connector-node-updates-linearization)
+- For a Pump, Outlet and TabulatedRatingCurve that are controlled by allocation, these rows are free, see [Control states](#control-states)
 
-**Key points:**
-- `q0`, `∂q∂h_upstream`, `∂q∂h_downstream` are placeholders
-- Derivatives divided by area when basin is involved (converts $\partial Q/\partial h$ to $\partial Q/\partial S$)
-- Updated in `set_simulation_data!` before each optimization
-- Handles various combinations (basin-basin, basin-boundary, etc.)
+An allocation controlled TabulatedRatingCurve has the capacity row `tabulated_rating_curve_capacity_constraint` instead: $Q \le$ the linearized capacity $Q(h_a)$, a `≤` row.
+
+### Junction Constraints
+
+The flow out of a Junction in `Junction / static` is a fraction of its inflow minus the abstraction of a UserDemand:
+
+**In the LP:** row block `junction_outflow`, added by `add_allocation_lp_junction!` with the static fractions as coefficients.
 
 ## Objectives
 
 The allocation optimization solves multiple objectives in sequence using **lexicographic goal programming**. Each objective is optimized; before the next non-empty objective is solved, the problem is restricted to the optimal solutions of the preceding one, see [lexicographic optimization](#lexicographic-optimization).
 
+An objective consists of one or more **stages**, each with its own cost vector. The stages are added in order by `add_allocation_lp_objectives!`, which is shown in full [below](#the-stages). A stage stores the columns that have a cost and their costs:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPStage)
+```
+
+The costs of a stage are static, or follow from the demands per allocation timestep:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPCostSource)
+```
+
 ### Primary Objective: Minimize Demand-Weighted Error
 
-**Mathematical formulation:**
 For flow demands (UserDemand, FlowDemand) at priority $p$:
 $$
 \min \sum_{v \in V_p} w_v^p E_v^p,
@@ -427,44 +359,14 @@ $$
 For level demands at priority $p$:
 $$\min \sum_{b; p\in P^\min_b} E^p_{b, \text{lower}} + \sum_{b; p\in P^\max_b} E^p_{b, \text{upper}}$$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_demand_objectives!
-# For flow demands
-first_objective_expression = JuMP.AffExpr(0.0)
-for node_id in user_demand_ids_subnetwork
-    if demand_priority in DemandPriorityIterator(node_id, p_independent)
-        demand = get_demand(user_demand, node_id, demand_priority, t)
-        JuMP.add_to_expression!(
-            first_objective_expression,
-            demand * user_demand_error[node_id, demand_priority, :first]
-        )
-    end
-end
-
-# Store both demand goals for later optimization
-second_objective_expression = JuMP.AffExpr(0.0)  # Fairness-error expression
-push!(
-    objectives,
-    AllocationObjective(
-        AllocationObjectiveType.demand_flow,
-        demand_priority,
-        demand_priority_idx,
-        [first_objective_expression, second_objective_expression],
-    )
-)
-```
-
-**Key points:**
-- Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant $1 / \sum_{v \in V_p} d_v^p$.
-- The normalization is applied after all demand coefficients for a priority have been updated, including demands collected from secondary networks. It keeps each first objective and its reduced costs numerically well scaled when the flow scale is much larger than the active demands.
-- Separate objectives for each priority
-- Objectives are stored and optimized in order by `optimize_multi_objective!`
+- The first stage of `add_allocation_lp_flow_demand_stages!`, with the cost source `normalized_demand`, and the first stage of `add_allocation_lp_level_demand_stages!`, with a static cost of 1 per error
+- Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant $1 / \sum_{v \in V_p} d_v^p$
+- The normalization is applied after all demands for a priority have been set, including demands collected from secondary networks, see [Demands](#demands). It keeps each first objective and its reduced costs numerically well scaled when the flow scale is much larger than the active demands
 
 ### Secondary Objective: Minimize Fairness Error
 
-**Mathematical formulation:**
 After minimizing the total error, minimize deviations from the average allocation rate.
 
 For flow demands:
@@ -475,35 +377,11 @@ $$
 G^p = \sum_{v \in V_p} w_v^p E_v^p.
 $$
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_demand_objectives!
-# Compute average error (constraint on average error variable)
-average_flow_unit_error_constraint =
-    @constraint(
-        problem,
-        [demand_priority = demand_priorities_all; ...],
-        average_flow_unit_error[demand_priority] ==
-            sum(weight * error[node_id, demand_priority, :first]
-                for node_id, weight in demand_weights),
-        base_name = "average_flow_unit_error"
-    )
-
-# Fairness error: overline_E >= E - G
-# (Implicitly defined through constraints)
-
-# Objective sums fairness errors
-objective_expression_fairness = sum(
-    user_demand_error[node_id, demand_priority, :second]
-    for node_id in user_demand_ids_subnetwork if ...
-)
-```
-
-**Key points:**
-- `average_flow_unit_error` represents $G^p$
-- Fairness errors (the `:second` error variables) penalize being worse than average
-- Optimized after the primary objective is satisfied
+- The row block `average_flow_unit_error_constraint` defines $G^p$ (the column `average_flow_unit_error`): $G^p - \sum_v w_v^p E^p_v = 0$, with the weights set by `normalize_allocation_lp_flow_demand!`
+- The `≥` rows `*_fairness_error_constraint` define the fairness errors: `error_second - error_first + average ≥ 0`
+- The second stage of `add_allocation_lp_flow_demand_stages!` minimizes the fairness errors of the demands that are nonzero, with the cost source `nonzero_demand`
 
 ### LevelDemand Fairness Normalization
 
@@ -513,136 +391,97 @@ $$
 \bar A_{p,s} = \frac{1}{n_{p,s}}\sum_{b \in B_{p,s}} A_b,
 $$
 
-then defines the mean storage error with $n_{p,s}\bar E_{p,s} = \sum_b E^p_{b,s}$. The second objective penalizes storage errors after converting them by the relative area scale:
+then defines the mean storage error with $n_{p,s}\bar E_{p,s} = \sum_b E^p_{b,s}$ (the rows `average_storage_unit_error_constraint`). The second objective penalizes storage errors after converting them by the relative area scale (the rows `level_demand_fairness_error_constraint`):
 
 $$
 \overline E^p_{b,s} \ge \frac{\bar A_{p,s}}{A_b}E^p_{b,s} - \bar E_{p,s}.
 $$
 
-The ratios are recomputed for every allocation solve from current Basin areas. This gives the same relative level-error comparison as dividing each storage error by its area, but avoids mixing very large raw-area and very small reciprocal-area coefficients in the LP.
+The ratios are recomputed for every allocation solve from current Basin areas, by `set_allocation_lp_demands!` for the LevelDemands. This gives the same relative level-error comparison as dividing each storage error by its area, but avoids mixing very large raw-area and very small reciprocal-area coefficients in the LP.
 
 ### Route Priority Objective
 
-**Mathematical formulation:**
 $$\min \sum w_i \cdot Q_i$$
 
 where $w_i$ is the route priority weight (cost) for node $i$.
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_route_priority_objective!
-objective_expression = JuMP.AffExpr(0.0)
-for link in flow_links
-    # Get the route priority weight for the source node
-    weight = route_priority_weight[link[1]]
-    if weight > 0
-        JuMP.add_to_expression!(
-            objective_expression,
-            weight * flow[link]
-        )
-    end
-end
-```
-
-**Key points:**
-- Optimized after all demand objectives are satisfied
-- Only affects routing, not how much is allocated
+- A stage with static costs on the `flow` columns, added by `add_allocation_lp_objectives!`; the route priorities of the inlets of a secondary network and of the nodes in the subnetwork add up when a link has both
+- Optimized after all demand objectives, so it only affects routing, not how much is allocated
 - Higher weight = less preferred route (higher cost)
 
 ### Flow Change Objective
 
-**Mathematical formulation:**
 $$\min \sum_{i=1}^n w_i \left| Q_i - Q_i^\text{prev} \right|, \quad w_i = 1 + 0.01 \frac{i - 1}{n - 1}$$
 
 over the allocation controlled nodes $i$, ordered by node type and node ID.
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_flow_change!, which update_control_states! calls every allocation timestep
-flow_change = JuMP.@variable(problem, [node_ids], lower_bound = 0.0)
-flow_change_slack = JuMP.@variable(problem, [node_ids, (-1, 1)], lower_bound = 0.0)
-JuMP.@constraint(
-    problem,
-    [node_id = node_ids, sign = (-1, 1)],
-    flow_change[node_id] - flow_change_slack[node_id, sign] ==
-        sign * allocation_controlled_flows[node_id],
-)
-# From set_flow_change_rhs!, called in set_simulation_data!:
-# flow_change - sign * flow - slack == -sign * previous_flow
-JuMP.set_normalized_rhs(constraints[node_id, sign], -sign * previous_flow)
-```
-
-**Key points:**
-- Optimized last, so it only chooses between solutions that are equally good for all other objectives
-- The previous flow is `flow_rate` of the node, which is where allocation writes its result
-- The slightly increasing weights make the objective itself generically have a unique optimum
-- The structure only depends on which nodes are allocation controlled; the previous flows are right hand sides
+- The column block `flow_change` and the `≥` rows `flow_change_constraint`, one for each sign: `flow_change - sign Q ≥ -sign previous_flow`, see `add_allocation_lp_flow_change!` [above](#setting-up-the-lp)
+- The previous flow is `flow_rate` of the node, which is where allocation writes its result; it is set as right-hand side by `set_allocation_lp_flow_change_rhs!`
+- The weights are set by `set_allocation_lp_control_states!`, since they depend on which nodes are controlled by allocation
+- Optimized last, so it only chooses between solutions that are equally good for all other objectives. The slightly increasing weights make the objective itself generically have a unique optimum
 
 ### Low Storage Factor Objective
 
-**Mathematical formulation:**
 $$\max \sum_{b \in \text{basins}} \alpha_b$$
 
 where $\alpha_b$ is the low storage factor for basin $b$.
 
-**Code implementation:**
+**In the LP:**
 
-```julia
-# From add_low_storage_factor_objective!
-# Note: Maximizing low_storage_factor is equivalent to minimizing its negative
-expression = -sum(
-    low_storage_factor[node_id]
-    for node_id in basin_ids_subnetwork
-)
-
-push!(
-    objectives,
-    AllocationObjective(
-        type = AllocationObjectiveType.low_storage_factor,
-        expressions = [expression],
-    ),
-)
-```
-
-**Key points:**
+- The first stage, with a static cost of $-1$ on every column `low_storage_factor`, since maximizing is minimizing the negative
 - Maximizes the low storage factor, so outflows from Basins are only reduced to prevent negative storage
 - Optimized first, before the demand objectives. Otherwise the demand objectives can lower the low storage factors to hold back water, for instance to meet a LevelDemand by throttling a weir, which the physical layer cannot do
 
-# Updating Constraints Before Optimization
+### The stages
 
-Before each optimization run, constraints must be updated with current values from the physical layer. This is done through a series of `set_simulation_data!` functions.
+All stages of a subnetwork, in order:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.add_allocation_lp_objectives!)
+```
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.add_allocation_lp_flow_demand_stages!)
+```
+
+# Updating the LP Before Optimization
+
+Before each optimization, `set_allocation_lp_values!` writes the current values of the physical layer into the LP, in the order shown [above](#values-per-allocation-timestep).
 
 ## Basin Updates
 
-```julia
-function set_simulation_data!(
-    allocation_model::AllocationModel,
-    basin::Basin,
-    p::Parameters,
-    Δt_allocation::Float64,
-)::Bool
-    # ... setup code ...
+`set_allocation_lp_simulation_data!` first dispatches over the node types:
 
-    for basin_id in basin_ids_subnetwork
-        idx = basin_id.idx
-        storage_now = current_storage[idx]
-
-        # Storage may never become negative. No upper bound: Basin profiles extrapolate
-        # above their top
-        JuMP.set_lower_bound(storage_change[basin_id], -storage_now / scaling.storage)
-        # ... rest of constraint updates ...
-    end
-    return errors
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.set_allocation_lp_simulation_data!,
+    (Ribasim.AllocationModel, Ribasim.Parameters, Float64, Float64, Ribasim.FlowLinearization, Float64),
+)
 ```
 
-**Key concepts:**
-- Variable bounds are updated each timestep based on the current Basin storage
-- Only the lower bound is set, so the storage cannot become negative. There is no upper bound, since Basin profiles extrapolate above their top
-- Forcing terms (precipitation, evaporation) are computed and added to constraints
-- Errors are detected (e.g. storage outside the valid range) and reported
+For the Basins it sets the bounds of the storage change and the water balance:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.set_allocation_lp_simulation_data!,
+    (Ribasim.AllocationModel, Ribasim.Basin, Ribasim.Parameters, Float64),
+)
+```
+
+- The lower bound of the storage change is minus the current storage, so the storage cannot become negative. There is no upper bound, since Basin profiles extrapolate above their top
+- The forcing volumes over the allocation timestep are kept in `explicit_positive_forcing_volume` and `implicit_negative_forcing_volume`, which are also written to the results
 
 ## Connector Node Updates (Linearization)
 
@@ -650,7 +489,13 @@ The flows of the LinearResistance, ManningResistance, TabulatedRatingCurve, Pump
 
 $$Q = q_0 \phi + \frac{\partial q}{\partial S_a} \Delta S_a + \frac{\partial q}{\partial S_b} \Delta S_b,$$
 
-where $\phi$ is the `low_storage_factor` variable of the Basin the water comes from. Once per allocation timestep `linearize_flows!` computes these terms for all subnetworks, in memory that is allocated at model initialization (`FlowLinearization`), and `set_linearized_connector_constraints!` puts them in the constraints of each subnetwork.
+where $\phi$ is the `low_storage_factor` variable of the Basin the water comes from. Once per allocation timestep `linearize_flows!` computes these terms for all subnetworks, in memory that is allocated at model initialization (`FlowLinearization`), and `set_allocation_lp_linearized_connectors!` puts them in the rows of each subnetwork:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.set_allocation_lp_linearized_connectors!)
+```
 
 - `formulate_fixed_control_flows!` formulates the flows with the functions of the physical layer, while the flow rates set by PidControl and ContinuousControl do not follow the storages.
 - $q_0$ is evaluated with the flag `skip_low_storage_factor` set, since $\phi$ is a decision variable and would otherwise be applied twice. The derivatives are taken including the factor.
@@ -663,172 +508,107 @@ where $\phi$ is the `low_storage_factor` variable of the Basin the water comes f
 - Only Basin levels are decision variables; LevelBoundary and Terminal levels enter through the `low_storage_factor` coefficient or the constant right-hand side
 - Semi-implicit, not fully implicit: LevelBoundary levels are evaluated at the end of the timestep ($t + \Delta t$), but the linearization coefficients are computed from the Basin storages at the start of the timestep, so no nonlinear solve is performed. Other inputs have their own evaluation times: schedule rates (UserDemand, FlowDemand, return factor) are read at the start of the timestep, FlowBoundary flow rates are read at the intervention time `t_known`, and LevelDemand levels at the end of the timestep
 
-## Demand Updates
+## Demands
 
-```julia
-function set_demands!(
-    allocation_model::AllocationModel,
-    node::Union{UserDemand, FlowDemand},
-    # ... other parameters
-)::Nothing
-    for node_id in demand_node_ids_subnetwork
-        for demand_priority in DemandPriorityIterator(node_id, p_independent)
-            # Get current demand from the physical layer, in scaled units
-            demand = get_demand(node, node_id, demand_priority, t) / scaling.flow
+`set_allocation_lp_demands!` sets the demands of the UserDemands, FlowDemands and LevelDemands, and in the primary network those that the secondary networks reported:
 
-            # Update error constraints with the current demand
-            for objective_ord in (:first, :second)
-                error_constraint =
-                    node_relative_error_constraint[node_id, demand_priority, objective_ord]
-                JuMP.set_normalized_coefficient(
-                    error_constraint,
-                    node_error[node_id, demand_priority, objective_ord],
-                    demand,
-                )
-                JuMP.set_normalized_rhs(error_constraint, demand)
-            end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.set_allocation_lp_demands!,
+    (Ribasim.AllocationModel, Ribasim.Parameters, Float64, Float64, Any),
+)
+```
 
-            # Update upper bound on allocated variable
-            JuMP.set_upper_bound(node_allocated[node_id, demand_priority], demand)
-        end
-    end
-    return nothing
-end
+For a UserDemand or FlowDemand, the demand is the upper bound of the allocated flow, and both the coefficient and the right-hand side of its relative error row:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.set_allocation_lp_demands!,
+    (Ribasim.AllocationModel, Ribasim.UserDemand, Vector{Ribasim.NodeID}, NamedTuple, Ribasim.Parameters, Float64),
+)
 ```
 
 **Key concepts:**
-- Demands are time-varying and interpolated from input tables
-- Constraint coefficients are updated to reflect current demands
-- The demands are stored in the problem already divided by `scaling.flow`, so the bounds of the allocated variables are directly usable as scaled flow bounds elsewhere (see [Flow capacity bounds](#flow-capacity-bounds))
-- Upper bounds on allocation variables ensure allocated ≤ demanded
+
+- Demands are time-varying and interpolated from input tables, at the start of the allocation timestep
+- The demands are stored in the LP already divided by `scaling.flow`
+- While they are set, the demands in flow units are kept per column (`flow_unit_demand`) and summed per demand priority (`flow_unit_demand_total`) and per UserDemand (`user_demand_total`). The normalization, the stage costs and the flow bounds of the UserDemands follow from these, without reading values back from the LP
+
+After all demands of a priority are set, including those of the secondary networks, `normalize_allocation_lp_flow_demand!` divides the weights of the errors in the row of the average error by the total demand of the priority:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.normalize_allocation_lp_flow_demand!)
+```
+
+The costs of the demand stages follow from the same demands:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.update_allocation_lp_stage_costs!)
+```
+
+## Control States
+
+A Pump, Outlet or TabulatedRatingCurve can switch between control by allocation and its linearized flow-level relation by a DiscreteControl state. The LP has the rows of both, so its pattern doesn't depend on the control states. `set_allocation_lp_control_states!` frees the rows of the state that doesn't hold by setting both their bounds to infinity, and fixes the columns that only these rows use at 0:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.set_allocation_lp_control_states!)
+```
 
 ## Flow capacity bounds {#flow-capacity-bounds}
 
-Flow variables are declared without bounds, because their capacities depend on the current state of the physical layer and on the allocation timestep. They are set before every optimization, in this order:
+The flow columns have no static bounds, because their capacities depend on the current state of the physical layer and on the allocation timestep. They are set before every optimization, in this order:
 
-1. `update_flow_variable_bounds!` sets the physical capacity of every non-fixed flow variable;
-2. `update_user_demand_flow_bounds!` tightens the bounds of the links around UserDemand nodes to their total demand;
-3. `update_flow_demand_variable_bounds!` derives the bounds of the FlowDemand helper variables from the now finalized flow bounds.
-
-All of these use the helper `set_variable_bounds!`, where an infinite bound means that no JuMP bound is set at all:
-
-```julia
-function set_variable_bounds!(
-    variable::JuMP.VariableRef,
-    lower::Float64,
-    upper::Float64,
-)::Nothing
-    JuMP.has_lower_bound(variable) && JuMP.delete_lower_bound(variable)
-    JuMP.has_upper_bound(variable) && JuMP.delete_upper_bound(variable)
-    isfinite(lower) && JuMP.set_lower_bound(variable, lower)
-    isfinite(upper) && JuMP.set_upper_bound(variable, upper)
-    return nothing
-end
-```
+1. `update_allocation_lp_flow_bounds!` sets the physical capacity of every flow column;
+2. `set_allocation_lp_simulation_data!` fixes the flows out of FlowBoundary nodes at the boundary flow;
+3. `set_allocation_lp_demands!` sets the bounds of the allocated flow and the extra flow of a FlowDemand from the bounds of its flow, see [Demand-based bounds](#demand-based-bounds);
+4. `update_allocation_lp_user_demand_flow_bounds!` tightens the bounds of the links around UserDemand nodes to their total demand.
 
 ### Physical capacities
 
 Each flow link is bounded by both of the nodes it connects, so the bounds are the intersection of the intervals returned by `connector_flow_capacity_bounds` for either node:
 
-```julia
-function update_flow_variable_bounds!(
-    allocation_model::AllocationModel,
-    integrator::DEIntegrator,
-    Δt_allocation::Float64,
-)::Nothing
-    (; p, t) = integrator
-    (; problem, scaling, flow_links_subnetwork) = allocation_model
-    flow = problem[:flow]
-
-    for flow_link in flow_links_subnetwork
-        flow_var = flow[flow_link]
-        # Flows out of FlowBoundary nodes are fixed to the boundary flow
-        JuMP.is_fixed(flow_var) && continue
-
-        lower, upper = -Inf, Inf
-        for node_id in flow_link
-            node_lower, node_upper = connector_flow_capacity_bounds(
-                node_id, p, t, Δt_allocation, scaling.flow,
-            )
-            lower = max(lower, node_lower)
-            upper = min(upper, node_upper)
-        end
-        lower ≤ upper ||
-            error("Empty flow capacity interval [$lower, $upper] for $flow_link.")
-        set_variable_bounds!(flow_var, lower / scaling.flow, upper / scaling.flow)
-    end
-    return nothing
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.update_allocation_lp_flow_bounds!)
 ```
 
 `connector_flow_capacity_bounds` dispatches on the node type:
 
-- **Pump and Outlet**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end, as in `linearize_connector_node!`. If this leaves less than `MIN_SCALED_CAPACITY` (in units of the flow scaling), the node is treated as closed: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
-- **LinearResistance, ManningResistance and non-allocation-controlled TabulatedRatingCurve**: `linearized_flow_bounds`, see below;
-- **allocation controlled TabulatedRatingCurve**: $[0, \infty)$, with the upper bound set by the `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below `MIN_SCALED_CAPACITY` the rating curve is treated as closed;
-- **UserDemand**: $[0, \infty)$, tightened afterwards by `update_user_demand_flow_bounds!`;
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.connector_flow_capacity_bounds,
+    (Ribasim.NodeID, Ribasim.Parameters, Float64, Float64, Float64),
+)
+```
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.connector_flow_capacity_bounds,
+    (Ribasim.Pump, Ribasim.NodeID, Ribasim.Parameters, Float64, Float64, Float64),
+)
+```
+
+- **Pump and Outlet controlled by allocation**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end. If this leaves less than `MIN_SCALED_CAPACITY` (in units of the flow scaling), the node is treated as closed: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
+- **Pump and Outlet not controlled by allocation, LinearResistance, ManningResistance and TabulatedRatingCurve not controlled by allocation**: no bound, since the flow follows from the linearized flow-level relation, whose reduction factors can bring it below `min_flow_rate`;
+- **TabulatedRatingCurve controlled by allocation**: $[0, \infty)$, with the upper bound set by the row `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below `MIN_SCALED_CAPACITY` the rating curve is treated as closed, see `set_allocation_lp_simulation_data!` for the TabulatedRatingCurves;
+- **UserDemand**: $[0, \infty)$, tightened afterwards by `update_allocation_lp_user_demand_flow_bounds!`;
+- **Junction in `Junction / static`**: $[0, \infty)$, since the flows into and out of a Junction that divides the flow are never negative;
 - **anything else**: $(-\infty, \infty)$, i.e. no bound from this node.
-
-### Bounds from the linearized flow relation
-
-For nodes whose flow follows from a linearized flow-level relation, the tightest possible bounds follow from evaluating that same linearization over the reachable level changes:
-
-```julia
-function linearized_flow_bounds(
-    allocation_model, connector_node, flow_function, node_id, p, t, Δt_allocation,
-)::Tuple{Float64, Float64}
-    t_after = t + Δt_allocation
-    inflow_id = connector_node.inflow_link[node_id.idx].link[1]
-    outflow_id = connector_node.outflow_link[node_id.idx].link[2]
-
-    h_a = get_level(p, inflow_id, t_after)
-    h_b = get_level(p, outflow_id, t_after)
-    q0 = flow_function(connector_node, node_id, h_a, h_b, p, t_after)
-
-    lower, upper = q0, q0
-    ∂q∂h_a = forward_diff(
-        level_a -> flow_function(connector_node, node_id, level_a, h_b, p, t_after), h_a,
-    )
-    ∂q∂h_b = forward_diff(
-        level_b -> flow_function(connector_node, node_id, h_a, level_b, p, t_after), h_b,
-    )
-    for (∂q∂h, level_id) in ((∂q∂h_a, inflow_id), (∂q∂h_b, outflow_id))
-        iszero(∂q∂h) && continue
-        Δh_min, Δh_max = allocation_level_change_bounds(allocation_model, p, level_id)
-        Δq_min, Δq_max = minmax(∂q∂h * Δh_min, ∂q∂h * Δh_max)
-        lower += Δq_min
-        upper += Δq_max
-    end
-    return (lower, upper)
-end
-```
-
-The reachable level change follows from the bounds on the storage change decision variable, converted with the same linearized profile $\Delta h = \Delta S / A^n$ the constraints use:
-
-```julia
-function allocation_level_change_bounds(
-    allocation_model::AllocationModel, p::Parameters, node_id::NodeID,
-)::Tuple{Float64, Float64}
-    (; problem, scaling, node_ids_in_subnetwork) = allocation_model
-
-    # Levels of all other node types are data rather than decision variables,
-    # so they cannot change within one optimization
-    node_id.type == NodeType.Basin || return (0.0, 0.0)
-
-    # `flow_links_subnetwork` can contain links to Basins outside this subnetwork
-    (node_id ∈ node_ids_in_subnetwork.basin_ids_subnetwork) || return (-Inf, Inf)
-
-    storage_change = problem[:basin_storage_change][node_id]
-    level_per_storage =
-        scaling.storage / p.current_basin_properties.current_area[node_id.idx]
-    return (
-        JuMP.lower_bound(storage_change) * level_per_storage,
-        JuMP.upper_bound(storage_change) * level_per_storage,
-    )
-end
-```
-
-Because these bounds are derived from the same linearization that appears in the flow constraint, they can never conflict with the constraint and therefore never make the problem infeasible.
 
 :::{.callout-important}
 For allocation controlled Pump and Outlet nodes there is no fallback bound, so a finite `max_flow_rate` is required. This is checked by `valid_allocation_flow_capacity` in `core/src/validation.jl`, both for the current parameters and for all DiscreteControl states, so a control state change cannot make the problem unbounded later in the simulation.
@@ -836,32 +616,45 @@ For allocation controlled Pump and Outlet nodes there is no fallback bound, so a
 
 ### Demand-based bounds
 
-`update_user_demand_flow_bounds!` bounds all inflow links and the outflow link of a UserDemand node between zero and its total demand over all demand priorities. For each inflow link from a Basin the upper bound is multiplied by the reduction factor for the Basin level and the `min_level` of the physical layer, shifted up by one `level_difference_threshold` and evaluated at the start of the allocation timestep. The shift is there since the physical layer multiplies the allocated flow rate by the unshifted factor, so without it allocation would allocate more than can be abstracted whenever the level is within `level_difference_threshold` of the `min_level`. If the `level_reduction_factor` of an allocation controlled Pump or Outlet into the source Basin is larger, that is used instead. Otherwise a UserDemand at its `min_level` would never get a supply, since nothing would ask for the water. The start of the timestep is not representative if the level changes much within the timestep, which can make the allocated flow alternate between timesteps. This would be improved by timestepping based on the linearization error ([#3334](https://github.com/Deltares/Ribasim/issues/3334)). For the outflow the return factor is conservatively assumed to be 1. Since the demand values stored in the problem are already divided by `scaling.flow`, the upper bounds of the allocated variables can be used directly.
+`update_allocation_lp_user_demand_flow_bounds!` bounds all inflow links and the outflow link of a UserDemand node between zero and its total demand over all demand priorities:
 
-`update_flow_demand_variable_bounds!` then takes the (now final) bounds of the flow variable of the node with a flow demand and transfers them to the helper variables: the allocated variable of the earliest demand priority may go down to $\min(0, Q^\min)$ to represent negative flow, and the 'demand priority 0' surplus variable is bounded above by $\max(0, Q^\max)$. If the flow variable has no bound on a side, the corresponding helper variable bound is deleted as well.
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.update_allocation_lp_user_demand_flow_bounds!)
+```
+
+For each inflow link from a Basin the upper bound is multiplied by the reduction factor for the Basin level and the `min_level` of the physical layer, shifted up by one `level_difference_threshold` and evaluated at the start of the allocation timestep. The shift is there since the physical layer multiplies the allocated flow rate by the unshifted factor, so without it allocation would allocate more than can be abstracted whenever the level is within `level_difference_threshold` of the `min_level`. If the `level_reduction_factor` of an allocation controlled Pump or Outlet into the source Basin is larger, that is used instead. Otherwise a UserDemand at its `min_level` would never get a supply, since nothing would ask for the water. The start of the timestep is not representative if the level changes much within the timestep, which can make the allocated flow alternate between timesteps. This would be improved by timestepping based on the linearization error ([#3334](https://github.com/Deltares/Ribasim/issues/3334)). For the outflow the return factor is conservatively assumed to be 1.
+
+For a node with a FlowDemand, `set_allocation_lp_demands!` derives the bounds of the allocated flow and the extra flow from the bounds of its flow, at its earliest demand priority: the allocated flow may go down to $\min(0, Q^\min)$ to represent negative flow, and the extra flow is bounded above by $\max(0, Q^\max)$. An infinite bound of the flow gives an infinite bound of these.
 
 # The Optimization Loop
 
 ## Orchestration: `update_allocation!`
 
-`update_allocation!` is the entry point that is called every allocation timestep, by `update_allocation_until!`. The latter evaluates the physical state (`water_balance!`) once at the start of the intervention interval, and predicts the Basin storages from one allocation timestep to the next. `update_allocation!` first refreshes the [scaling factors](#scaling-for-numerical-stability) and the linearized flows (`linearize_flows!`), and then per subnetwork performs the update sequence:
+`update_allocation!` is the entry point that is called every allocation timestep, by `update_allocation_until!`. The latter evaluates the physical state (`water_balance!`) once at the start of the intervention interval, and predicts the Basin storages from one allocation timestep to the next with `update_allocation_lp_storage!`.
 
-```julia
-update_control_states!(allocation_model, p_independent)
-set_simulation_data!(allocation_model, p, t, Δt, linearization, t_known)
-reset_demand_coefficients(allocation_model)
-set_demands!(allocation_model, p, t, Δt)
-update_flow_variable_bounds!(allocation_model, p, t, Δt)
-update_user_demand_flow_bounds!(allocation_model, p, t)
-update_flow_demand_variable_bounds!(allocation_model, p_independent)
-normalize_flow_demand_objectives!(allocation_model)
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.update_allocation!)
 ```
 
-The order matters: `set_demands!` must run before the flow bounds are set, because `update_user_demand_flow_bounds!` reads the demands from the bounds of the allocated variables, and `update_flow_demand_variable_bounds!` in turn reads the finalized flow variable bounds.
+The computation of an allocation timestep is in `optimize_allocation!`, which doesn't allocate memory on the heap; a test checks this. It refreshes the [scaling factors](#scaling-for-numerical-stability) and the linearized flows, and optimizes the LPs of all subnetworks:
 
-Secondary networks are updated first. If a primary network is present, its update sequence is interrupted after `reset_demand_coefficients` to run the [demand collection](#stage-1-demand-collection) for every secondary network.
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.optimize_allocation!)
+```
 
-Afterwards, for every subnetwork in turn the problem is optimized (`optimize_multi_objective!`), the results are parsed and saved, the primary network allocation is distributed over the secondary networks (`allocate_flows_to_subnetwork`), and the results are applied to the physical layer with `apply_control_from_allocation!`.
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.optimize_allocation_lps!)
+```
+
+Secondary networks get their values first. If a primary network is present, the secondary networks then [collect their demands](#stage-1-demand-collection), which the primary network gets as demands of its own. Afterwards every subnetwork is optimized in turn, starting with the primary network, and its allocation to the inlets of the secondary networks bounds their inflow (`allocate_allocation_lp_flows_to_subnetworks!`). Finally `read_allocation_lp_results!` reads the results, see [Output](#output-and-communication-with-physical-layer).
 
 ## Lexicographic optimization
 
@@ -883,106 +676,92 @@ For example, a source of 10 m³/s supplies a senior user which wants 6 m³/s and
 
 In code:
 
-```julia
-function optimize_multi_objective!(
-    model::AllocationModel,
-    config::Config,
-    t::Number,
-    # ...
-)::Nothing
-    (; problem, objectives, bounds_before_fixing, retained_objectives, objective_constraints) =
-        model
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.optimize_allocation_lp!)
+```
 
-    hand_over = false
-    for objective in objectives
-        for (expression_idx, expression) in enumerate(objective.expressions)
-            iszero(expression) && continue
-            if isempty(objective_constraints)
-                hand_over && select_variables_to_fix!(model)
-                fix_variables!(model)
-            else
-                constrain_objectives!(model)
-            end
-            hand_over = false
-            JuMP.@objective(problem, Min, expression)
-            optimize_cold!(problem)
-            if JuMP.termination_status(problem) != JuMP.OPTIMAL && !isempty(bounds_before_fixing)
-                # Fall back to constraints on the preceding objectives
-                release_fixed_variables!(model)
-                constrain_objectives!(model)
-                optimize_cold!(problem)
-            end
-            # ... relaxing the constraints and other retries
-            parse_termination_status(model, objective, expression, config, t)
-            if objective.retain_expressions[expression_idx]
-                push!(retained_objectives, (expression, 0.0))
-                hand_over = true
-            end
-            # ... store the values of the retained objectives in this solution
-        end
-    end
+The selection of the columns and rows to fix:
 
-    return nothing
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.select_allocation_lp_bounds_to_fix!)
+```
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.add_allocation_lp_bounds_to_fix!)
 ```
 
 **Key concepts:**
 
-- `select_variables_to_fix!` reads the reduced costs of the latest solve right before the next objective, and `fix_variables!` fixes the selected variables. So nothing is selected after the last objective, and nothing is changed before the results are read, since JuMP doesn't give the results of a problem that was changed after it was solved.
-- The reduced costs and values are read from HiGHS at once, since reading them per variable through JuMP takes about half as long as solving the problem of a small subnetwork
-- A variable is only fixed if it is at the bound that its reduced cost points to, so the solution of the preceding objective stays feasible
-- The fixed variables have no remaining freedom, so presolve removes them and later objectives solve smaller problems
-- An expression can be non-retained. It is optimized as a deterministic tie-break, but no variables are fixed for it.
-- `release_objectives!` restores the bounds and removes the constraints before the next optimization of the problem, and before its bounds are updated. The bounds before fixing also determine the `lower_bound_hit` and `upper_bound_hit` of the results.
-- The termination status is checked after every objective optimization; an infeasible or other non-optimal solve stops allocation immediately
-- If all objective expressions are zero, for instance when all demands are zero in a subnetwork without Basins, the problem is solved once without an objective, so that there are results to read
+- `select_allocation_lp_bounds_to_fix!` reads the duals of the latest solve right before the next stage, and `fix_allocation_lp_bounds!` fixes the selected columns and rows. So nothing is selected after the last stage
+- A column or row is only fixed if it is at the bound that its dual points to, so the solution of the preceding stage stays feasible
+- The fixed columns and rows have no remaining freedom, so presolve removes them and later stages solve smaller problems
+- A stage can be non-retained. It is optimized as a deterministic tie-break, but nothing is fixed for it
+- The fallback switches on the rows `objective_constraint` of the retained stages, which are free otherwise: `constrain_allocation_lp_stages!` sets their coefficients and their upper bound at the value of the stage in the latest solution, and `relax_allocation_lp_stages!` loosens them by `LEXICOGRAPHIC_SLACK`
+- `release_allocation_lp_stages!` restores the bounds and frees the rows `objective_constraint` before the next optimization of the LP, and before its values are set. `read_allocation_lp_results!` releases the fixed bounds before it reads the results, so that the bounds which are hit are those of the allocation data
+- The model status is checked after every stage; an infeasible or other non-optimal solve stops allocation immediately, see [Handling Infeasibility](#handling-infeasibility)
+- If all costs are zero, for instance when all demands are zero in a subnetwork without Basins, the LP is solved once without costs, so that there are results to read
+
+## Solving from scratch
+
+Every optimization solves the LP from scratch: `solve_allocation_lp!` passes the whole LP to its HiGHS instance with `Highs_passLp`, which drops the basis and the solution of the previous solve.
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.solve_allocation_lp!)
+```
+
+HiGHS only uses presolve when there is no basis. For large subnetworks presolve removes nearly all rows, because most flows follow from linearized flow-level relations. Reusing the basis of the previous solve needs fewer iterations and has a lower median solve time, but on large subnetworks some solves take much longer and more of them end in status `Unknown`, so we prefer the more robust solve from scratch.
+
+A solve from scratch can also end in status `Unknown`, when its solution just violates the feasibility tolerance after unscaling. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn't reach the optimum is retried in `optimize_allocation_lp!`, in this order:
+
+1. with the stages constrained instead of fixed, if anything was fixed;
+2. with slightly relaxed constraints on the previous stages, if there are any;
+3. without presolve, only if it ended infeasible;
+4. with the looser feasibility tolerance `RETRY_FEASIBILITY_TOLERANCE`.
+
+The looser tolerance is the last resort, because the next stages can't reach a bound found with it, so each of those solves then needs a retry as well. If the solve still fails, the allocation timestep can be retried with a smaller timestep, see [Adaptive timestepping](/concept/allocation.qmd#sec-adaptive-timestepping).
+
+Every `AllocationModel` has its own HiGHS instance, with these options:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPHighs)
+```
 
 # Scaling for Numerical Stability
 
 The optimization uses scaling factors to improve numerical conditioning:
 
-```julia
-@kwdef mutable struct ScalingFactors
-    flow::Float64 = 1.0e3            # Typical flow rate (m³/s)
-    storage::Float64 = 1.0e6         # Typical storage value (m³)
-    mean_half_storage::Float64 = 0.0 # Initialization-time reference storage (m³)
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:ScalingFactors)
+```
 
-function update_scaling!(p::Parameters, t::Float64, Δt::Float64, t_known::Float64)
-    (; p_independent, current_basin_properties) = p
-    (; allocation_models) = p_independent.allocation
-    (; current_storage) = current_basin_properties
-    for allocation_model in allocation_models
-        (; node_ids_in_subnetwork, scaling) = allocation_model
-        (; basin_ids_subnetwork) = node_ids_in_subnetwork
-
-        if isempty(basin_ids_subnetwork)
-            # Without a Basin the storage scale is not used, so scale by the flows. If these
-            # are all zero, keep the previous scaling.
-            flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, t, t_known)
-            isnothing(flow) || (scaling.flow = flow)
-            scaling.storage = scaling.flow * Δt
-        else
-            storage_sum = sum(current_storage[id.idx] for id in basin_ids_subnetwork)
-            scaling.storage =
-                (scaling.mean_half_storage + storage_sum / length(basin_ids_subnetwork)) / 2
-            scaling.flow = scaling.storage / Δt
-        end
-    end
-    return
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.update_scaling!)
 ```
 
 `mean_half_storage` is computed once when the allocation problem is built, as the mean over the Basins in the subnetwork of half their maximum storage.
 A subnetwork without a Basin is scaled by its flows instead: `typical_boundary_flow` gives the order of magnitude (power of 10) of the geometric mean of the nonzero FlowBoundary flow rates and UserDemand and FlowDemand demands in the subnetwork. Unlike the arithmetic mean, the geometric mean is not dominated by a single large value, like a demand that is much larger than the available flow. As in the optimization, the FlowBoundary flow rates are read at the intervention time `t_known`, so that a future change of a boundary flow doesn't change the scaling.
 
 **Key concepts:**
+
 - Storage variables are divided by `scaling.storage`
 - Flow variables are divided by `scaling.flow`
 - The storage scale is updated for each allocation solve from the current mean storage and the initialization-time mean half-storage
 - The flow scale equals `scaling.storage / Δt`, so that a typical flow over an allocation timestep amounts to a typical storage change
 - Per-priority flow-demand objectives are normalized independently, because a global flow scale can still make a small active demand numerically insignificant
-- Improves numerical stability and solver performance
 - Must scale/unscale when communicating with physical layer
 
 ## Example: Scaled Volume Conservation
@@ -998,17 +777,7 @@ where $\tilde{\Delta S} = \Delta S / S_{\text{scale}}$ and $\tilde{Q} = Q / Q_{\
 Dividing through by $S_{\text{scale}}$:
 $$\tilde{\Delta S} = \frac{\Delta t \cdot Q_{\text{scale}}}{S_{\text{scale}}} \left( \tilde{Q}_{\text{in}} - \tilde{Q}_{\text{out}} \right)$$
 
-In the code:
-```julia
-storage_change[node_id] ==
-    scaling.flow / scaling.storage * (
-        f_pos - f_neg * low_storage_factor[node_id] +
-        inflow_sum[node_id] - outflow_sum[node_id]
-    )
-```
-
-Since `scaling.flow = scaling.storage / Δt`, this single coefficient carries both the unit conversion from flow rate to volume over the allocation timestep and the ratio of the two scaling factors. It is updated together with the rest of the constraint in `set_simulation_data!`.
-
+In `set_allocation_lp_simulation_data!` for the Basins this is the coefficient `Δt_flow_storage_ratio` of the flows in the row `volume_conservation`. It carries both the unit conversion from flow rate to volume over the allocation timestep and the ratio of the two scaling factors. Since `update_scaling!` sets `scaling.flow = scaling.storage / Δt` for the same timestep, it is 1 up to rounding, so the flows and the storage changes are of the same magnitude.
 
 # Data Structures and Indexing
 
@@ -1016,93 +785,54 @@ Since `scaling.flow = scaling.storage / Δt`, this single coefficient carries bo
 
 Nodes are identified by the `NodeID` struct:
 
-```julia
-struct NodeID
-    type::NodeType.T  # e.g., NodeType.Basin, NodeType.UserDemand
-    idx::Int32        # Index into the type-specific data arrays
-    value::Int32      # User-facing ID from input file
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:NodeID)
 ```
 
 **Key concepts:**
+
 - `idx` is used to index into type-specific arrays (e.g., `basin.storage[basin_id.idx]`)
 - `value` is the ID from the input file (for error messages, output)
 - `type` distinguishes different node types
 
 ## Links
 
-Links are represented as tuples of NodeIDs:
+Links are represented as tuples of NodeIDs, `(source, destination)`. Direction matters: `(A, B) ≠ (B, A)`. A flow column is identified by its link, like `(AllocationLPColumnBlock.flow, link)`.
 
-```julia
-link::Tuple{NodeID, NodeID}  # (source, destination)
+## Identifiers and positions
+
+A column or row is identified by its block and an `AllocationLPKey`, which is constructed from the natural identifier, like `(AllocationLPColumnBlock.user_demand_allocated, (node_id, demand_priority))`. Its index in the whole LP is the offset of its block plus its position in the block:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.allocation_lp_column)
 ```
 
-**Key concepts:**
-- Used to index flow variables: `problem[:flow][link]`
-- Direction matters: `(A, B) ≠ (B, A)`
-- Stored in graph edge metadata
-
-## JuMP Sparse Arrays
-
-JuMP uses `SparseAxisArray` for multi-dimensional variables:
-
-```julia
-# Example: doubly-indexed variable
-user_demand_allocated[node_id, demand_priority]
-
-# Example: triply-indexed variable
-user_demand_error[node_id, demand_priority, objective_ord]  # objective_ord ∈ (:first, :second)
-```
-
-**Key concepts:**
-- Only creates variables for valid index combinations
-- Filtered by iterating over `DemandPriorityIterator(node_id, p_independent)`, which yields only the demand priorities the node actually has
-- Efficient for sparse problems (not all nodes have all priorities)
+The ranges of the blocks are in `column_axes` and `row_axes`, and the vectors of the LP (`col_lower`, `row_value`, …) are `CVector`s with these axes, so a block can also be read as a whole, like `allocation_model.col_value.flow`.
 
 ## AllocationModel Struct
 
-The main data structure:
+The allocation of one subnetwork: its nodes, its state between allocation timesteps, and its LP. The builder of the LP is the first field, and everything else follows from it as a default of the `@kwdef` struct:
 
-```julia
-@kwdef mutable struct AllocationModel
-    subnetwork_id::Int32
-    node_ids_in_subnetwork::NodeIDsInSubnetwork
-    problem::JuMP.Model  # The JuMP optimization problem
-    # Time since the last time results were written
-    Δt_since_last_record::Float64 = 0.0
-    has_demand_priority::Vector{Bool}
-    # Optimization objectives
-    objectives::Vector{AllocationObjective} = AllocationObjective[]
-    # Forcing volumes (precipitation, drainage, evaporation, infiltration)
-    explicit_positive_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    implicit_negative_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    # Cumulative tracking for output
-    cumulative_supplied_volume::OrderedDict{Tuple{NodeID, NodeID}, Float64} = OrderedDict()
-    sources::OrderedDict{Int32, NodeID} = OrderedDict()
-    secondary_network_demand::OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}} =
-        OrderedDict()
-    # All links with at least one node in this subnetwork
-    flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = Tuple{NodeID, NodeID}[]
-    scaling::ScalingFactors = ScalingFactors()
-    # Current LevelDemand fairness normalization by demand priority
-    level_demand_area_sum::Dict{Int32, Float64} = Dict()
-    level_demand_count::Dict{Int32, Int} = Dict()
-    level_demand_area_scale::Dict{Int32, Float64} = Dict()
-    # The variables to fix before the next objective, and the bounds of the fixed variables
-    variables_to_fix::Vector{Tuple{JuMP.VariableRef, Float64}} =
-        Tuple{JuMP.VariableRef, Float64}[]
-    bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
-        OrderedDict()
-    # The retained objectives with their latest values, and the constraints on these which
-    # are used if the problem can't be solved with variables fixed
-    retained_objectives::Vector{Tuple{JuMP.AffExpr, Float64}} =
-        Tuple{JuMP.AffExpr, Float64}[]
-    objective_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationModel)
+```
+
+`AllocationNetworks` holds the models of all subnetworks, and which of them are the primary network and the secondary networks:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationNetworks)
 ```
 
 :::{.callout-note}
-The allocation timestep `Δt_allocation` is not a field of `AllocationModel`. Because the timestep is [adaptive](/concept/allocation.qmd#sec-adaptive-timestepping), it is passed as a function argument to all functions that need it. `Δt_since_last_record` is unrelated: it accumulates the time since results were last written.
+The allocation timestep `Δt_allocation` is not a field of `AllocationModel`. Because the timestep is [adaptive](/concept/allocation.qmd#sec-adaptive-timestepping), it is passed as a function argument to all functions that need it.
 :::
 
 # Secondary Networks and Primary-Secondary Connections
@@ -1113,7 +843,7 @@ The primary network (subnetwork_id = 1) represents the main water system. It:
 
 - Contains its own demand nodes
 - Connects to secondary networks via Pump or Outlet nodes
-- Treats each secondary network as a single demand node
+- Treats each secondary network as a demand per inlet link and demand priority, the column blocks `secondary_network_*`
 
 ## Secondary Networks
 
@@ -1136,30 +866,21 @@ For each secondary network:
 
 The tie-break removes solver-dependent excess flow from demand collection. It is non-retained because later priorities may legitimately need more inlet flow.
 
-```julia
-function preprocess_demand_collection!(
-    allocation_model::AllocationModel,
-    p_independent::ParametersIndependent,
-)::Nothing
-    (; problem, subnetwork_id) = allocation_model
-    @assert !is_primary_network(subnetwork_id)
-    flow = problem[:flow]
-
-    # The capacity bounds of the primary network connections were set from the current
-    # allocation data, so demands are collected up to the physical capacity. The primary
-    # network allocation will subsequently restrict these links to its result.
-    for link in p_independent.allocation.primary_network_connections[subnetwork_id]
-        flow_variable = flow[link]
-        lower_bound =
-            JuMP.has_lower_bound(flow_variable) ? JuMP.lower_bound(flow_variable) : 0.0
-        JuMP.set_lower_bound(flow_variable, max(0.0, lower_bound))
-    end
-
-    return nothing
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.preprocess_allocation_lp_demand_collection!)
 ```
 
-Note that only the lower bound needs adjusting here: the upper bound already is the physical capacity of the link, set by `update_flow_variable_bounds!`. Since the connecting node is always an allocation controlled Pump or Outlet, that capacity is finite.
+Only the lower bound needs adjusting here: the upper bound already is the physical capacity of the link, set by `update_allocation_lp_flow_bounds!`. Since the connecting node is always an allocation controlled Pump or Outlet, that capacity is finite.
+
+After the last stage of each priority, `optimize_allocation_lp!` writes the flow through the inlets that the priority asks:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.collect_allocation_lp_secondary_network_demand!)
+```
 
 ### Stage 2: Allocation
 
@@ -1167,77 +888,50 @@ Note that only the lower bound needs adjusting here: the upper bound already is 
 
 1. Solve allocation considering:
    - Primary network's own demands
-   - Aggregated demands from secondary networks
-2. Allocated amounts to secondary networks determine their inflow limits
+   - Demands of the secondary networks, set by `set_allocation_lp_secondary_network_demands!`
+2. Allocated amounts to secondary networks determine their inflow
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.set_allocation_lp_secondary_network_demands!)
+```
 
 **In each secondary network:**
 
-1. Set inflow constraint to the allocated amount from primary network
+1. Fix the inflow at the allocated amount from the primary network
 2. Solve allocation to distribute water to internal demands
 
-```julia
-function allocate_flows_to_subnetwork(
-    allocation_models::Vector{AllocationModel},
-    primary_network_connections,
-)::Nothing
-    primary_network = get_primary_network(allocation_models)
-    primary_problem = primary_network.problem
-
-    for secondary_network in get_secondary_networks(allocation_models)
-        # Get allocated flow from primary network
-        for link in primary_network_connections[secondary_network.subnetwork_id]
-            allocated_flow = JuMP.value(primary_problem[:flow][link])
-
-            # Set as capacity for secondary network
-            secondary_problem = secondary_network.problem
-            JuMP.set_upper_bound(
-                secondary_problem[:flow][link],
-                allocated_flow
-            )
-        end
-    end
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.allocate_allocation_lp_flows_to_subnetworks!)
 ```
-
-# Solving from scratch
-
-Every optimization solves the problem from scratch with `optimize_cold!`, without start values or the basis of the previous solve. HiGHS only uses presolve when there is no basis. For large subnetworks presolve removes nearly all rows, because most flows follow from linearized flow-level relations.
-
-Start values make HiGHS construct a basis, which is slow for large subnetworks. Reusing the basis of the previous solve needs fewer iterations and has a lower median solve time, but on large subnetworks some solves take much longer and more of them end in status `Unknown`, so we prefer the more robust solve from scratch.
-
-A solve from scratch can also end in status `Unknown` or a solver error, when its solution just violates the feasibility tolerance after unscaling. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn't reach the optimum is retried, in this order: with slightly relaxed constraints on the previous objectives (if there are any), without presolve (only if it ended infeasible), and with looser feasibility tolerances. The looser tolerances are the last resort, because the next objectives can't reach a bound found with them, so each of those solves then needs a retry as well.
 
 # Output and Communication with Physical Layer
 
 ## Parsing Results
 
-After optimization, results must be extracted and stored. `parse_allocations!` has a dispatcher method plus one method for UserDemand and FlowDemand nodes and one for LevelDemand nodes:
+After optimization, the results are read from the solution of the LP:
 
-```julia
-function parse_allocations!(
-    integrator::DEIntegrator,
-    allocation_model::AllocationModel,
-    Δt_allocation,
-)::Nothing
-    # Dispatches to the UserDemand, FlowDemand and LevelDemand methods
-end
-
-# For UserDemand and FlowDemand
-for node_id in demand_node_ids_subnetwork
-    for demand_priority in DemandPriorityIterator(node_id, p_independent)
-        # Get allocated amount from the optimization result and unscale it
-        allocated = JuMP.value(node_allocated[node_id, demand_priority]) * scaling.flow
-
-        # Store on the node for use by the physical layer
-        node.allocated[node_id.idx, demand_priority_idx] = allocated
-
-        # Store for output in the demand results table
-        push!(record_demand, DemandRecordDatum(...))
-    end
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.read_allocation_lp_results!)
 ```
 
-For LevelDemand nodes there is no allocated flow variable; instead the volume supplied to the Basin over the allocation timestep is derived from the optimized storage change and recorded.
+`parse_allocation_lp_allocations!` has a dispatcher method plus one method for UserDemand and FlowDemand nodes and one for LevelDemand nodes. For UserDemand and FlowDemand:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(
+    Ribasim.parse_allocation_lp_allocations!,
+    (Ribasim.Parameters, Float64, Ribasim.AllocationModel, Ribasim.UserDemand, Nothing),
+)
+```
+
+For LevelDemand nodes there is no allocated flow variable; instead the volume supplied to the Basin over the allocation timestep is derived from the optimized storage change and recorded. `save_allocation_lp_flows!` records the flows of the links and the vertical flows of the Basins, with whether they hit their bounds.
 
 ## Applying Allocation Results
 
@@ -1249,26 +943,12 @@ The allocated flow rates per demand priority are written to `user_demand.allocat
 
 ### Pump, Outlet and TabulatedRatingCurve Control
 
-When a Pump, Outlet or TabulatedRatingCurve has `allocation_controlled` set to `true`:
+When a Pump, Outlet or TabulatedRatingCurve has `allocation_controlled` set to `true`, its flow rate is set to the flow of its inflow link in the allocation:
 
-```julia
-function apply_control_from_allocation!(
-    node::Union{Pump, Outlet, TabulatedRatingCurve},
-    allocation_model::AllocationModel,
-    integrator::DEIntegrator,
-)::Nothing
-    (; problem, scaling) = allocation_model
-    flow = problem[:flow]
-
-    for node_id in controlled_node_ids
-        # Get optimized flow from allocation
-        link = (inflow_id(node_id), outflow_id(node_id))
-        optimized_flow = JuMP.value(flow[link]) * scaling.flow
-
-        # Set as target flow rate in physical layer
-        node.flow_rate[node_id.idx] = optimized_flow
-    end
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.apply_control_from_allocation_lp!)
 ```
 
 The physical layer still applies the usual reduction factors (low storage, level difference, maximum downstream level) to this flow rate, so the realized flow can be lower than the allocated flow rate.
@@ -1276,50 +956,39 @@ For a Pump, Outlet and TabulatedRatingCurve the level based factors are also app
 
 # Handling Infeasibility
 
-When the optimization problem is infeasible, diagnostic tools help identify the cause:
+When an optimization fails and can't be retried with a smaller timestep, `allocation_lp_failure` writes the LP and an analysis of it to the results, and stops the simulation with an error:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.allocation_lp_failure)
+```
 
 ## Infeasibility Analysis
 
-```julia
-function analyze_infeasibility(
-    allocation_model::AllocationModel,
-    t::Float64,
-    config::Config,
-)::JuMP.TerminationStatusCode
-    (; problem) = allocation_model
+For an infeasible LP, `allocation_lp_iis` asks HiGHS for an irreducible infeasible subsystem (IIS): a set of rows and column bounds that contradict each other, which no longer do without any one of them. Each of these is listed with how much it is violated in the solution of the feasibility relaxation of HiGHS, which minimizes the sum of the violations. The list goes to the main log and to `results/allocation_analysis_infeasibility.log`.
 
-    # Find Irreducible Inconsistent Subsystem (IIS)
-    data_infeasibility = MathOptAnalyzer.analyze(
-        MathOptAnalyzer.Infeasibility.Analyzer(),
-        problem;
-        optimizer = get_optimizer(),
-    )
-
-    # Extract conflicting constraints
-    violated_constraints = [...]
-
-    # Try relaxing constraints to identify issues
-    constraint_to_penalty = Dict(
-        constraint => (isempty(JuMP.name(constraint)) ? 1.0 : 0.5)
-        for constraint in violated_constraints
-    )
-    constraint_to_slack = JuMP.relax_with_penalty!(problem, constraint_to_penalty)
-    optimize_cold!(problem)
-
-    # Report which constraints are in conflict
-    for irreducible_infeasible_subset in data_infeasibility.iis
-        constraint_violations = [...]
-        @error "Set of incompatible constraints found" constraint_violations
-    end
-
-    return JuMP.INFEASIBLE
-end
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.allocation_lp_iis)
 ```
 
 **Key concepts:**
+
 - IIS = minimal set of constraints that cannot be satisfied simultaneously
-- Constraint relaxation helps identify which constraints are problematic
-- Named constraints are more informative for debugging
+- The violations of the feasibility relaxation show how much is missing, like the storage that a Basin would need
+- The columns and rows have names, from their blocks and identifiers, see `allocation_lp_names`
+
+## Scaling Analysis
+
+`analyze_allocation_lp_scaling` writes the ranges of the coefficients, costs, bounds and right-hand sides to `results/allocation_analysis_scaling.log`, and reports the matrix coefficients that are too small or too large for HiGHS:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.analyze_allocation_lp_scaling)
+```
 
 ## Common Infeasibility Causes
 
@@ -1329,33 +998,24 @@ end
 
 ## Problem Size
 
-- **Variables**: O(links + basins + demand_nodes × priorities)
-- **Constraints**: O(links + basins + demand_nodes × priorities)
-- **Objectives**: O(priorities)
+- **Columns**: O(links + basins + demand_nodes × priorities)
+- **Rows**: O(links + basins + demand_nodes × priorities)
+- **Stages**: O(priorities)
 
 For a network with 100 nodes, 200 links, 20 demand nodes, and 4 priorities:
-- ~300 variables
-- ~400 constraints
-- 4-8 objectives (depending on objectives configured)
 
-## Solver Performance
+- ~300 columns
+- ~400 rows
+- 4-8 objectives, of one or two stages each
 
-The HiGHS solver is configured for allocation problems:
+The inequalities are row bounds, so they need no columns of their own, and presolve removes most rows of a large subnetwork, see [Solving from scratch](#solving-from-scratch).
 
-```julia
-function get_optimizer()
-    JuMP.optimizer_with_attributes(
-        HiGHS.Optimizer,
-        "log_to_console" => false,
-        "time_limit" => 60.0,
-        "random_seed" => 0,
-        "small_matrix_value" => 1e-12,  # Numerical threshold
-        "simplex_scale_strategy" => 4,  # Max value scaling
-    )
-end
-```
+## Memory
+
+The LP and all buffers are allocated when the model is initialized, so an allocation timestep doesn't allocate memory on the heap, apart from writing the results. This is tested in `core/test/allocation_free_test.jl`, on `optimize_allocation!`.
 
 **Tips for performance:**
+
 - Use scaling to keep values O(1)
 - Minimize number of priorities (each adds objectives)
 - Simplify network topology where possible
@@ -1372,72 +1032,48 @@ By default the allocation timestep $\Delta t_{\text{allocation}}$ within an inte
 ## Inspecting the Problem
 
 ```julia
-# Write problem to file for manual inspection
-write_problem_to_file(problem, config)
+# Write the LP of a subnetwork to a file, with the names of its columns and rows
+Ribasim.write_allocation_lp(allocation_model, "allocation.lp")
 
-# Check variable values
-println(JuMP.value(flow[link]))
-println(JuMP.value(storage_change[basin_id]))
+# The value of a column in the latest solution, in scaled units
+Ribasim.allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link)
 
-# Check constraint values
-println(JuMP.normalized_rhs(constraint))
-println(JuMP.normalized_coefficient(constraint, variable))
+# A whole block of the solution or of the bounds
+allocation_model.col_value.basin_storage_change
+allocation_model.row_lower.user_demand_relative_error_constraint
+
+# A coefficient of the matrix
+Ribasim.get_allocation_lp_coefficient(allocation_model, row, column)
 ```
+
+`pixi run write-allocation-problems` writes the LPs of all test models after their first day to `core/test/data/allocation_problems`, which the tests compare with. A change to the LP shows up there.
 
 ## Common Issues
 
 ### Variables at Bounds
 
-```julia
-function get_bounds_hit(model::AllocationModel, variable::JuMP.VariableRef)::Tuple{Bool, Bool}
-    # The bounds from the allocation data, not those of a fixed variable
-    lower, upper = get(() -> variable_bounds(variable), model.bounds_before_fixing, variable)
-    value = JuMP.value(variable)
-    return isfinite(lower) && value ≤ lower, isfinite(upper) && value ≥ upper
-end
+The results have for every flow whether it hit a bound:
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(Ribasim.allocation_lp_bounds_hit)
 ```
 
 If many variables are at bounds, the problem may be under-constrained or infeasible.
 
 ### Numerical Scaling Issues
 
-```julia
-function analyze_scaling(
-    allocation_model::AllocationModel,
-    t::Float64,
-    config::Config,
-)::Nothing
-    data_numerical = MathOptAnalyzer.analyze(
-        MathOptAnalyzer.Numerical.Analyzer(),
-        problem;
-        threshold_small = 1e-12,
-        threshold_large = 1e6,
-    )
-
-    # Check for poorly scaled coefficients
-    for data in data_numerical.matrix_small
-        @error "Too small coefficient" data.coefficient
-    end
-
-    for data in data_numerical.matrix_large
-        @error "Too large coefficient" data.coefficient
-    end
-end
-```
+See [Scaling Analysis](#scaling-analysis). Coefficients that are much smaller or larger than the others can make HiGHS end in status `Unknown`, or report a feasible problem as infeasible.
 
 # Summary
 
 This technical reference provides the link between mathematical formulation and code implementation:
 
-1. **Two-phase approach**: Structure defined at initialization with placeholders, values updated before each optimization
-2. **Physical layer integration**: Linearization of basin profiles and connector nodes around current state
-3. **Decision variables**: Flows, storage changes, allocated amounts, errors
-4. **Flow capacity bounds**: Derived before each optimization from the physical node properties and the reachable Basin levels
-5. **Constraints**: Flow conservation, volume conservation, demand relationships, linearized physics
-6. **Objectives**: Lexicographic goal programming for demands, fairness, route priorities
-7. **Scaling**: Improves numerical stability by keeping values O(1)
-8. **Data structures**: NodeID-based indexing, sparse JuMP arrays, link tuples
-9. **Primary-secondary networks**: Two-stage allocation process
-
-For user-facing documentation, see [Allocation Concept](/concept/allocation.qmd).
-For implementation code, see `core/src/allocation_init.jl`, `core/src/allocation_optim.jl`, `core/src/allocation_util.jl`, and `core/src/validation.jl`.
+1. **A static LP**: the columns, rows and entries are set up once, as blocks of a sparse matrix whose pattern is the union over everything that can happen
+2. **Values per timestep**: `set_allocation_lp_values!` writes the state of the physical layer into the coefficients and bounds, without allocating memory
+3. **Linearization**: Nonlinear physical relationships approximated for the LP
+4. **Lexicographic optimization**: objectives in order, each handed over to the next by fixing columns and rows at their bounds
+5. **Hierarchical networks**: Primary-secondary network structure with demand collection
+6. **Scaling**: Numerical conditioning for solver stability
+7. **Diagnostics**: the IIS and the scaling of a failed LP, written to the results
