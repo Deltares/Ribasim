@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- Python: Avoid the `Pandas4Warning`s of pandas 3.1, for calls that pandas 4 removes. [#3563](https://github.com/Deltares/Ribasim/pull/3563)
+
 ## [v2026.2.0] - 2026-12-04
 
 Most of the major improvements since v2026.1.2 were introduced in [v2026.2.0-rc1](#v2026.2.0-rc1---2026-11-11), including flow division at Junctions, multithreaded and faster large-model simulations, the `NordsieckBDF` solver, incremental and compressed NetCDF output, implicit tracer transport, and `allocation.intervention_interval`, so be sure to read those release notes as well when upgrading from v2026.1.
