@@ -16,13 +16,13 @@
     """
     A source of 10 supplies a senior user which wants 6, a junior user which wants 8, and what is
     left goes unused, up to `unused_upper`. `stages` holds `(user, cost, retain)`, or `(user => cost pairs, retain)` for a stage with
-    more than one user, where a user is `:senior`, `:junior` or `:unused`. Returns the LP, its columns of the users, and an allocation
-    model to pass on.
+    more than one user, where a user is `:senior`, `:junior` or `:unused`. Returns the allocation model with this LP, and its columns of the
+    users.
     """
     function senior_junior_lp(stages; unused_upper = Inf)
         users = (:senior, :junior, :unused)
         links = [(Ribasim.NodeID(:Basin, i, i), Ribasim.NodeID(:Pump, 10 + i, i)) for i in 1:3]
-        builder = Ribasim.AllocationLPBuilder()
+        builder = Ribasim.AllocationLPBuilder(; subnetwork_id = Int32(1))
         Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, links)
         Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, links[1:1])
         for link in links
@@ -40,32 +40,24 @@
                 retain,
             )
         end
-        lp = Ribasim.AllocationLP(builder)
+        lp = Ribasim.AllocationModel(; builder)
         row = Ribasim.allocation_lp_row(lp, Ribasim.AllocationLPRow.junction_outflow, links[1])
         lp.row_lower[row] = 10.0
         lp.row_upper[row] = 10.0
         columns = [Ribasim.allocation_lp_column(lp, Ribasim.AllocationLPColumn.flow, link) for link in links]
         lp.col_lower[columns] .= 0.0
         lp.col_upper[columns] .= (6.0, 8.0, unused_upper)
-
-        allocation_model = Ribasim.AllocationModel(;
-            subnetwork_id = Int32(1),
-            node_ids_in_subnetwork = Ribasim.NodeIDsInSubnetwork(
-                (Ribasim.NodeID[] for _ in 1:14)...
-            ),
-            has_demand_priority = Bool[],
-        )
-        return lp, columns, allocation_model
+        return lp, columns
     end
 
     export linearize_allocation!, senior_junior_lp
 end
 
 @testitem "Allocation LP has an empty block for what a subnetwork doesn't have" begin
-    using Ribasim: AllocationLP, AllocationLPBuilder, ALLOCATION_LP_COLUMN_NAMES, ALLOCATION_LP_ROW_NAMES
+    using Ribasim: AllocationModel, AllocationLPBuilder, ALLOCATION_LP_COLUMN_NAMES, ALLOCATION_LP_ROW_NAMES
 
     # An LP without entries has all blocks, which are empty, so its type doesn't depend on the model
-    lp = AllocationLP(AllocationLPBuilder())
+    lp = AllocationModel(; builder = AllocationLPBuilder())
     @test size(lp.A) == (0, 0)
     @test propertynames(lp.column_axes) == ALLOCATION_LP_COLUMN_NAMES
     @test propertynames(lp.row_axes) == ALLOCATION_LP_ROW_NAMES
@@ -73,13 +65,20 @@ end
 
     # A duplicate entry would be summed by `sparse`, which would silently change the pattern
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
-    builder = AllocationLPBuilder()
-    Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
-    Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
-    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
-    @test AllocationLP(builder).A.nzval == [1.0]
-    Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
-    @test_throws ErrorException AllocationLP(builder)
+    function builder_with_entries(n_entries)
+        builder = AllocationLPBuilder()
+        Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
+        Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
+        for _ in 1:n_entries
+            Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
+        end
+        return builder
+    end
+    builder = builder_with_entries(1)
+    @test AllocationModel(; builder).A.nzval == [1.0]
+    # The assembly empties the entries, which are in the matrix now
+    @test isempty(builder.entries)
+    @test_throws ErrorException AllocationModel(; builder = builder_with_entries(2))
 
     # An identifier can only be added once to a block, and an entry needs its row and column
     @test_throws ErrorException Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
@@ -89,7 +88,7 @@ end
 end
 
 @testitem "Allocation LP solves a small problem with HiGHS" begin
-    using Ribasim: AllocationLP, AllocationLPBuilder, solve_allocation_lp!, allocation_lp_is_optimal
+    using Ribasim: AllocationModel, AllocationLPBuilder, solve_allocation_lp!, allocation_lp_is_optimal
 
     # min x subject to x = 3
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
@@ -97,7 +96,7 @@ end
     Ribasim.add_allocation_lp_columns!(builder, Ribasim.AllocationLPColumn.flow, [link])
     Ribasim.add_allocation_lp_rows!(builder, Ribasim.AllocationLPRow.junction_outflow, [link])
     Ribasim.add_allocation_lp_entry!(builder, (Ribasim.AllocationLPRow.junction_outflow, link), (Ribasim.AllocationLPColumn.flow, link), 1.0)
-    lp = AllocationLP(builder)
+    lp = AllocationModel(; builder)
     lp.row_lower .= 3.0
     lp.row_upper .= 3.0
     lp.col_cost .= 1.0
@@ -125,7 +124,7 @@ end
 @testitem "Allocation LP stages are handed over by fixing columns" setup = [AllocationLPTestUtils] begin
     using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_fixed_columns!
 
-    lp, (senior, junior, unused), allocation_model = AllocationLPTestUtils.senior_junior_lp(
+    lp, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
         [
             # Not retained, so the next stage can take the water back from the junior user
             (:junior, -1.0, false),
@@ -133,7 +132,7 @@ end
             (:junior, -1.0, true),
         ]
     )
-    status, failed_stage = optimize_allocation_lp!(lp, allocation_model)
+    status, failed_stage = optimize_allocation_lp!(lp)
     @test allocation_lp_is_optimal(status)
     @test failed_stage == 0
     @test lp.col_value[senior] ≈ 6
@@ -155,7 +154,7 @@ end
 @testitem "Allocation LP stages are constrained if fixing columns leaves no solution" setup = [AllocationLPTestUtils] begin
     using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_stages!
 
-    lp, (senior, junior, unused), allocation_model = AllocationLPTestUtils.senior_junior_lp(
+    lp, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
         [(:senior, -1.0, true), (:junior, -1.0, true), (:unused, -1.0, true)];
         unused_upper = 100.0,
     )
@@ -167,7 +166,7 @@ end
     push!(lp.columns_to_fix, (unused, 20.0))
 
     status = @test_logs (:info, r"constraining them instead") match_mode = :any begin
-        first(optimize_allocation_lp!(lp, allocation_model, 2:3))
+        first(optimize_allocation_lp!(lp, 2:3))
     end
     @test allocation_lp_is_optimal(status)
 
@@ -203,14 +202,14 @@ end
 
     # The LP is set up once, with the Pump not controlled by allocation
     @test !p_independent.pump.allocation_controlled[pump_id.idx]
-    lp = Ribasim.AllocationLP(allocation_model, p_independent)
+    lp = Ribasim.AllocationModel(allocation_model.subnetwork_id, p_independent)
     pattern = (copy(lp.a_start0), copy(lp.a_index0))
 
     for controlled in (true, false)
         p_independent.pump.allocation_controlled[pump_id.idx] = controlled
         linearization = AllocationLPTestUtils.linearize_allocation!(p, u, t, Δt)
         Ribasim.release_allocation_lp_stages!(lp)
-        Ribasim.set_allocation_lp_values!(lp, allocation_model, p, t, Δt, linearization, t)
+        Ribasim.set_allocation_lp_values!(lp, p, t, Δt, linearization, t)
 
         # The law row of the Pump is free with control by allocation, its flow change rows without
         law_row = allocation_lp_row(lp, AllocationLPRow.pump_constraint, pump_id)
@@ -220,10 +219,10 @@ end
 
         # The optimal value of every retained stage equals the one of an LP set up with this
         # control state from the start
-        fresh_lp = Ribasim.AllocationLP(allocation_model, p_independent)
-        Ribasim.set_allocation_lp_values!(fresh_lp, allocation_model, p, t, Δt, linearization, t)
+        fresh_lp = Ribasim.AllocationModel(allocation_model.subnetwork_id, p_independent)
+        Ribasim.set_allocation_lp_values!(fresh_lp, p, t, Δt, linearization, t)
         stage_values = map((lp, fresh_lp)) do lp
-            status, _ = Ribasim.optimize_allocation_lp!(lp, allocation_model)
+            status, _ = Ribasim.optimize_allocation_lp!(lp)
             @test Ribasim.allocation_lp_is_optimal(status)
             [lp.stage_values[stage_idx] for stage_idx in lp.retained_stages]
         end
@@ -248,9 +247,9 @@ end
     model = Ribasim.Model(config)
     BMI.update(model)
     (; p_independent) = model.integrator.p
-    allocation_lps = p_independent.allocation.lps[]
-    lp = only(allocation_lps.lps)
-    (; subnetwork_id) = only(allocation_lps.allocation_models)
+    networks = p_independent.allocation.networks[]
+    lp = only(networks.allocation_models)
+    (; subnetwork_id) = only(networks.allocation_models)
 
     # The FlowBoundary takes more out of Basin #2 than it holds, and the Pump can't reverse
     Ribasim.release_allocation_lp_stages!(lp)
@@ -261,7 +260,7 @@ end
     @test status == HiGHS.kHighsModelStatusInfeasible
 
     fail(; can_retry) = Ribasim.allocation_lp_failure(
-        allocation_lps, subnetwork_id, 1, status, config, 0.0; can_retry
+        networks, subnetwork_id, 1, status, config, 0.0; can_retry
     )
     @test_throws AllocationFailure fail(; can_retry = true)
 
@@ -295,7 +294,7 @@ end
     # demand of 0.1 that is within the tolerance of 1e-7 times the optimal value of 6, so the
     # junior user is not fixed and gets its demand. With a demand of 8 it is fixed.
     for (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
-        lp, (senior, junior, unused), allocation_model = AllocationLPTestUtils.senior_junior_lp(
+        lp, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
             [
                 ([:senior => -1.0, :junior => 1.0e-6], true),
                 ([:junior => -1.0], true),
@@ -303,7 +302,7 @@ end
         )
         lp.col_upper[junior] = junior_demand
 
-        status, _ = Ribasim.optimize_allocation_lp!(lp, allocation_model)
+        status, _ = Ribasim.optimize_allocation_lp!(lp)
         @test Ribasim.allocation_lp_is_optimal(status)
         @test lp.col_value[senior] ≈ 6
         @test lp.col_value[junior] ≈ junior_allocated atol = 1.0e-9

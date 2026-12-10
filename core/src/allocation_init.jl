@@ -62,14 +62,10 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
     has_demand_priority =
         has_demand_priority_subnetwork(p_independent, node_ids_in_subnetwork)
 
-    # The demand of a secondary network from the primary network, per inlet and demand priority
-    secondary_network_demand = OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}}()
-    if !is_primary_network(subnetwork_id)
-        n_priorities = length(allocation.demand_priorities_all)
-        for link in allocation.primary_network_connections[subnetwork_id]
-            secondary_network_demand[link] = zeros(n_priorities)
-        end
-    end
+    # The links through which a secondary network gets water from the primary network
+    secondary_network_inlets = get(
+        allocation.primary_network_connections, subnetwork_id, Tuple{NodeID, NodeID}[]
+    )
 
     # The flow links with a node in the subnetwork, sorted for a deterministic LP
     node_ids_subnetwork = graph[].node_ids[subnetwork_id]
@@ -82,70 +78,29 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
         end
     end
 
-    # The forcing volumes of the Basins over the coming allocation timestep
-    (; basin_ids_subnetwork, user_demand_ids_subnetwork, flow_demand_ids_subnetwork) =
-        node_ids_in_subnetwork
-    explicit_positive_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
-    implicit_negative_forcing_volume = OrderedDict(basin_ids_subnetwork .=> 0.0)
+    # The volume supplied to a UserDemand per inflow link, and the link of each node with a
+    # FlowDemand of which the flow counts as supplied
+    (; inflow_links) = p_independent.user_demand
+    (; inflow_link) = p_independent.flow_demand
+    flow_demand_inflow_links = [
+        inflow_link[something(get_external_demand_id(p_independent, node_id)).idx].link for
+            node_id in node_ids_in_subnetwork.node_ids_subnetwork_with_flow_demand
+    ]
+    user_demand_supplied_volume = [
+        zeros(length(inflow_links[node_id.idx])) for
+            node_id in node_ids_in_subnetwork.user_demand_ids_subnetwork
+    ]
 
-    # The links for which the supplied volume is required for the output
-    (; user_demand, flow_demand) = p_independent
-    cumulative_supplied_volume = OrderedDict{Tuple{NodeID, NodeID}, Float64}()
-    for node_id in user_demand_ids_subnetwork, link_metadata in user_demand.inflow_links[node_id.idx]
-        cumulative_supplied_volume[link_metadata.link] = 0.0
-    end
-    for node_id in flow_demand_ids_subnetwork
-        cumulative_supplied_volume[flow_demand.inflow_link[node_id.idx].link] = 0.0
-    end
-
+    builder = AllocationLPBuilder(; subnetwork_id, node_ids_in_subnetwork, flow_links_subnetwork)
+    build_allocation_lp!(builder, p_independent)
     return AllocationModel(;
-        subnetwork_id,
-        node_ids_in_subnetwork,
+        builder,
         scaling,
         has_demand_priority,
-        explicit_positive_forcing_volume,
-        implicit_negative_forcing_volume,
-        cumulative_supplied_volume,
-        secondary_network_demand,
-        flow_links_subnetwork,
+        user_demand_supplied_volume,
+        flow_demand_inflow_links,
+        secondary_network_inlets,
     )
-end
-
-"""
-A stage of the lexicographic optimization while the LP is set up, see `AllocationLPStage`. Columns
-and entries are stored as the indices of their blocks and the positions in them, like the entries
-of `AllocationLPBuilder`.
-"""
-@kwdef struct AllocationLPBuilderStage
-    type::AllocationObjectiveType.T
-    demand_priority::Int32 = 0
-    demand_priority_idx::Int = 0
-    retain::Bool = true
-    last_of_objective::Bool = true
-    cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
-    # (column block, position) of the columns with a cost
-    columns::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
-    coefficients::Vector{Float64} = Float64[]
-    # (row block, position, column block, position) of the entry each cost follows, if not static
-    sources::Vector{NTuple{4, Int}} = NTuple{4, Int}[]
-end
-
-"""
-Collects the identifiers of the columns and rows of each block, and the entries of the matrix,
-while the LP is being set up. The position of an identifier in its block is stored when it is
-added, so an entry is stored as the indices of its row block and column block and the positions
-in them. These become row and column indices when the sizes of all blocks are known.
-"""
-@kwdef struct AllocationLPBuilder
-    column_keys::AllocationLPKeys = allocation_lp_keys(length(ALLOCATION_LP_COLUMN_NAMES))
-    row_keys::AllocationLPKeys = allocation_lp_keys(length(ALLOCATION_LP_ROW_NAMES))
-    column_position::AllocationLPPositions =
-        allocation_lp_positions(length(ALLOCATION_LP_COLUMN_NAMES))
-    row_position::AllocationLPPositions = allocation_lp_positions(length(ALLOCATION_LP_ROW_NAMES))
-    # (row block, position in row block, column block, position in column block, value)
-    entries::Vector{Tuple{Int, Int, Int, Int, Float64}} =
-        Tuple{Int, Int, Int, Int, Float64}[]
-    stages::Vector{AllocationLPBuilderStage} = AllocationLPBuilderStage[]
 end
 
 function add_allocation_lp_keys!(
@@ -226,8 +181,8 @@ end
 
 """
 Add a stage of the lexicographic optimization, with the cost of each column in `terms`, a
-vector of `column => cost`. If the costs are not static, `sources` holds the `(row, column)` of
-the entry of the matrix that each cost follows, see `AllocationLPCostSource`. A retained stage
+vector of `column => cost`. If the costs are not static, `sources` holds the column of the first
+error of the demand that each cost follows, see `AllocationLPCostSource`. A retained stage
 gets a row `objective_constraint`, with an entry for each column of the stage.
 """
 function add_allocation_lp_stage!(
@@ -250,10 +205,7 @@ function add_allocation_lp_stage!(
         cost_source,
         columns = Tuple{Int, Int}[allocation_lp_position(builder, column) for (column, _) in terms],
         coefficients = Float64[cost for (_, cost) in terms],
-        sources = NTuple{4, Int}[
-            (allocation_lp_position(builder, row)..., allocation_lp_position(builder, column)...)
-                for (row, column) in sources
-        ],
+        sources = Tuple{Int, Int}[allocation_lp_position(builder, column) for column in sources],
     )
     push!(builder.stages, stage)
 
@@ -269,23 +221,23 @@ function add_allocation_lp_stage!(
 end
 
 "The identifiers of a block of columns"
-allocation_lp_keys(lp::AllocationLP, block::AllocationLPColumn.T)::Vector{AllocationLPKey} =
-    lp.column_keys[allocation_lp_block_index(block)]
+allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPColumn.T)::Vector{AllocationLPKey} =
+    allocation_model.column_keys[allocation_lp_block_index(block)]
 
 "The identifiers of a block of rows"
-allocation_lp_keys(lp::AllocationLP, block::AllocationLPRow.T)::Vector{AllocationLPKey} =
-    lp.row_keys[allocation_lp_block_index(block)]
+allocation_lp_keys(allocation_model::AllocationModel, block::AllocationLPRow.T)::Vector{AllocationLPKey} =
+    allocation_model.row_keys[allocation_lp_block_index(block)]
 
 "The index of a column in the whole LP"
-function allocation_lp_column(lp::AllocationLP, block::AllocationLPColumn.T, key)::Int
+function allocation_lp_column(allocation_model::AllocationModel, block::AllocationLPColumn.T, key)::Int
     i = allocation_lp_block_index(block)
-    return first(lp.column_axes[i]) - 1 + lp.column_position[i][AllocationLPKey(key)]
+    return first(allocation_model.column_axes[i]) - 1 + allocation_model.column_position[i][AllocationLPKey(key)]
 end
 
 "The index of a row in the whole LP"
-function allocation_lp_row(lp::AllocationLP, block::AllocationLPRow.T, key)::Int
+function allocation_lp_row(allocation_model::AllocationModel, block::AllocationLPRow.T, key)::Int
     i = allocation_lp_block_index(block)
-    return first(lp.row_axes[i]) - 1 + lp.row_position[i][AllocationLPKey(key)]
+    return first(allocation_model.row_axes[i]) - 1 + allocation_model.row_position[i][AllocationLPKey(key)]
 end
 
 "The number of columns or rows before each block"
@@ -308,8 +260,11 @@ function allocation_lp_axes(::Type{NT}, block_keys::AllocationLPKeys)::NT where 
     )
 end
 
-"The sparse matrix of the entries of the builder"
-function allocation_lp_matrix(builder::AllocationLPBuilder)::SparseMatrixCSC{Float64, HiGHS.HighsInt}
+"""
+The sparse matrix of the entries of the builder. The entries are only needed until the matrix
+exists, so they are emptied, since the builder stays in the allocation model.
+"""
+function allocation_lp_matrix!(builder::AllocationLPBuilder)::SparseMatrixCSC{Float64, HiGHS.HighsInt}
     (; column_keys, row_keys, entries) = builder
     column_offsets = allocation_lp_offsets(column_keys)
     row_offsets = allocation_lp_offsets(row_keys)
@@ -327,20 +282,17 @@ function allocation_lp_matrix(builder::AllocationLPBuilder)::SparseMatrixCSC{Flo
 
     # `sparse` keeps explicit zeros, the entries that are only set later. It would sum an entry
     # which is defined twice, which would silently change the LP.
-    return sparse(
+    A = sparse(
         I, J, V, sum(length, row_keys), sum(length, column_keys), allocation_lp_duplicate_entry
     )
+    # The entries are in `A` now, and the builder stays in the allocation model
+    empty!(entries)
+    sizehint!(entries, 0)
+    return A
 end
 
 allocation_lp_duplicate_entry(_, _) =
     error("The allocation LP has an entry which is defined more than once.")
-
-function AllocationLP(builder::AllocationLPBuilder)::AllocationLP
-    (; column_keys, row_keys, column_position, row_position) = builder
-    A = allocation_lp_matrix(builder)
-    stages = allocation_lp_stages(builder, A)
-    return AllocationLP(; A, column_keys, row_keys, column_position, row_position, stages)
-end
 
 "The stages of the builder, with the indices of their columns, rows and entries in the LP"
 function allocation_lp_stages(
@@ -360,10 +312,7 @@ function allocation_lp_stages(
         else
             0
         end
-        source_slots = Int[
-            allocation_lp_slot(A, row_offsets[r] + i, column_offsets[c] + j) for
-                (r, i, c, j) in stage.sources
-        ]
+        source_columns = Int[column_offsets[block] + position for (block, position) in stage.sources]
         row_slots = stage.retain ? Int[allocation_lp_slot(A, row, c) for c in columns] : Int[]
         # The other fields carry over from the stage of the builder
         shared = Base.structdiff(getproperties(stage), NamedTuple{(:columns, :coefficients, :sources)})
@@ -373,7 +322,7 @@ function allocation_lp_stages(
                 shared...,
                 columns,
                 coefficients = copy(stage.coefficients),
-                source_slots,
+                source_columns,
                 row,
                 row_slots,
             ),
@@ -425,14 +374,13 @@ function allocation_lp_static_col_upper(column_axes)::AllocationLPColumnVector{F
 end
 
 """
-Build the LP of a subnetwork, see `AllocationLP`.
+Add the columns, rows, entries and stages of the LP of the subnetwork of the builder.
 """
-function AllocationLP(
-        allocation_model::AllocationModel,
+function build_allocation_lp!(
+        builder::AllocationLPBuilder,
         p_independent::ParametersIndependent,
-    )::AllocationLP
-    builder = AllocationLPBuilder()
-    args = (builder, allocation_model, p_independent)
+    )::Nothing
+    args = (builder, p_independent)
     add_allocation_lp_basin!(args...)
     add_allocation_lp_conservation!(args...)
     add_allocation_lp_connectors!(args...)
@@ -444,7 +392,7 @@ function AllocationLP(
     add_allocation_lp_demand_objectives!(args...)
     add_allocation_lp_flow_change!(args...)
     add_allocation_lp_objectives!(args...)
-    return AllocationLP(builder)
+    return nothing
 end
 
 """
@@ -506,10 +454,9 @@ const ALLOCATION_LP_FLOW_DEMAND_BLOCKS = (
 
 function add_allocation_lp_basin!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         ::ParametersIndependent,
     )::Nothing
-    (; flow_links_subnetwork, node_ids_in_subnetwork) = allocation_model
+    (; flow_links_subnetwork, node_ids_in_subnetwork) = builder
     (; basin_ids_subnetwork) = node_ids_in_subnetwork
     add_allocation_lp_columns!(builder, AllocationLPColumn.basin_storage_change, basin_ids_subnetwork)
     add_allocation_lp_columns!(builder, AllocationLPColumn.low_storage_factor, basin_ids_subnetwork)
@@ -522,10 +469,9 @@ Flow conservation of the conservative nodes, and the water balance of the Basins
 """
 function add_allocation_lp_conservation!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; subnetwork_id, node_ids_in_subnetwork) = allocation_model
+    (; subnetwork_id, node_ids_in_subnetwork) = builder
     (; basin_ids_subnetwork) = node_ids_in_subnetwork
     (; graph, pump, outlet, linear_resistance, manning_resistance, tabulated_rating_curve, basin) =
         p_independent
@@ -667,10 +613,9 @@ capacity bound. The rows of the state that doesn't hold are free, see
 """
 function add_allocation_lp_connectors!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; node_ids_in_subnetwork) = allocation_model
+    (; node_ids_in_subnetwork) = builder
     (; pump, outlet, linear_resistance, manning_resistance, tabulated_rating_curve) =
         p_independent
     (;
@@ -731,10 +676,9 @@ abstraction by the UserDemand node.
 """
 function add_allocation_lp_junction!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; junction_ids_subnetwork) = allocation_model.node_ids_in_subnetwork
+    (; junction_ids_subnetwork) = builder.node_ids_in_subnetwork
     (; junction) = p_independent
     (; inflow_links, outflow_links, user_demand_id) = junction
 
@@ -799,10 +743,9 @@ end
 
 function add_allocation_lp_user_demand!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; user_demand_ids_subnetwork) = allocation_model.node_ids_in_subnetwork
+    (; user_demand_ids_subnetwork) = builder.node_ids_in_subnetwork
     (; inflow_links, outflow_link) = p_independent.user_demand
 
     keys = allocation_lp_demand_keys(user_demand_ids_subnetwork, p_independent)
@@ -866,10 +809,9 @@ end
 
 function add_allocation_lp_flow_demand!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; node_ids_subnetwork_with_flow_demand) = allocation_model.node_ids_in_subnetwork
+    (; node_ids_subnetwork_with_flow_demand) = builder.node_ids_in_subnetwork
     (; graph) = p_independent
 
     keys = allocation_lp_demand_keys(node_ids_subnetwork_with_flow_demand, p_independent)
@@ -909,10 +851,9 @@ end
 
 function add_allocation_lp_level_demand!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; basin_ids_subnetwork_with_level_demand) = allocation_model.node_ids_in_subnetwork
+    (; basin_ids_subnetwork_with_level_demand) = builder.node_ids_in_subnetwork
 
     keys = allocation_lp_demand_keys(basin_ids_subnetwork_with_level_demand, p_independent)
     # error - slack ± ΔS = ..., with the sign of ΔS positive for the lower storage
@@ -936,11 +877,10 @@ end
 
 function add_allocation_lp_secondary_network_demand!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
     (; allocation) = p_independent
-    is_primary_network(allocation_model.subnetwork_id) || return nothing
+    is_primary_network(builder.subnetwork_id) || return nothing
 
     connecting_links = reduce(
         vcat,
@@ -984,10 +924,6 @@ end
 "A column of a stage with its cost, see `add_allocation_lp_stage!`"
 const AllocationLPTerm = Pair{Tuple{AllocationLPColumn.T, AllocationLPKey}, Float64}
 
-"The row and column of the entry of the matrix that a cost follows, see `add_allocation_lp_stage!`"
-const AllocationLPEntrySource =
-    Tuple{Tuple{AllocationLPRow.T, AllocationLPKey}, Tuple{AllocationLPColumn.T, AllocationLPKey}}
-
 "The first errors of the demands in flow units: UserDemand, FlowDemand and secondary networks"
 const ALLOCATION_LP_FLOW_ERROR_BLOCKS =
     (AllocationLPColumn.user_demand_error_first, AllocationLPColumn.flow_demand_error_first, AllocationLPColumn.secondary_network_error_first)
@@ -1029,11 +965,10 @@ the average.
 """
 function add_allocation_lp_demand_objectives!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
     (; demand_priorities_all) = p_independent.allocation
-    (; basin_ids_subnetwork_with_level_demand) = allocation_model.node_ids_in_subnetwork
+    (; basin_ids_subnetwork_with_level_demand) = builder.node_ids_in_subnetwork
 
     priorities_flow_unit, priorities_storage_unit =
         allocation_lp_priority_units(builder, demand_priorities_all)
@@ -1043,7 +978,8 @@ function add_allocation_lp_demand_objectives!(
     add_allocation_lp_rows!(builder, AllocationLPRow.average_flow_unit_error_constraint, priorities_flow_unit)
     for demand_priority in priorities_flow_unit
         row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
-        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.average_flow_unit_error, demand_priority))
+        # average - Σ normalized demand × error_first = 0, see `normalize_allocation_lp_flow_demand!`
+        add_allocation_lp_entry!(builder, row, (AllocationLPColumn.average_flow_unit_error, demand_priority), 1.0)
         for block in flow_error_blocks, key in allocation_lp_keys(builder, block)
             key.demand_priority == demand_priority &&
                 add_allocation_lp_entry!(builder, row, (block, key), -1.0)
@@ -1112,11 +1048,10 @@ free for a node that is not controlled by allocation, see `set_allocation_lp_con
 """
 function add_allocation_lp_flow_change!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
     (; pump_ids_subnetwork, outlet_ids_subnetwork, tabulated_rating_curve_ids_subnetwork) =
-        allocation_model.node_ids_in_subnetwork
+        builder.node_ids_in_subnetwork
     (; graph) = p_independent
     node_ids =
         vcat(pump_ids_subnetwork, outlet_ids_subnetwork, tabulated_rating_curve_ids_subnetwork)
@@ -1143,10 +1078,9 @@ priority, the route priorities and the flow change.
 """
 function add_allocation_lp_objectives!(
         builder::AllocationLPBuilder,
-        allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
-    (; subnetwork_id) = allocation_model
+    (; subnetwork_id) = builder
     (; graph, allocation) = p_independent
     (; demand_priorities_all, primary_network_connections) = allocation
 
@@ -1221,9 +1155,8 @@ end
 
 """
 The stages of a priority with demands in flow units. The first maximizes what is allocated, with
-the demand of each error normalized by the total demand as weight, which is minus its entry in
-the row of the average error. The second distributes it fairly, counting the errors of nonzero
-demands only, for which the entry of the demand in the row of the relative error is nonzero.
+the demand of each error normalized by the total demand as weight. The second distributes it
+fairly, counting the errors of nonzero demands only.
 """
 function add_allocation_lp_flow_demand_stages!(
         builder::AllocationLPBuilder,
@@ -1231,17 +1164,15 @@ function add_allocation_lp_flow_demand_stages!(
         has_inlet_stage::Bool,
         stage_kwargs::NamedTuple,
     )::Nothing
-    first_terms, first_sources = AllocationLPTerm[], AllocationLPEntrySource[]
-    second_terms, second_sources = AllocationLPTerm[], AllocationLPEntrySource[]
-    average_row =
-        (AllocationLPRow.average_flow_unit_error_constraint, AllocationLPKey(demand_priority))
+    first_terms, second_terms = AllocationLPTerm[], AllocationLPTerm[]
+    # The costs of both stages follow the demand of the first error
+    sources = Tuple{AllocationLPColumn.T, AllocationLPKey}[]
     for blocks in ALLOCATION_LP_FLOW_DEMAND_BLOCKS
         for key in allocation_lp_keys(builder, blocks.error_first)
             key.demand_priority == demand_priority || continue
             push!(first_terms, (blocks.error_first, key) => 0.0)
-            push!(first_sources, (average_row, (blocks.error_first, key)))
             push!(second_terms, (blocks.error_second, key) => 0.0)
-            push!(second_sources, ((blocks.relative_error_constraint, key), (blocks.error_first, key)))
+            push!(sources, (blocks.error_first, key))
         end
     end
 
@@ -1250,8 +1181,8 @@ function add_allocation_lp_flow_demand_stages!(
         builder;
         type,
         terms = first_terms,
-        cost_source = AllocationLPCostSource.minus_entry,
-        sources = first_sources,
+        cost_source = AllocationLPCostSource.normalized_demand,
+        sources,
         last_of_objective = false,
         stage_kwargs...,
     )
@@ -1259,8 +1190,8 @@ function add_allocation_lp_flow_demand_stages!(
         builder;
         type,
         terms = second_terms,
-        cost_source = AllocationLPCostSource.nonzero_entry,
-        sources = second_sources,
+        cost_source = AllocationLPCostSource.nonzero_demand,
+        sources,
         last_of_objective = !has_inlet_stage,
         stage_kwargs...,
     )
