@@ -293,17 +293,17 @@ allocation_lp_positions(n_blocks::Int)::AllocationLPPositions =
 Where the cost of a column in a stage of the lexicographic optimization comes from:
 
 - `static`: the cost is set when the LP is set up
-- `minus_entry`: minus an entry of the matrix, like the weight of a demand error, which is the
-  normalized demand in the row of the average error
-- `nonzero_entry`: 1 if an entry of the matrix is nonzero and 0 otherwise, like the fairness
-  error of a demand, which only counts if the demand is nonzero
+- `normalized_demand`: the demand in flow units of an error, divided by the total of these demands
+  in its priority, like the weight of the first error of a demand
+- `nonzero_demand`: 1 if the demand in flow units of an error is nonzero and 0 otherwise, like
+  the fairness error of a demand, which only counts if the demand is nonzero
 """
-@enumx AllocationLPCostSource static minus_entry nonzero_entry
+@enumx AllocationLPCostSource static normalized_demand nonzero_demand
 
 """
 A stage of the lexicographic optimization: the cost vector of one objective expression, as the
 columns with a cost and their costs. The costs which are not static are updated per allocation
-step from entries of the matrix, see `update_allocation_lp_stage_costs!`.
+step from the demands in flow units, see `update_allocation_lp_stage_costs!`.
 
 A retained stage may not be made worse by the next ones, which is done by fixing columns at their
 bounds, or as a fallback by switching on its row `objective_constraint`, see `optimize_allocation_lp!`.
@@ -318,8 +318,8 @@ bounds, or as a fallback by switching on its row `objective_constraint`, see `op
     cost_source::AllocationLPCostSource.T = AllocationLPCostSource.static
     columns::Vector{Int}
     coefficients::Vector{Float64}
-    # The index in `nonzeros(A)` of the entry each cost follows, if not static
-    source_slots::Vector{Int} = Int[]
+    # The column of the first error of the demand that each cost follows, if not static
+    source_columns::Vector{Int} = Int[]
     # The row `objective_constraint` of a retained stage, otherwise 0, and the index in
     # `nonzeros(A)` of each column in that row
     row::Int = 0
@@ -341,8 +341,8 @@ of `AllocationLPBuilder`.
     # (column block, position) of the columns with a cost
     columns::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
     coefficients::Vector{Float64} = Float64[]
-    # (row block, position, column block, position) of the entry each cost follows, if not static
-    sources::Vector{NTuple{4, Int}} = NTuple{4, Int}[]
+    # (column block, position) of the first error of the demand that each cost follows, if not static
+    sources::Vector{Tuple{Int, Int}} = Tuple{Int, Int}[]
 end
 
 """
@@ -387,6 +387,11 @@ scaling: The flow and storage scaling factors to make the optimization problem m
 level_demand_area_sum: Per demand priority, the sum of the current areas of the Basins with a LevelDemand
 level_demand_count: Per demand priority, the number of Basins with a LevelDemand
 level_demand_area_scale: Per demand priority, the mean current area of the Basins with a LevelDemand
+user_demand_total: Per UserDemand, the sum of its demands over the demand priorities
+flow_unit_demand_total: Per demand priority, the sum of the demands in flow units (UserDemand, FlowDemand
+    and secondary networks), which normalizes them
+flow_unit_demand: Per column, the demand in flow units of the column of its first error, see
+    `AllocationLPCostSource`
 
 The LP is the sparse matrix `A` and where the blocks of columns and rows are. They follow from the
 `builder`, which keeps the identifiers of the columns and rows. `A` is the source of truth. Only `A.nzval` changes after assembly. HiGHS
@@ -419,6 +424,9 @@ equal. They are two vectors since that is what HiGHS takes.
     level_demand_area_sum::Vector{Float64} = zeros(length(has_demand_priority))
     level_demand_count::Vector{Int} = zeros(Int, length(has_demand_priority))
     level_demand_area_scale::Vector{Float64} = zeros(length(has_demand_priority))
+    user_demand_total::Vector{Float64} =
+        zeros(length(node_ids_in_subnetwork.user_demand_ids_subnetwork))
+    flow_unit_demand_total::Vector{Float64} = zeros(length(has_demand_priority))
     # The LP
     column_keys::AllocationLPKeys = builder.column_keys
     row_keys::AllocationLPKeys = builder.row_keys
@@ -435,6 +443,7 @@ equal. They are two vectors since that is what HiGHS takes.
     row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, -Inf)
     row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, Inf)
     col_cost::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
+    flow_unit_demand::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
     # The solution, see `solve_allocation_lp!`
     col_value::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
     col_dual::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)

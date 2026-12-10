@@ -421,12 +421,12 @@ function set_allocation_lp_secondary_network_demands!(
         demand_priorities_all::Vector{Int32},
     )::Nothing
     (; secondary_network_inlets, secondary_network_demand, has_demand_priority) = secondary_model
+    (; flow_unit_demand, flow_unit_demand_total) = primary_model
     blocks = ALLOCATION_LP_FLOW_DEMAND_BLOCKS[3]
     scale = secondary_model.scaling.flow / primary_model.scaling.flow
 
     for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
         has_demand_priority[demand_priority_idx] || continue
-        average_row = (AllocationLPRow.average_flow_unit_error_constraint, demand_priority)
         for (i, link) in enumerate(secondary_network_inlets)
             key = (link, demand_priority)
             d = secondary_network_demand[i, demand_priority_idx] * scale
@@ -439,11 +439,8 @@ function set_allocation_lp_secondary_network_demands!(
             set_allocation_lp_coefficient!(primary_model, row, (blocks.error_first, key), d)
             set_allocation_lp_rhs!(primary_model, row, d)
 
-            # The definition of the average relative flow unit error
-            set_allocation_lp_coefficient!(primary_model, average_row, (blocks.error_first, key), -d)
-            add_to_allocation_lp_coefficient!(
-                primary_model, average_row, (AllocationLPColumn.average_flow_unit_error, demand_priority), d
-            )
+            flow_unit_demand[allocation_lp_column(primary_model, blocks.error_first, key)] = d
+            flow_unit_demand_total[demand_priority_idx] += d
         end
     end
     return nothing
