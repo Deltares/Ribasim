@@ -195,6 +195,7 @@ function save_allocation_lp_flows!(
         flow_links_subnetwork,
         explicit_positive_forcing_volume,
         implicit_negative_forcing_volume,
+        horizontal_flow_record,
     ) = allocation_model
     (; graph, allocation) = p.p_independent
     (; internal_flow_links, external_flow_links, flow_link_map) = graph[]
@@ -202,10 +203,10 @@ function save_allocation_lp_flows!(
 
     # The links between the primary network and a secondary network are recorded once, by the
     # primary network
-    connections = get(allocation.primary_network_connections, subnetwork_id, Tuple{NodeID, NodeID}[])
+    connections = get(allocation.primary_network_connections, subnetwork_id, ())
 
     # Horizontal flows
-    horizontal_flow_record = OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum}()
+    empty!(horizontal_flow_record)
     for internal_flow_link in flow_links_subnetwork
         !is_primary_network(subnetwork_id) && internal_flow_link in connections && continue
         internal_flow_link_idx = findfirst(x -> x.link == internal_flow_link, internal_flow_links)

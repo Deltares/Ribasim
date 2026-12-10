@@ -421,6 +421,8 @@ equal. They are two vectors since that is what HiGHS takes.
         zeros(length(secondary_network_inlets), length(has_demand_priority))
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = builder.flow_links_subnetwork
     scaling::ScalingFactors = ScalingFactors()
+    # A buffer for the flows that scale a subnetwork without a Basin, see `typical_boundary_flow`
+    boundary_flows::Vector{Float64} = Float64[]
     level_demand_area_sum::Vector{Float64} = zeros(length(has_demand_priority))
     level_demand_count::Vector{Int} = zeros(Int, length(has_demand_priority))
     level_demand_area_scale::Vector{Float64} = zeros(length(has_demand_priority))
@@ -462,6 +464,14 @@ equal. They are two vectors since that is what HiGHS takes.
     constrained_stages::Vector{Int} = Int[]
     columns_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
     bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = Tuple{Int, Float64, Float64}[]
+    # Buffers of `select_allocation_lp_columns_to_fix!`, so that it doesn't allocate
+    cost_changes::Vector{Float64} = Float64[]
+    cost_change_order::Vector{Int} = Int[]
+    sort_scratch::Vector{Int} = Int[]
+    fix_column::Vector{Bool} = Bool[]
+    # The flows per link of the physical layer while they are saved, see `save_allocation_lp_flows!`
+    horizontal_flow_record::OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum} =
+        OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum}()
 end
 
 """
