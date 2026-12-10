@@ -84,8 +84,8 @@ retained stages are switched on instead, for this and all next stages. What was 
 on stays until `release_allocation_lp_stages!`.
 
 During the demand collection of a secondary network, `primary_network_connections` holds its
-inlets, and the flow through them per demand priority is written to
-`allocation_model.secondary_network_demand`.
+inlets, the links from the primary network into it, and the flow through them per demand priority
+is written to `allocation_model.secondary_network_demand`.
 
 Returns the model status of the last solve, and the stage of which the solve failed or 0.
 """
@@ -381,8 +381,9 @@ function release_allocation_lp_stages!(allocation_model::AllocationModel)::Nothi
 end
 
 """
-Write the flow through the inlets of a secondary network that a demand priority asks, which is
-the flow after its stages minus that after the stages of the previous priority.
+Write the flow through the inlets of a secondary network (the links from the primary network into
+it) that a demand priority asks, which is the flow after its stages minus that after the stages of
+the previous priority.
 """
 function collect_allocation_lp_secondary_network_demand!(
         allocation_model::AllocationModel,
@@ -396,7 +397,7 @@ function collect_allocation_lp_secondary_network_demand!(
     for (i, link) in enumerate(primary_network_connections)
         demand_of_previous_priority =
             demand_priority_idx > 1 ? secondary_network_demand[i, demand_priority_idx - 1] : 0.0
-        flow = allocation_model.col_value[allocation_lp_column(allocation_model, AllocationLPColumn.flow, link)]
+        flow = allocation_model.col_value[allocation_lp_column(allocation_model, AllocationLPColumnBlock.flow, link)]
         secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priority
     end
     return nothing
@@ -473,8 +474,8 @@ function optimize_allocation_lps!(
 end
 
 """
-Let the inlets of a secondary network take water from the primary network only, so that its demands
-are collected up to the capacity of the inlets.
+Let the inlets of a secondary network (the links from the primary network into it) take water from
+the primary network only, so that its demands are collected up to the capacity of the inlets.
 """
 function preprocess_allocation_lp_demand_collection!(
         allocation_model::AllocationModel,
@@ -482,7 +483,7 @@ function preprocess_allocation_lp_demand_collection!(
     )::Nothing
     (; subnetwork_id) = allocation_model
     for link in p_independent.allocation.primary_network_connections[subnetwork_id]
-        column = (AllocationLPColumn.flow, link)
+        column = (AllocationLPColumnBlock.flow, link)
         lower, upper = get_allocation_lp_bounds(allocation_model, column)
         set_allocation_lp_bounds!(allocation_model, column, max(0.0, lower), upper)
     end
@@ -525,8 +526,8 @@ function set_allocation_lp_secondary_network_demands!(
 end
 
 """
-Fix the flow through the inlets of each secondary network at what the primary network allocated
-to it.
+Fix the flow through the inlets of each secondary network (the links from the primary network into
+it) at what the primary network allocated to it.
 """
 function allocate_allocation_lp_flows_to_subnetworks!(
         networks::AllocationNetworks,
@@ -539,9 +540,9 @@ function allocate_allocation_lp_flows_to_subnetworks!(
         allocation_model = allocation_models[i]
         scale = primary_model.scaling.flow / allocation_model.scaling.flow
         for link in primary_network_connections[allocation_model.subnetwork_id]
-            column = allocation_lp_column(primary_model, AllocationLPColumn.flow, link)
+            column = allocation_lp_column(primary_model, AllocationLPColumnBlock.flow, link)
             allocated = primary_model.col_value[column] * scale
-            set_allocation_lp_bounds!(allocation_model, (AllocationLPColumn.flow, link), allocated, allocated)
+            set_allocation_lp_bounds!(allocation_model, (AllocationLPColumnBlock.flow, link), allocated, allocated)
         end
     end
     return nothing
