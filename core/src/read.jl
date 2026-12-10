@@ -19,6 +19,7 @@ function initialize_allocation!(
 
     # If no subnetworks are defined, there is no allocation to initialize
     if isempty(subnetwork_ids_)
+        allocation.lps[] = AllocationLPs(p_independent)
         return nothing
     end
 
@@ -40,6 +41,7 @@ function initialize_allocation!(
         )
     end
     allocation_models .= reverse!(allocation_models)
+    allocation.lps[] = AllocationLPs(p_independent)
     return nothing
 end
 
