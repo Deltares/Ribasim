@@ -75,37 +75,27 @@ column (see `AllocationLPKey`) is a node, a link, or one of these with a demand 
     user_demand_allocated  # (UserDemand, priority)
     user_demand_error_first  # (UserDemand, priority)
     user_demand_error_second  # (UserDemand, priority)
-    user_demand_relative_error_slack  # (UserDemand, priority)
-    user_demand_fairness_error_slack  # (UserDemand, priority)
     flow_demand_allocated  # (node with a FlowDemand, priority)
     flow_demand_extra  # node with a FlowDemand
     flow_demand_error_first  # (node with a FlowDemand, priority)
     flow_demand_error_second  # (node with a FlowDemand, priority)
-    flow_demand_relative_error_slack  # (node with a FlowDemand, priority)
-    flow_demand_fairness_error_slack  # (node with a FlowDemand, priority)
     level_demand_error_lower_first  # (Basin with a LevelDemand, priority)
     level_demand_error_lower_second  # (Basin with a LevelDemand, priority)
     level_demand_error_upper_first  # (Basin with a LevelDemand, priority)
     level_demand_error_upper_second  # (Basin with a LevelDemand, priority)
-    storage_slack_lower  # (Basin with a LevelDemand, priority)
-    storage_slack_upper  # (Basin with a LevelDemand, priority)
-    level_demand_fairness_error_slack_lower  # (Basin with a LevelDemand, priority)
-    level_demand_fairness_error_slack_upper  # (Basin with a LevelDemand, priority)
-    tabulated_rating_curve_capacity_slack  # TabulatedRatingCurve
     secondary_network_allocated  # (inlet link, priority)
     secondary_network_error_first  # (inlet link, priority)
     secondary_network_error_second  # (inlet link, priority)
-    secondary_network_relative_error_slack  # (inlet link, priority)
-    secondary_network_fairness_error_slack  # (inlet link, priority)
     average_flow_unit_error  # priority
     average_storage_unit_error_lower  # priority
     average_storage_unit_error_upper  # priority
     flow_change  # allocation controlled node
-    flow_change_slack_negative  # allocation controlled node
-    flow_change_slack_positive  # allocation controlled node
 end
 
-"The blocks of rows (constraints)"
+"""
+The blocks of rows (constraints). Most are equalities; the inequalities are listed in
+`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
+"""
 @enumx AllocationLPRow begin
     volume_conservation  # Basin
     flow_conservation_pump  # Pump
@@ -150,6 +140,31 @@ end
 
 const ALLOCATION_LP_COLUMN_NAMES = Tuple(Symbol.(instances(AllocationLPColumn.T)))
 const ALLOCATION_LP_ROW_NAMES = Tuple(Symbol.(instances(AllocationLPRow.T)))
+
+"""
+The blocks of rows that are inequalities `aᵀx ≥ b`: their right hand side is the lower bound and
+their upper bound is infinite. The errors are at least the fraction of the demand which is not
+allocated, at least their deviation from the average, and the flow change at least the change of
+the flow in either direction.
+"""
+const ALLOCATION_LP_ROWS_GREATER = (
+    AllocationLPRow.user_demand_relative_error_constraint,
+    AllocationLPRow.flow_demand_relative_error_constraint,
+    AllocationLPRow.secondary_network_relative_error_constraint,
+    AllocationLPRow.storage_constraint_lower,
+    AllocationLPRow.storage_constraint_upper,
+    AllocationLPRow.user_demand_fairness_error_constraint,
+    AllocationLPRow.flow_demand_fairness_error_constraint,
+    AllocationLPRow.secondary_network_demand_fairness_error_constraint,
+    AllocationLPRow.level_demand_fairness_error_constraint,
+    AllocationLPRow.flow_change_constraint,
+)
+
+"""
+The blocks of rows that are inequalities `aᵀx ≤ b`: their right hand side is the upper bound and
+their lower bound is minus infinite. The flow through a TabulatedRatingCurve is at most its capacity.
+"""
+const ALLOCATION_LP_ROWS_LESS = (AllocationLPRow.tabulated_rating_curve_capacity_constraint,)
 
 "The index of a block among the blocks of columns or rows"
 allocation_lp_block_index(block::Union{AllocationLPColumn.T, AllocationLPRow.T})::Int =
@@ -398,8 +413,9 @@ The LP is the sparse matrix `A` and where the blocks of columns and rows are. Th
 wants 0-based start and index vectors, which are copied once in `a_start0` and `a_index0`.
 Everything else follows from `A` and the identifiers of the columns and rows.
 
-All rows are equalities, with slack columns for inequalities, so `row_lower` and `row_upper` are
-equal. They are two vectors since that is what HiGHS takes.
+The equalities have equal `row_lower` and `row_upper`, the inequalities an infinite bound on one
+side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. They are two vectors since
+that is what HiGHS takes.
 """
 @kwdef struct AllocationModel
     # The builder of the LP, from which the subnetwork and the LP follow
@@ -442,8 +458,8 @@ equal. They are two vectors since that is what HiGHS takes.
     row_axes::AllocationLPRowAxes = allocation_lp_axes(AllocationLPRowAxes, row_keys)
     col_lower::AllocationLPColumnVector{Float64} = allocation_lp_static_col_lower(column_axes)
     col_upper::AllocationLPColumnVector{Float64} = allocation_lp_static_col_upper(column_axes)
-    row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, -Inf)
-    row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_bound(row_axes, Inf)
+    row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_lower(row_axes)
+    row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_upper(row_axes)
     col_cost::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
     flow_unit_demand::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
     # The solution, see `solve_allocation_lp!`
@@ -457,18 +473,21 @@ equal. They are two vectors since that is what HiGHS takes.
     stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, A)
     # The state of the lexicographic optimization, see `optimize_allocation_lp!`: the value of
     # each stage in the latest solution, the retained stages that were solved, those of which the
-    # row `objective_constraint` is switched on, the columns to fix before the next stage with the
-    # bound to fix them at, and the bounds of the fixed columns before they were fixed
+    # row `objective_constraint` is switched on, the columns and rows to fix before the next stage
+    # with the bound to fix them at, and their bounds before they were fixed
     stage_values::Vector{Float64} = zeros(length(stages))
     retained_stages::Vector{Int} = Int[]
     constrained_stages::Vector{Int} = Int[]
     columns_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
+    rows_to_fix::Vector{Tuple{Int, Float64}} = Tuple{Int, Float64}[]
     bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = Tuple{Int, Float64, Float64}[]
-    # Buffers of `select_allocation_lp_columns_to_fix!`, so that it doesn't allocate
+    row_bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} =
+        Tuple{Int, Float64, Float64}[]
+    # Buffers of `select_allocation_lp_bounds_to_fix!`, so that it doesn't allocate
     cost_changes::Vector{Float64} = Float64[]
     cost_change_order::Vector{Int} = Int[]
     sort_scratch::Vector{Int} = Int[]
-    fix_column::Vector{Bool} = Bool[]
+    fix_bound::Vector{Bool} = Bool[]
     # The flows per link of the physical layer while they are saved, see `save_allocation_lp_flows!`
     horizontal_flow_record::OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum} =
         OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum}()

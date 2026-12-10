@@ -131,7 +131,7 @@ end
 end
 
 @testitem "Allocation LP stages are handed over by fixing columns" setup = [AllocationLPTestUtils] begin
-    using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_fixed_columns!
+    using Ribasim: optimize_allocation_lp!, allocation_lp_is_optimal, release_allocation_lp_fixed_bounds!
 
     lp, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
         [
@@ -154,7 +154,7 @@ end
     @test (lp.col_lower[senior], lp.col_upper[senior]) == (6, 6)
     @test (lp.col_lower[junior], lp.col_upper[junior]) == (0, 8)
 
-    release_allocation_lp_fixed_columns!(lp)
+    release_allocation_lp_fixed_bounds!(lp)
     @test isempty(lp.bounds_before_fixing)
     @test (lp.col_lower[senior], lp.col_upper[senior]) == (0, 6)
     @test (lp.col_lower[unused], lp.col_upper[unused]) == (0, Inf)
