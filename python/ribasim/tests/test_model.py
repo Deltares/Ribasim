@@ -375,7 +375,7 @@ def test_node_table(basic):
     assert df.index.dtype == np.int32
     assert df.subnetwork_id.dtype == pd.Int32Dtype()
     assert df.node_type.iloc[0] == "Basin"
-    df.sort_index(inplace=True)
+    df = df.sort_index()
     assert df.node_type.iloc[-1] == "LevelBoundary"
     assert df.crs == CRS.from_epsg(28992)
 

@@ -344,7 +344,7 @@ def test_sort(level_range, tmp_path):
     link = model.link
 
     # apply a wrong sort, then call the sort method to restore order
-    table.df.sort_values("threshold_high", ascending=False, inplace=True)
+    table.df = table.df.sort_values("threshold_high", ascending=False)
     assert table.df.iloc[0]["threshold_high"] == 15.0
     assert table._sort_keys == [
         "node_id",
@@ -359,7 +359,7 @@ def test_sort(level_range, tmp_path):
     assert link.df.iloc[1]["from_node_id"] == 3
 
     # re-apply wrong sort, then check if it gets sorted on write
-    table.df.sort_values("threshold_high", ascending=False, inplace=True)
+    table.df = table.df.sort_values("threshold_high", ascending=False)
     model.write(tmp_path / "basic/ribasim.toml")
     # write sorts the model in place
     assert table.df.iloc[0]["threshold_high"] == 5.0

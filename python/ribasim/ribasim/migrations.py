@@ -12,9 +12,8 @@ def _rename_column(df, from_colname, to_colname):
         return df
     if from_colname not in df.columns:
         return df
-    df.drop(columns=to_colname, inplace=True, errors="ignore")
-    df.rename(columns={from_colname: to_colname}, inplace=True, errors="raise")
-    return df
+    df = df.drop(columns=to_colname, errors="ignore")
+    return df.rename(columns={from_colname: to_colname}, errors="raise")
 
 
 def check_inactive(df: DataFrame, name: str):
@@ -31,32 +30,32 @@ def check_inactive(df: DataFrame, name: str):
 def nodeschema_migration(gdf: GeoDataFrame, schema_version: int) -> GeoDataFrame:
     if schema_version == 0 and "node_id" in gdf.columns:
         assert gdf["node_id"].is_unique, "Node IDs have to be unique."
-        gdf.set_index("node_id", inplace=True)
+        gdf = gdf.set_index("node_id")
     if schema_version < 10:
-        _rename_column(gdf, "source_priority", "route_priority")
+        gdf = _rename_column(gdf, "source_priority", "route_priority")
     return gdf
 
 
 def linkschema_migration(gdf: GeoDataFrame, schema_version: int) -> GeoDataFrame:
     if schema_version == 0:
-        gdf.drop(columns="from_node_type", inplace=True, errors="ignore")
+        gdf = gdf.drop(columns="from_node_type", errors="ignore")
     if schema_version == 0:
-        gdf.drop(columns="to_node_type", inplace=True, errors="ignore")
+        gdf = gdf.drop(columns="to_node_type", errors="ignore")
     if "edge_id" in gdf.columns and schema_version == 0:
         assert gdf["edge_id"].is_unique, "Link IDs have to be unique."
-        gdf.set_index("edge_id", inplace=True)
+        gdf = gdf.set_index("edge_id")
     if schema_version < 3 and "subnetwork_id" in gdf.columns:
-        gdf.drop(columns="subnetwork_id", inplace=True, errors="ignore")
+        gdf = gdf.drop(columns="subnetwork_id", errors="ignore")
     if schema_version < 4 and gdf.index.name == "edge_id":
         gdf.index.rename("link_id", inplace=True)
     if schema_version < 4 and "edge_type" in gdf.columns:
-        _rename_column(gdf, "edge_type", "link_type")
+        gdf = _rename_column(gdf, "edge_type", "link_type")
     return gdf
 
 
 def basinstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version == 0:
-        df.drop(columns="urban_runoff", inplace=True, errors="ignore")
+        df = df.drop(columns="urban_runoff", errors="ignore")
     if schema_version < 7 and "surface_runoff" not in df.columns:
         df["surface_runoff"] = None
     return df
@@ -64,7 +63,7 @@ def basinstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame
 
 def basintimeschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version == 0:
-        df.drop(columns="urban_runoff", inplace=True, errors="ignore")
+        df = df.drop(columns="urban_runoff", errors="ignore")
     if schema_version < 7 and "surface_runoff" not in df.columns:
         df["surface_runoff"] = None
     return df
@@ -74,7 +73,7 @@ def continuouscontrolvariableschema_migration(
     df: DataFrame, schema_version: int
 ) -> DataFrame:
     if schema_version == 0:
-        df.drop(columns="listen_node_type", inplace=True, errors="ignore")
+        df = df.drop(columns="listen_node_type", errors="ignore")
     return df
 
 
@@ -82,16 +81,16 @@ def discretecontrolvariableschema_migration(
     df: DataFrame, schema_version: int
 ) -> DataFrame:
     if schema_version == 0:
-        df.drop(columns="listen_node_type", inplace=True, errors="ignore")
+        df = df.drop(columns="listen_node_type", errors="ignore")
     return df
 
 
 def pidcontrolstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version == 0:
-        df.drop(columns="listen_node_type", inplace=True, errors="ignore")
+        df = df.drop(columns="listen_node_type", errors="ignore")
     if schema_version < 9:
         check_inactive(df, name="PidControl / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
 
 
@@ -119,12 +118,12 @@ def _migrate_allocation_controlled(df: DataFrame) -> DataFrame:
 
 def outletstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version < 2:
-        _rename_column(df, "min_crest_level", "min_upstream_level")
+        df = _rename_column(df, "min_crest_level", "min_upstream_level")
     if schema_version < 9:
         check_inactive(df, name="Outlet / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     if schema_version < 11:
-        _migrate_allocation_controlled(df)
+        df = _migrate_allocation_controlled(df)
     return df
 
 
@@ -140,7 +139,7 @@ for node_type in ["UserDemand", "LevelDemand", "FlowDemand"]:
             table_type: str = table_type,
         ) -> DataFrame:
             if schema_version < 4:
-                df.rename(columns={"priority": "demand_priority"}, inplace=True)
+                df = df.rename(columns={"priority": "demand_priority"})
             return df
 
         globals()[f"{node_type.lower()}{table_type}schema_migration"] = migration_func
@@ -155,7 +154,7 @@ def discretecontrolconditionschema_migration(
         df["condition_id"] = range(1, n_rows + 1)
     if schema_version < 8:
         df["threshold_low"] = None
-        df.rename(columns={"greater_than": "threshold_high"}, inplace=True)
+        df = df.rename(columns={"greater_than": "threshold_high"})
     return df
 
 
@@ -178,7 +177,7 @@ def basinprofileschema_migration(df: DataFrame, schema_version: int) -> DataFram
 def pumpstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="Pump / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     if schema_version < 11:
         df = _migrate_allocation_controlled(df)
     return df
@@ -189,14 +188,14 @@ def levelboundarystaticschema_migration(
 ) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="LevelBoundary / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
 
 
 def flowboundarystaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="FlowBoundary / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
 
 
@@ -205,7 +204,7 @@ def linearresistancestaticschema_migration(
 ) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="LinearResistance / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
 
 
@@ -214,7 +213,7 @@ def manningresistancestaticschema_migration(
 ) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="ManningResistance / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
 
 
@@ -223,7 +222,7 @@ def tabulatedratingcurvestaticschema_migration(
 ) -> DataFrame:
     if schema_version < 9:
         check_inactive(df, name="TabulatedRatingCurve / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     if schema_version < 11:
         df = _migrate_allocation_controlled(df)
     return df
@@ -231,8 +230,8 @@ def tabulatedratingcurvestaticschema_migration(
 
 def userdemandstaticschema_migration(df: DataFrame, schema_version: int) -> DataFrame:
     if schema_version < 4:
-        df.rename(columns={"priority": "demand_priority"}, inplace=True)
+        df = df.rename(columns={"priority": "demand_priority"})
     if schema_version < 9:
         check_inactive(df, name="UserDemand / static")
-        df.drop(columns="active", inplace=True, errors="ignore")
+        df = df.drop(columns="active", errors="ignore")
     return df
