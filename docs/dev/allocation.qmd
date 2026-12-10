@@ -210,7 +210,7 @@ user_demand_error = JuMP.@variable(
 
 ## Constraints
 
-All constraints are equalities. An inequality, like the error constraints below, is written as an equality with a nonnegative slack variable: $a^T x \ge b$ becomes $a^T x - s = b$ with $s \ge 0$. The inequality is then made active by setting the upper bound of $s$ to 0, so restricting the problem only takes changes of variable bounds.
+Most constraints are equalities. An inequality, like the error constraints below, is a row with a bound on one side only: $a^T x \ge b$ has the lower bound $b$ and an infinite upper bound. A constraint that doesn't hold in the current control state gets two infinite bounds, so restricting the problem only takes changes of bounds.
 
 ### Flow Conservation
 
@@ -353,7 +353,7 @@ problem[:storage_constraint_lower] = JuMP.@constraint(
 - The error represents the storage deficit below the minimum level
 - `level_demand_error` is indexed by `(node_id, demand_priority, side, objective_ord)` with `side ∈ (:lower, :upper)`
 - Separate constraints exist for the upper side, and the demands themselves only appear as constraint constants (they are not decision variables)
-- Without a level on a side the constraint must not restrict the error. Its right hand side would be $-\infty$, which an equality cannot have, so the slack variable of that constraint is freed instead
+- Without a level on a side the constraint must not restrict the error. Its right hand side is then $-\infty$, which leaves the row free
 
 ### Return Flow Constraints
 
@@ -867,17 +867,17 @@ Afterwards, for every subnetwork in turn the problem is optimized (`optimize_mul
 
 Each objective must be optimized without making the preceding ones worse. Take the problem of one objective as
 
-$$\min c^T x \quad \text{subject to} \quad Ax = b, \quad l \le x \le u,$$
+$$\min c^T x \quad \text{subject to} \quad r_l \le Ax \le r_u, \quad l \le x \le u,$$
 
-with optimal solution $x^*$, optimal duals $y^*$ and reduced costs $d = c - A^T y^*$. For every $x$
+with optimal solution $x^*$, optimal duals $y^*$ of the rows and reduced costs $d = c - A^T y^*$. For every $x$
 
-$$c^T x - c^T x^* = d^T (x - x^*) + {y^*}^T A (x - x^*),$$
+$$c^T x - c^T x^* = d^T (x - x^*) + {y^*}^T (Ax - Ax^*).$$
 
-and the last term vanishes if $x$ and $x^*$ satisfy $Ax = b$. A variable with $d_j > 0$ is at its lower bound in $x^*$ and one with $d_j < 0$ at its upper bound, so for a feasible $x$ no term of $d^T (x - x^*)$ is negative. Therefore $x$ is optimal if and only if each variable with $d_j \ne 0$ is at the same bound as in $x^*$. Fixing these variables restricts the problem to the optimal solutions, without a constraint on $c^T x$. Inequalities are [equalities with a slack variable](#constraints), so fixing a slack variable keeps an inequality with a nonzero dual active.
+A variable with $d_j > 0$ is at its lower bound in $x^*$ and one with $d_j < 0$ at its upper bound, and likewise a row with $y_i > 0$ is at its lower bound and one with $y_i < 0$ at its upper bound. So for a feasible $x$ no term of $d^T (x - x^*)$ or ${y^*}^T (Ax - Ax^*)$ is negative. Therefore $x$ is optimal if and only if each variable with $d_j \ne 0$ and each row with $y_i \ne 0$ is at the same bound as in $x^*$. Fixing these variables and rows restricts the problem to the optimal solutions, without a constraint on $c^T x$. An equality row is fixed already, so this keeps the inequalities with a nonzero dual active.
 
-A reduced cost within the dual feasibility tolerance $\epsilon$ counts as zero. A variable with a small $|d_j|$ and a small range $u_j - l_j$ can change the objective by less than the tolerance, and fixing it would keep the next objectives from using it for a gain below the accuracy of the solver. Therefore the variables with the smallest $|d_j| (u_j - l_j)$ are not fixed, as long as their sum stays within $\epsilon \max(1, |c^T x^*|)$, which bounds how much worse they can make the objective.
+A dual within the dual feasibility tolerance $\epsilon$ counts as zero. A variable with a small $|d_j|$ and a small range $u_j - l_j$ can change the objective by less than the tolerance, and fixing it would keep the next objectives from using it for a gain below the accuracy of the solver. Therefore the variables and rows with the smallest $|d_j| (u_j - l_j)$ are not fixed, as long as their sum stays within $\epsilon \max(1, |c^T x^*|)$, which bounds how much worse they can make the objective. An inequality row has an infinite range, so it is always fixed when its dual is nonzero.
 
-The solver satisfies $Ax = b$ only up to its feasibility tolerance. With large duals, as on large networks, this has two consequences. An objective can still become somewhat worse after fixing its variables, and the problem with the variables fixed can be reported as infeasible. In the latter case the variables are released, and the preceding objectives are constrained to their values in the latest solution instead. Such a constraint is relaxed slightly if the problem still can't be solved. The remaining objectives of this problem are then handed over with constraints as well.
+The solver satisfies the rows only up to its feasibility tolerance. With large duals, as on large networks, this has two consequences. An objective can still become somewhat worse after fixing its variables and rows, and the problem with them fixed can be reported as infeasible. In the latter case they are released, and the preceding objectives are constrained to their values in the latest solution instead. Such a constraint is relaxed slightly if the problem still can't be solved. The remaining objectives of this problem are then handed over with constraints as well.
 
 For example, a source of 10 m³/s supplies a senior user which wants 6 m³/s and a junior user which wants 8 m³/s. After optimizing for the senior user, its abstraction is fixed at 6 m³/s, since less would increase its shortage. The abstraction of the junior user is not fixed, since changing it costs the senior user nothing, so the next objective can give it the remaining 4 m³/s.
 
