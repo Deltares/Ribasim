@@ -104,18 +104,19 @@ subnetwork without a Basin. Unlike the arithmetic mean, the geometric mean is no
 by a single large value, like a demand that is much larger than the available flow.
 Like in the optimization, the FlowBoundary flow rates are read at the intervention time
 `t_known` and the demands at the start of the allocation timestep `t`.
-Returns `nothing` if all of these are zero or there are none.
+Returns `nothing` if all of these are zero or there are none. `flows` is a buffer for the flows.
 """
 function typical_boundary_flow(
         p_independent::ParametersIndependent,
         node_ids_in_subnetwork::NodeIDsInSubnetwork,
+        flows::Vector{Float64},
         t::Float64,
         t_known::Float64,
     )::Union{Float64, Nothing}
     (; flow_boundary, user_demand, flow_demand, allocation) = p_independent
     (; flow_boundary_ids_subnetwork, user_demand_ids_subnetwork, flow_demand_ids_subnetwork) =
         node_ids_in_subnetwork
-    flows = Float64[]
+    empty!(flows)
     for node_id in flow_boundary_ids_subnetwork
         push!(flows, boundary_flow_rate(flow_boundary, node_id.idx, t_known))
     end
@@ -138,13 +139,13 @@ function update_scaling!(p::Parameters, t::Float64, Δt::Float64, t_known::Float
     (; allocation_models) = p_independent.allocation
     (; current_storage) = current_basin_properties
     for allocation_model in allocation_models
-        (; node_ids_in_subnetwork, scaling) = allocation_model
+        (; node_ids_in_subnetwork, scaling, boundary_flows) = allocation_model
         (; basin_ids_subnetwork) = node_ids_in_subnetwork
 
         if isempty(basin_ids_subnetwork)
             # Without a Basin the storage scale is not used, so scale by the flows. If these
             # are all zero, keep the previous scaling.
-            flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, t, t_known)
+            flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, boundary_flows, t, t_known)
             isnothing(flow) || (scaling.flow = flow)
             scaling.storage = scaling.flow * Δt
         else
