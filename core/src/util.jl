@@ -923,6 +923,30 @@ function aggregate_link_flows!(
     return nothing
 end
 
+"""
+Compute `out = M * flow` for the incidence matrix M, see `get_incidence_matrix`. This is a gather
+per Basin over the columns of the transpose of M, which unlike a scatter over the flows can run
+in parallel. `offset(basin_idx)` is added per Basin, to fuse other terms into the same loop.
+"""
+function incidence_mul!(
+        out::AbstractVector,
+        p_independent::ParametersIndependent,
+        flow::AbstractVector;
+        offset::F = Returns(0.0),
+    )::Nothing where {F}
+    (; incidence_matrix_transpose) = p_independent
+    flow_idxs = rowvals(incidence_matrix_transpose)
+    weights = nonzeros(incidence_matrix_transpose)
+    @threaded 1024 for basin_idx in eachindex(out)
+        value = zero(eltype(out)) + offset(basin_idx)
+        for k in nzrange(incidence_matrix_transpose, basin_idx)
+            value += weights[k] * flow[flow_idxs[k]]
+        end
+        out[basin_idx] = value
+    end
+    return nothing
+end
+
 function aggregate_flows!(
         aggregate::AbstractVector,
         flow::FlowCVector,
@@ -933,7 +957,6 @@ function aggregate_flows!(
         do_vertical_flows::Bool = true,
         weight::Number = true,
         from_zero::Bool = true,
-        positive_vertical_forcing::Union{ExactVerticalFlowCVector, Nothing} = nothing,
         boundary_flow::Union{Vector{Float64}, Nothing} = nothing
     )
     (; flow_boundary, inflow_id, outflow_id, routed_basins, routed_flow_idxs, routed_basins_boundary) = p_independent
@@ -969,14 +992,8 @@ function aggregate_flows!(
         end
     end
 
-    if do_vertical_flows
-        if do_inflows && !isnothing(positive_vertical_forcing)
-            (; precipitation, drainage, surface_runoff) = positive_vertical_forcing
-            @. aggregate += weight * (precipitation + drainage + surface_runoff)
-        end
-        if do_outflows
-            @. aggregate -= weight * (flow.vertical.evaporation + flow.vertical.infiltration)
-        end
+    if do_vertical_flows && do_outflows
+        @. aggregate -= weight * (flow.vertical.evaporation + flow.vertical.infiltration)
     end
     return nothing
 end

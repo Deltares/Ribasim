@@ -295,7 +295,7 @@ end
     integrator.u.flow.horizontal.tabulated_rating_curve[1] = Inf
     integrator.cache.nlsolver.cache.linsolve.cache_inner.A.J .= NaN
     diagnostic = log_numerical_instability(integrator)
-    for (basin_id, expected_depth) in ((1, -3.1199999723277004e6), (6, -3.3226377889662893e6), (9, 397006.2329949941))
+    for (basin_id, expected_depth) in ((1, -3.1199999723277004e6), (6, -3.3226338960465644e6), (9, 397006.2329949941))
         depth_match = match(Regex("Basin #$basin_id: ([-+0-9.e]+)"), diagnostic)
         @test !isnothing(depth_match)
         @test parse(Float64, depth_match[1]) ≈ expected_depth rtol = 1.0e-6

@@ -110,7 +110,6 @@ function set_current_storage!(
         flow::FlowCVector,
         t::Number;
         storage = p.current_basin_properties.current_storage,
-        with_incidence_matrix::Bool = false,
     )
     (; p_independent, p_mutable, time_dependent_cache) = p
     (; basin, flow_boundary) = p_independent
@@ -127,34 +126,23 @@ function set_current_storage!(
             forcing.exact_cumulative_forcing_since_reset.surface_runoff + vertical_flux.surface_runoff * dt
     end
 
-    if with_incidence_matrix
-        mul!(storage, p_independent.incidence_matrix, flow)
-        @. storage += time_dependent_cache.basin.precipitation +
-            time_dependent_cache.basin.drainage +
-            time_dependent_cache.basin.surface_runoff
+    (; precipitation, drainage, surface_runoff) = time_dependent_cache.basin
+    incidence_mul!(
+        storage, p_independent, flow;
+        offset = idx -> storage0[idx] + precipitation[idx] + drainage[idx] + surface_runoff[idx],
+    )
 
-        for idx in eachindex(flow_boundary.node_id)
-            downstream_id = flow_boundary.outflow_link[idx].link[2]
-            cumulative_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow[idx]
-            if downstream_id.is_routed
-                for (basin_idx, weight) in p_independent.routed_basins_boundary[idx]
-                    storage[basin_idx] += weight * cumulative_flow
-                end
-            elseif downstream_id.is_basin
-                storage[downstream_id.idx] += cumulative_flow
+    for idx in eachindex(flow_boundary.node_id)
+        downstream_id = flow_boundary.outflow_link[idx].link[2]
+        cumulative_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow[idx]
+        if downstream_id.is_routed
+            for (basin_idx, weight) in p_independent.routed_basins_boundary[idx]
+                storage[basin_idx] += weight * cumulative_flow
             end
+        elseif downstream_id.is_basin
+            storage[downstream_id.idx] += cumulative_flow
         end
-    else
-        aggregate_flows!(
-            storage,
-            flow,
-            p_independent;
-            positive_vertical_forcing = time_dependent_cache.basin,
-            boundary_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow
-        )
     end
-
-    storage .+= storage0
     return nothing
 end
 

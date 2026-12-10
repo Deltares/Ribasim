@@ -1003,7 +1003,7 @@ function OrdinaryDiffEqDifferentiation.dolinsolve(
 
     # Set up inner (storage space) problem rhs
     W_inner.gamma = gamma
-    aggregate_flows!(b_inner, b.flow, p_independent)
+    incidence_mul!(b_inner, p_independent, b.flow)
     foreach_∂flow_∂pid_integral(J) do flow_idx, pid_idx, ∂q_np_∂pid_integral
         foreach_∂flow_∂flow_np(J, flow_idx) do flow_idx_all, ∂q_all_∂q_np
             add_flow_contribution!(
@@ -1425,7 +1425,7 @@ function get_diff_eval(
 
         # water_balance! wrapper for DifferentiationInterface without kwargs
         function water_balance!_(du, u, p, t, storage_uplink, storage_downlink, compound_variables, storage)
-            set_current_storage!(p, u.flow, t; storage, with_incidence_matrix = true)
+            set_current_storage!(p, u.flow, t; storage)
             water_balance!(du, u, p, t; storage_uplink, storage_downlink, compound_variables, storage)
             return nothing
         end
@@ -1466,7 +1466,7 @@ function get_diff_eval(
         time_dependent_cache.t_prev_call[1] = t + 1
         check_new_t!(p, t)
         formulate_cumulative_boundary_flow!(p_independent.flow_boundary, p, t)
-        set_current_storage!(p, u.flow, t; storage, with_incidence_matrix = true)
+        set_current_storage!(p, u.flow, t; storage)
         # Make the check_new_t! in water_balance! renew the rest of the cache too
         time_dependent_cache.t_prev_call[1] = t + 1
         water_balance!(du, u, p, t; storage_uplink, storage_downlink, compound_variables, storage)
