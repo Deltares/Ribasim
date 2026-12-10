@@ -111,13 +111,8 @@ function set_allocation_lp_control_states!(
 
     # The capacity of a TabulatedRatingCurve only holds with control by allocation
     for key in allocation_lp_keys(allocation_model, AllocationLPRow.tabulated_rating_curve_capacity_constraint)
-        slack = (AllocationLPColumn.tabulated_rating_curve_capacity_slack, key)
-        if is_allocation_controlled(p_independent, key.node)
-            set_allocation_lp_bounds!(allocation_model, slack, 0.0, Inf)
-        else
+        is_allocation_controlled(p_independent, key.node) ||
             switch_off_allocation_lp_row!(allocation_model, (AllocationLPRow.tabulated_rating_curve_capacity_constraint, key))
-            set_allocation_lp_bounds!(allocation_model, slack, 0.0, 0.0)
-        end
     end
 
     # The flow change only counts with control by allocation
@@ -129,22 +124,14 @@ function set_allocation_lp_control_states!(
     for (k, key) in enumerate(flow_change_ids)
         node_id = key.node
         check_allocation_lp_control_state(allocation_model, p_independent, key)
-        columns = (
-            AllocationLPColumn.flow_change,
-            AllocationLPColumn.flow_change_slack_negative,
-            AllocationLPColumn.flow_change_slack_positive,
-        )
+        column = (AllocationLPColumn.flow_change, key)
         if is_allocation_controlled(p_independent, node_id)
             i_controlled += 1
-            for column in columns
-                set_allocation_lp_bounds!(allocation_model, (column, key), 0.0, Inf)
-            end
+            set_allocation_lp_bounds!(allocation_model, column, 0.0, Inf)
             flow_change_stage.coefficients[k] =
                 1.0 + FLOW_CHANGE_WEIGHT_SPREAD * (i_controlled - 1) / max(n_controlled - 1, 1)
         else
-            for column in columns
-                set_allocation_lp_bounds!(allocation_model, (column, key), 0.0, 0.0)
-            end
+            set_allocation_lp_bounds!(allocation_model, column, 0.0, 0.0)
             for sign in (-1, 1)
                 switch_off_allocation_lp_row!(allocation_model, (AllocationLPRow.flow_change_constraint, (node_id, sign)))
             end
@@ -222,15 +209,18 @@ Base.@constprop :aggressive function get_allocation_lp_coefficient(
     return nonzeros(allocation_model.A)[allocation_lp_slot(allocation_model, row, column)]
 end
 
-"Set the right hand side of a row"
+"""
+Set the right hand side of a row: both bounds for an equality, and the finite bound for an
+inequality, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
+"""
 Base.@constprop :aggressive function set_allocation_lp_rhs!(
         allocation_model::AllocationModel,
         (block, key),
         value::Float64,
     )::Nothing
     row = allocation_lp_row(allocation_model, block, key)
-    allocation_model.row_lower[row] = value
-    allocation_model.row_upper[row] = value
+    allocation_model.row_lower[row] = block in ALLOCATION_LP_ROWS_LESS ? -Inf : value
+    allocation_model.row_upper[row] = block in ALLOCATION_LP_ROWS_GREATER ? Inf : value
     return nothing
 end
 
@@ -529,7 +519,7 @@ function set_allocation_lp_flow_change_rhs!(
             tabulated_rating_curve.flow_rate[node_id.idx]
         end
         previous_flow = flow_rate / scaling.flow
-        # flow_change - slack - sign * flow == -sign * previous_flow
+        # flow_change - sign * flow ≥ -sign * previous_flow
         set_allocation_lp_rhs!(allocation_model, (AllocationLPRow.flow_change_constraint, (node_id, sign)), -sign * previous_flow)
     end
     return nothing
@@ -658,7 +648,7 @@ function set_allocation_lp_demands!(
             end
             set_allocation_lp_bounds!(allocation_model, (allocated_block, key), lower, d)
 
-            # d * error - slack + allocated = d, so the error is at least the fraction of the
+            # d * error + allocated ≥ d, so the error is at least the fraction of the
             # demand which is not allocated
             row = (row_block, key)
             set_allocation_lp_coefficient!(allocation_model, row, (error_block, key), d)
@@ -668,27 +658,6 @@ function set_allocation_lp_demands!(
             flow_unit_demand_total[demand_priority_idx] += d
             is_flow_demand || (user_demand_total[i] += d)
         end
-    end
-    return nothing
-end
-
-"""
-Set the right hand side of a storage error constraint. Without a level on this side it is
--Inf, so the error is not restricted from below. An equality needs a finite right hand side,
-so then the slack variable is freed instead.
-"""
-function set_allocation_lp_storage_error_rhs!(
-        allocation_model::AllocationModel,
-        row,
-        slack,
-        rhs::Float64,
-    )::Nothing
-    if rhs == -Inf
-        set_allocation_lp_bounds!(allocation_model, slack, -Inf, Inf)
-        set_allocation_lp_rhs!(allocation_model, row, 0.0)
-    else
-        set_allocation_lp_bounds!(allocation_model, slack, 0.0, Inf)
-        set_allocation_lp_rhs!(allocation_model, row, rhs)
     end
     return nothing
 end
@@ -787,17 +756,16 @@ function set_allocation_lp_demands!(
             ) - get_storage_from_level(basin, basin_id.idx, level_max)
             d_out = isnan(d_out) ? 0.0 : d_out
 
-            # Set current and starting storage in error constraints
-            set_allocation_lp_storage_error_rhs!(
+            # Set current and starting storage in error constraints. Without a level on a side
+            # its right hand side is -Inf, which leaves the row free.
+            set_allocation_lp_rhs!(
                 allocation_model,
                 (AllocationLPRow.storage_constraint_lower, key),
-                (AllocationLPColumn.storage_slack_lower, key),
                 (target_storage_min - storage_now) / scaling.storage,
             )
-            set_allocation_lp_storage_error_rhs!(
+            set_allocation_lp_rhs!(
                 allocation_model,
                 (AllocationLPRow.storage_constraint_upper, key),
-                (AllocationLPColumn.storage_slack_upper, key),
                 (storage_now - target_storage_max) / scaling.storage,
             )
 
