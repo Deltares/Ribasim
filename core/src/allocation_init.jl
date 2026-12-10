@@ -146,18 +146,14 @@ coefficient is set when the simulation data is transferred.
 """
 function add_allocation_lp_entry!(
         builder::AllocationLPBuilder,
-        row::Tuple{AllocationLPRowBlock.T, Any},
-        column::Tuple{AllocationLPColumnBlock.T, Any},
+        (row_block, row_key)::Tuple{AllocationLPRowBlock.T, Any},
+        (column_block, column_key)::Tuple{AllocationLPColumnBlock.T, Any},
         value::Float64 = 0.0,
     )::Nothing
-    push!(
-        builder.entries,
-        (
-            allocation_lp_position(builder, row)...,
-            allocation_lp_position(builder, column)...,
-            value,
-        ),
-    )
+    _, row_in_block = allocation_lp_position(builder, (row_block, row_key))
+    _, column_in_block = allocation_lp_position(builder, (column_block, column_key))
+    block_entries = get!(AllocationLPBlockEntries, builder.entries, (row_block, column_block))
+    push!(block_entries, (row_in_block, column_in_block, value))
     return nothing
 end
 
@@ -270,14 +266,20 @@ function allocation_lp_matrix!(builder::AllocationLPBuilder)::SparseMatrixCSC{Fl
     row_offsets = allocation_lp_offsets(row_keys)
 
     # The number of entries is known, so the vectors are allocated once
-    n_entries = length(entries)
+    n_entries = sum(length, values(entries); init = 0)
     I = Vector{HiGHS.HighsInt}(undef, n_entries)
     J = Vector{HiGHS.HighsInt}(undef, n_entries)
     V = Vector{Float64}(undef, n_entries)
-    for (k, (row_block, row_in_block, column_block, column_in_block, value)) in enumerate(entries)
-        I[k] = row_offsets[row_block] + row_in_block
-        J[k] = column_offsets[column_block] + column_in_block
-        V[k] = value
+    k = 0
+    for ((row_block, column_block), block_entries) in entries
+        row_offset = row_offsets[allocation_lp_block_index(row_block)]
+        column_offset = column_offsets[allocation_lp_block_index(column_block)]
+        for (row_in_block, column_in_block, value) in block_entries
+            k += 1
+            I[k] = row_offset + row_in_block
+            J[k] = column_offset + column_in_block
+            V[k] = value
+        end
     end
 
     # `sparse` keeps explicit zeros, the entries that are only set later. It would sum an entry
@@ -611,10 +613,10 @@ end
 
 """
 The flow-level relations of the connector nodes. A Pump, Outlet or TabulatedRatingCurve can be
-switched between control by allocation and its linearized flow-level relation by a control state,
-so it gets the rows of both: the linearized flow-level relation, and for a TabulatedRatingCurve the
-capacity bound. The rows of the state that doesn't hold are free, see
-`set_allocation_lp_control_states!`, so the pattern of the LP doesn't depend on the control states.
+switched between control by allocation and its linearized flow-level relation, by a DiscreteControl
+node, so it gets the rows of both: the linearized flow-level relation, and for a TabulatedRatingCurve
+the capacity bound. The rows that don't hold are free, see `set_allocation_lp_allocation_control!`,
+so the pattern of the LP doesn't depend on which nodes are controlled by allocation.
 """
 function add_allocation_lp_connectors!(
         builder::AllocationLPBuilder,
@@ -718,7 +720,8 @@ function allocation_lp_demand_keys(
 end
 
 """
-The identifiers of the inlets of secondary networks per demand priority. Their demand priorities
+The identifiers of the inlets of secondary networks per demand priority. An inlet is a link from
+the primary network into a secondary network, the connection between them. Their demand priorities
 are those of the secondary network.
 """
 function allocation_lp_demand_keys(
@@ -1035,7 +1038,7 @@ end
 """
 The change of the flow through the nodes that can be controlled by allocation since the previous
 allocation timestep: `flow_change - sign Q ≥ -sign previous_flow` for sign ±1. These rows are
-free for a node that is not controlled by allocation, see `set_allocation_lp_control_states!`.
+free for a node that is not controlled by allocation, see `set_allocation_lp_allocation_control!`.
 """
 function add_allocation_lp_flow_change!(
         builder::AllocationLPBuilder,
@@ -1127,7 +1130,7 @@ function add_allocation_lp_objectives!(
     )
 
     # Stay close to the flows of the previous allocation step, through the nodes that are controlled
-    # by allocation. The weights depend on which nodes these are, see `set_allocation_lp_control_states!`.
+    # by allocation. The weights depend on which nodes these are, see `set_allocation_lp_allocation_control!`.
     add_allocation_lp_stage!(
         builder;
         type = AllocationObjectiveType.flow_change,

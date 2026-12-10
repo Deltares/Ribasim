@@ -5,9 +5,10 @@ doesn't change, see `AllocationModel`.
 
 In order, these are the flow bounds, the data of the simulation (`set_allocation_lp_simulation_data!`),
 the demands (`set_allocation_lp_demands!`), the flow bounds of the UserDemands, the normalization of
-the demands in flow units (`normalize_allocation_lp_flow_demand!`), the control states and the stage
-costs. The bounds, coefficients and costs that follow from the demands are derived from the demands
-directly, not read back from the LP.
+the demands in flow units (`normalize_allocation_lp_flow_demand!`), which nodes are controlled by
+allocation (`set_allocation_lp_allocation_control!`) and the stage costs. The bounds, coefficients
+and costs that follow from the demands are derived from the demands directly, not read back from
+the LP.
 
 Not yet set are the values that follow from the solutions of other subnetworks, which are the
 secondary network demands in the primary network and the allocated flows to the secondary networks.
@@ -29,12 +30,15 @@ function set_allocation_lp_values!(
     set_allocation_lp_demands!(allocation_model, p, t, Δt_allocation, secondary_networks)
     update_allocation_lp_user_demand_flow_bounds!(allocation_model, p, t)
     normalize_allocation_lp_flow_demand!(allocation_model)
-    set_allocation_lp_control_states!(allocation_model, p.p_independent)
+    set_allocation_lp_allocation_control!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
     return nothing
 end
 
-"Whether a Pump, Outlet or TabulatedRatingCurve is controlled by allocation in its control state"
+"""
+Whether a Pump, Outlet or TabulatedRatingCurve is controlled by allocation, which a DiscreteControl
+node can switch.
+"""
 function is_allocation_controlled(p_independent::ParametersIndependent, node_id::NodeID)::Bool
     (; pump, outlet, tabulated_rating_curve) = p_independent
     return if node_id.type == NodeType.Pump
@@ -51,9 +55,9 @@ end
 """
 A node on the edge of a subnetwork has no linearized flow-level relation in the LP, and a
 TabulatedRatingCurve flowing from a Basin in another subnetwork no capacity bound, see
-`allocation_lp_has_basins`. Their control state must not need these.
+`allocation_lp_has_basins`. Whether such a node is controlled by allocation must not need these.
 """
-function check_allocation_lp_control_state(
+function check_allocation_lp_allocation_control(
         allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
         key::AllocationLPKey,
@@ -85,15 +89,16 @@ end
 
 """
 Switch the rows of the Pumps, Outlets and TabulatedRatingCurves between control by allocation and
-their linearized flow-level relation, as their control states say. The rows of the state that
-doesn't hold are free, and the columns that only these rows use are fixed at 0. This way the
-pattern of the LP stays the same when a control state changes. The rows that hold got their values before.
+their linearized flow-level relation, as their `allocation_controlled` says, which a DiscreteControl
+node can switch. The rows that don't hold are free, and the columns that only these rows use are
+fixed at 0. This way the pattern of the LP stays the same when a node is switched between control by
+allocation and its flow-level relation. The rows that hold got their values before.
 
 The weights of the flow change stage increase slightly over the nodes that are controlled by
 allocation, in the order of their node types and IDs, so that ties between them are broken the same
 way every time.
 """
-function set_allocation_lp_control_states!(
+function set_allocation_lp_allocation_control!(
         allocation_model::AllocationModel,
         p_independent::ParametersIndependent,
     )::Nothing
@@ -123,7 +128,7 @@ function set_allocation_lp_control_states!(
     i_controlled = 0
     for (k, key) in enumerate(flow_change_ids)
         node_id = key.node
-        check_allocation_lp_control_state(allocation_model, p_independent, key)
+        check_allocation_lp_allocation_control(allocation_model, p_independent, key)
         column = (AllocationLPColumnBlock.flow_change, key)
         if is_allocation_controlled(p_independent, node_id)
             i_controlled += 1
