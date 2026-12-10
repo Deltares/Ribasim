@@ -202,12 +202,22 @@ Therefore the columns that can change the cost least, by |d_j| (u_j - l_j), are 
 together they can make it worse by at most the tolerance relative to the optimal value.
 """
 function select_allocation_lp_columns_to_fix!(allocation_model::AllocationModel)::Nothing
-    (; columns_to_fix, col_lower, col_upper, col_value, col_dual) = allocation_model
+    (;
+        columns_to_fix,
+        col_lower,
+        col_upper,
+        col_value,
+        col_dual,
+        cost_changes,
+        cost_change_order,
+        sort_scratch,
+        fix_column,
+    ) = allocation_model
     empty!(columns_to_fix)
     tolerance = allocation_model.feasibility_tolerance[]
 
     # How much each selected column can change the cost between its bounds
-    cost_changes = Float64[]
+    empty!(cost_changes)
     for column in eachindex(col_dual)
         reduced_cost = col_dual[column]
         abs(reduced_cost) > tolerance || continue
@@ -224,7 +234,8 @@ function select_allocation_lp_columns_to_fix!(allocation_model::AllocationModel)
     end
 
     # Leave the columns which change the cost least free, within the tolerance
-    order = sortperm(cost_changes)
+    order = resize!(cost_change_order, length(cost_changes))
+    sortperm!(order, cost_changes; scratch = sort_scratch)
     budget = tolerance * max(1.0, abs(allocation_lp_objective_value(allocation_model)))
     n_free = 0
     for i in order
@@ -232,7 +243,11 @@ function select_allocation_lp_columns_to_fix!(allocation_model::AllocationModel)
         budget < 0 && break
         n_free += 1
     end
-    deleteat!(columns_to_fix, sort!(order[1:n_free]))
+    fix = fill!(resize!(fix_column, length(columns_to_fix)), true)
+    for i in view(order, 1:n_free)
+        fix[i] = false
+    end
+    keepat!(columns_to_fix, fix)
     return nothing
 end
 
@@ -742,6 +757,29 @@ function update_allocation!(
     # Don't run the allocation algorithm if allocation is not active
     !is_active(allocation) && return nothing
 
+    networks = allocation.networks[]
+    status, subnetwork_id, stage_idx = optimize_allocation!(p, t, Δt, u, du, t_known)
+    allocation_lp_is_optimal(status) || allocation_lp_failure(
+        networks, subnetwork_id, stage_idx, status, config, t; can_retry
+    )
+    read_allocation_lp_results!(networks, p, t, Δt, Δt_supplied)
+    return nothing
+end
+
+"""
+The computation of an allocation timestep, up to reading the results, see `update_allocation!`.
+This doesn't allocate, which is tested; writing the results does. Returns the model status of
+HiGHS, and the subnetwork and stage of a failed solve or zeros.
+"""
+function optimize_allocation!(
+        p::Parameters,
+        t::Float64,
+        Δt::Float64,
+        u::CVector,
+        du::CVector,
+        t_known::Float64,
+    )::Tuple{Int32, Int32, Int}
+    (; allocation) = p.p_independent
     update_scaling!(p, t, Δt, t_known)
 
     # The flows do not depend on the subnetwork, so they are linearized once for all of them.
@@ -750,12 +788,5 @@ function update_allocation!(
     storage = p.current_basin_properties.current_storage
     linearize_flows!(linearization, p, storage, u, du, t + Δt)
 
-    networks = allocation.networks[]
-    status, subnetwork_id, stage_idx =
-        optimize_allocation_lps!(networks, p, t, Δt, linearization, t_known)
-    allocation_lp_is_optimal(status) || allocation_lp_failure(
-        networks, subnetwork_id, stage_idx, status, config, t; can_retry
-    )
-    read_allocation_lp_results!(networks, p, t, Δt, Δt_supplied)
-    return nothing
+    return optimize_allocation_lps!(allocation.networks[], p, t, Δt, linearization, t_known)
 end
