@@ -1,59 +1,5 @@
 is_active(allocation::Allocation) = allocation.config.experimental.allocation
 
-"""
-Set the bounds of a variable, where infinite bounds mean no bound at all.
-Existing bounds are removed first, so this fully defines the variable bounds.
-"""
-function set_variable_bounds!(
-        variable::JuMP.VariableRef,
-        lower::Float64,
-        upper::Float64,
-    )::Nothing
-    JuMP.has_lower_bound(variable) && JuMP.delete_lower_bound(variable)
-    JuMP.has_upper_bound(variable) && JuMP.delete_upper_bound(variable)
-    isfinite(lower) && JuMP.set_lower_bound(variable, lower)
-    isfinite(upper) && JuMP.set_upper_bound(variable, upper)
-    return nothing
-end
-
-"""
-The lower and upper bound of a variable, which are infinite if it has no bound.
-"""
-function variable_bounds(variable::JuMP.VariableRef)::Tuple{Float64, Float64}
-    lower = JuMP.has_lower_bound(variable) ? JuMP.lower_bound(variable) : -Inf
-    upper = JuMP.has_upper_bound(variable) ? JuMP.upper_bound(variable) : Inf
-    return lower, upper
-end
-
-"""
-Add a nonnegative slack variable, to write an inequality as an equality. Whether the
-inequality is active then follows from a variable bound alone.
-"""
-function add_slack!(problem::JuMP.Model, name::String)::JuMP.VariableRef
-    return JuMP.@variable(problem, lower_bound = 0.0, base_name = name)
-end
-
-"""
-Give a container of variables with indices of type `K` a concrete type, also when it is empty.
-JuMP infers the types from the elements, so an empty container gets `Any` types. Then the code
-compiled for a model with for instance FlowDemand nodes can't be reused for a model without.
-"""
-function typed_variables(
-        variables::JuMP.Containers.SparseAxisArray,
-        ::Type{K},
-    )::JuMP.Containers.SparseAxisArray{JuMP.VariableRef} where {K <: Tuple}
-    data = OrderedDict{K, JuMP.VariableRef}(variables.data)
-    return JuMP.Containers.SparseAxisArray(data, variables.names)
-end
-
-function variable_sum(variables)
-    return if isempty(variables)
-        JuMP.AffExpr()
-    else
-        sum(variables)
-    end
-end
-
 function collect_primary_network_connections!(
         allocation::Allocation,
         graph::MetaGraph,
@@ -125,15 +71,6 @@ function collect_primary_network_connections!(
     return nothing
 end
 
-function get_low_storage_factor(problem::JuMP.Model, node_id::NodeID)
-    low_storage_factor = problem[:low_storage_factor]
-    return if node_id.is_basin
-        low_storage_factor[node_id]
-    else
-        1.0
-    end
-end
-
 """
 The fraction of the outflow of a node that flows over a link. This is the fraction of the link if it
 leaves a Junction node, otherwise the node has a single outflow link.
@@ -143,177 +80,6 @@ function outflow_link_fraction(junction::Junction, link::Tuple{NodeID, NodeID}):
     from_id.is_routed || return 1.0
     link_idx = findfirst(link_metadata -> link_metadata.link == link, junction.outflow_links[from_id.idx])
     return junction.fraction[from_id.idx][link_idx]
-end
-
-function write_problem_to_file(problem, config; info = true, path = nothing)::Nothing
-    if isnothing(path)
-        path = results_path(config, RESULTS_FILENAME.allocation_infeasible_problem)
-    end
-    JuMP.write_to_file(problem, path)
-    if info
-        @info "Latest allocation optimization problem written to $path."
-    end
-    return nothing
-end
-
-function analyze_infeasibility(
-        allocation_model::AllocationModel,
-        t::Float64,
-        config::Config,
-    )::JuMP.TerminationStatusCode
-    (; problem, subnetwork_id) = allocation_model
-
-    log_path = results_path(config, RESULTS_FILENAME.allocation_analysis_infeasibility)
-    @debug "Running allocation infeasibility analysis for $subnetwork_id at t = $t, for full summary see $log_path."
-
-    # Perform infeasibility analysis
-    optimize_cold!(problem)
-    status = JuMP.termination_status(problem)
-    data_infeasibility = MathOptAnalyzer.analyze(
-        MathOptAnalyzer.Infeasibility.Analyzer(),
-        problem;
-        optimizer = get_optimizer(),
-    )
-
-    # Write infeasibility analysis summary to file
-    open(log_path, "w") do io
-        buffer = IOBuffer()
-        MathOptAnalyzer.summarize(buffer, data_infeasibility; model = problem)
-        write(io, take!(buffer) |> String)
-    end
-
-    # Parse irreducible infeasible constraint sets for modeller readable logging
-    violated_constraints =
-        constraint_ref_from_index.(
-        problem,
-        reduce(
-            vcat,
-            getfield.(data_infeasibility.iis, :constraint);
-            init = JuMP.ConstraintRef[],
-        ),
-    )
-    # remove all elements in violated_constraints that are nothing
-    violated_constraints = filter(!isnothing, violated_constraints)
-
-    # We care the most about constraints with names, so give these smaller penalties so
-    # that these get relaxed which is more informative
-    constraint_to_penalty = Dict(
-        violated_constraint => isempty(JuMP.name(violated_constraint)) ? 1.0 : 0.5 for
-            violated_constraint in violated_constraints
-    )
-    constraint_to_slack = JuMP.relax_with_penalty!(problem, constraint_to_penalty)
-    optimize_cold!(problem)
-
-    for irreducible_infeasible_subset in data_infeasibility.iis
-        # Pre-render into a single plain string, embedded directly in the log message:
-        # the default logger elides long *values* (kwargs) but prints the message text
-        # itself in full.
-        lines = String[]
-        for constraint_index in irreducible_infeasible_subset.constraint
-            constraint_ref = constraint_ref_from_index(problem, constraint_index)
-            if constraint_ref === nothing
-                continue
-            elseif !isempty(JuMP.name(constraint_ref))
-                constraint_text = sprint(show, constraint_ref; context = :limit => false)
-                slack = JuMP.value(constraint_to_slack[constraint_ref])
-                push!(lines, "$constraint_text => $slack")
-            end
-        end
-        constraint_violations = join(lines, '\n')
-        @error "Set of incompatible constraints found:\n$constraint_violations"
-        status = JuMP.INFEASIBLE
-    end
-    return status
-end
-
-function analyze_scaling(
-        allocation_model::AllocationModel,
-        t::Float64,
-        config::Config,
-    )::Nothing
-    (; problem, subnetwork_id) = allocation_model
-
-    log_path = results_path(config, RESULTS_FILENAME.allocation_analysis_scaling)
-    @debug "Running allocation numerics analysis for $subnetwork_id, at t = $t, for full summary see $log_path."
-
-    # Perform numerics analysis
-    data_numerical = MathOptAnalyzer.analyze(
-        MathOptAnalyzer.Numerical.Analyzer(),
-        problem;
-        threshold_small = JuMP.get_attribute(problem, "small_matrix_value"),
-        threshold_large = JuMP.get_attribute(problem, "large_matrix_value"),
-    )
-
-    # Write numerics analysis summary to file
-    open(log_path, "w") do io
-        buffer = IOBuffer()
-        MathOptAnalyzer.summarize(buffer, data_numerical; model = problem)
-        write(io, take!(buffer) |> String)
-    end
-
-    # Parse small matrix coefficients for modeller readable logging
-    if !isempty(data_numerical.matrix_small)
-        for data in data_numerical.matrix_small
-            constraint_ref = constraint_ref_from_index(problem, data.ref)
-            constraint_name = isnothing(constraint_ref) ? nothing : JuMP.name(constraint_ref)
-            variable = variable_ref_from_index(problem, data.variable)
-            @error "Too small coefficient found" constraint_name variable data.coefficient
-        end
-    end
-
-    # Parse large matrix coefficients for modeller readable logging
-    if !isempty(data_numerical.matrix_large)
-        for data in data_numerical.matrix_large
-            constraint_ref = constraint_ref_from_index(problem, data.ref)
-            constraint_name = isnothing(constraint_ref) ? nothing : JuMP.name(constraint_ref)
-            variable = variable_ref_from_index(problem, data.variable)
-            @error "Too large coefficient found" constraint_name variable data.coefficient
-        end
-    end
-
-    return nothing
-end
-
-function get_optimizer()
-    return JuMP.optimizer_with_attributes(
-        HiGHS.Optimizer,
-        "log_to_console" => false,
-        "time_limit" => 60.0,
-        "random_seed" => 0,
-        "small_matrix_value" => 1.0e-12,
-        # A solution can violate the feasibility tolerance after unscaling, which ends in status
-        # Unknown, also when the presolved problem was solved to optimality. For large problems
-        # this happens much less often with max value scaling than with the default equilibration.
-        "simplex_scale_strategy" => 4,
-    )
-end
-
-"The primal and dual feasibility tolerance of an optimization, which is the default of HiGHS"
-const FEASIBILITY_TOLERANCE = 1.0e-7
-
-"""
-Solve the problem from scratch, without the basis of a previous solve or start values.
-HiGHS only uses presolve without a basis. Presolve removes nearly all rows of the allocation
-problem of a large subnetwork, since most flows follow from linearized flow-level relations.
-Solves that do reuse a basis need fewer iterations, but on large subnetworks they can take
-much longer and more often end in status Unknown.
-
-Presolve can be turned off for a retry, see `optimize_multi_objective!`.
-The tolerances and presolve are set for every solve instead of being reset after a retry,
-because changing an attribute after a solve makes JuMP reject its solution.
-"""
-function optimize_cold!(
-        problem::JuMP.Model;
-        feasibility_tolerance::Float64 = FEASIBILITY_TOLERANCE,
-        presolve::Bool = true,
-    )::Nothing
-    JuMP.set_attribute(problem, "primal_feasibility_tolerance", feasibility_tolerance)
-    JuMP.set_attribute(problem, "dual_feasibility_tolerance", feasibility_tolerance)
-    JuMP.set_attribute(problem, "presolve", presolve ? "choose" : "off")
-    status = HiGHS.Highs_clearSolver(JuMP.unsafe_backend(problem))
-    @assert status == HiGHS.kHighsStatusOk
-    JuMP.optimize!(problem)
-    return nothing
 end
 
 function ScalingFactors(
@@ -391,26 +157,6 @@ function update_scaling!(p::Parameters, t::Float64, Δt::Float64, t_known::Float
     return
 end
 
-# MathOptAnalyzer reports the indices of the JuMP model, not those of the optimizer
-function constraint_ref_from_index(problem::JuMP.Model, constraint_index)
-    for other_constraint in
-        JuMP.all_constraints(problem; include_variable_in_set_constraints = true)
-        if JuMP.index(other_constraint) == constraint_index
-            return other_constraint
-        end
-    end
-    return
-end
-
-function variable_ref_from_index(problem::JuMP.Model, variable_index)
-    for other_variable in JuMP.all_variables(problem)
-        if JuMP.index(other_variable) == variable_index
-            return other_variable
-        end
-    end
-    return
-end
-
 # Custom iterator to iterate over the demand priorities for which a particular node has a demand
 struct DemandPriorityIterator{V}
     node_id::NodeID
@@ -478,17 +224,6 @@ function Base.iterate(
     return nothing
 end
 
-function get_objective_data_of_demand_priority(
-        objectives::Vector{AllocationObjective},
-        demand_priority::Int32,
-    )
-    index = findfirst(
-        objective -> objective.demand_priority == demand_priority,
-        objectives,
-    )
-    return objectives[index]
-end
-
 # This method should only be used in initialization because it does a graph lookup
 function get_external_demand_id(graph::MetaGraph, node_id::NodeID)::Union{NodeID, Nothing}
     node_type =
@@ -526,23 +261,6 @@ function get_external_demand_id(p_independent, node_id::NodeID)::Union{NodeID, N
     return iszero(external_demand_id.idx) ? nothing : external_demand_id
 end
 
-"""
-Whether the value of a variable is at its lower and upper bound. These are the bounds from the
-allocation data, not those of a variable which is fixed for the next objectives.
-"""
-function get_bounds_hit(model::AllocationModel, variable::JuMP.VariableRef)::Tuple{Bool, Bool}
-    # The solver can return a value a few ulps short of an active bound
-    tol(bound) = 1.0e-9 * max(1.0, abs(bound))
-
-    lower, upper = get(() -> variable_bounds(variable), model.bounds_before_fixing, variable)
-    value = JuMP.value(variable)
-
-    hit_lower_bound = isfinite(lower) && value ≤ lower + tol(lower)
-    hit_upper_bound = isfinite(upper) && value ≥ upper - tol(upper)
-
-    return hit_lower_bound, hit_upper_bound
-end
-
 function has_external_demand(
         node::AbstractParameterNode,
         node_id::NodeID,
@@ -558,15 +276,6 @@ function has_external_demand(
     return !iszero(demand_id.idx), demand_id
 end
 
-function add_to_coefficient!(
-        constraint::JuMP.ConstraintRef,
-        variable::JuMP.VariableRef,
-        addition::Float64,
-    )::Nothing
-    value = JuMP.normalized_coefficient(constraint, variable)
-    return JuMP.set_normalized_coefficient(constraint, variable, value + addition)
-end
-
 function update_storage_prev!(p::Parameters)::Nothing
     (; p_independent, current_basin_properties) = p
     (; current_storage) = current_basin_properties
@@ -577,57 +286,6 @@ function update_storage_prev!(p::Parameters)::Nothing
     end
 
     return nothing
-end
-
-function set_feasibility_objective!(problem::JuMP.Model)::Nothing
-    # First set the optimizer for a scalar objective
-    JuMP.set_optimizer(problem, get_optimizer())
-    JuMP.@objective(problem, Min, 0)
-    return nothing
-end
-
-"""
-Unfix the variables which `optimize_multi_objective!` fixed. This changes the problem, so
-the results of the last solve can't be read afterwards.
-"""
-function release_fixed_variables!(model::AllocationModel)::Nothing
-    (; variables_to_fix, bounds_before_fixing) = model
-    for (variable, (lower, upper)) in bounds_before_fixing
-        set_variable_bounds!(variable, lower, upper)
-    end
-    empty!(bounds_before_fixing)
-    empty!(variables_to_fix)
-    return nothing
-end
-
-"""
-Undo the whole handover between the objectives of `optimize_multi_objective!`, to optimize the
-problem again. This changes the problem, so the results of the last solve can't be read.
-"""
-function release_objectives!(model::AllocationModel)::Nothing
-    (; problem, retained_objectives, objective_constraints) = model
-    release_fixed_variables!(model)
-    for constraint in objective_constraints
-        JuMP.delete(problem, constraint)
-    end
-    empty!(objective_constraints)
-    empty!(retained_objectives)
-    return nothing
-end
-
-function get_secondary_networks(
-        allocation_models::Vector{AllocationModel},
-    )::Vector{AllocationModel}
-    return filter(model -> !is_primary_network(model.subnetwork_id), allocation_models)
-end
-
-function get_primary_network(allocation_models::Vector{AllocationModel})::AllocationModel
-    for model in allocation_models
-        if is_primary_network(model.subnetwork_id)
-            return model
-        end
-    end
-    error("Queries primary network while no primary network found in allocation models.")
 end
 
 """
@@ -738,21 +396,6 @@ function set_basin_properties!(p::Parameters)::Nothing
         current_level[i] = get_level_from_storage(basin, i, s)
         current_area[i] = basin.level_to_area[i](current_level[i])
         storage_prev_call[i] = s
-    end
-    return nothing
-end
-
-function update_allocation_storage!(
-        storage::Vector{Float64},
-        allocation_model::AllocationModel,
-    )::Nothing
-    (; problem, scaling, node_ids_in_subnetwork) = allocation_model
-    storage_change = problem[:basin_storage_change]
-    for basin_id in node_ids_in_subnetwork.basin_ids_subnetwork
-        storage[basin_id.idx] = max(
-            0.0,
-            storage[basin_id.idx] + JuMP.value(storage_change[basin_id]) * scaling.storage,
-        )
     end
     return nothing
 end

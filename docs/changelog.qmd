@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- Allocation: Set up the optimization problem of each subnetwork once at the start of a simulation, and solve it directly with HiGHS instead of through JuMP. An infeasible problem is now explained by the constraints and bounds that contradict each other, each with its violation, in the main log and in `results/allocation_analysis_infeasibility.log`. [#3555](https://github.com/Deltares/Ribasim/pull/3555)
+
 ### Fixed
 - Python: Avoid the `Pandas4Warning`s of pandas 3.1, for calls that pandas 4 removes. [#3563](https://github.com/Deltares/Ribasim/pull/3563)
 

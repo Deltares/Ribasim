@@ -118,13 +118,8 @@ using DataInterpolations.ExtrapolationType:
     Constant as ConstantExtrapolation, Periodic, Linear
 using FindFirstFunctions: SearchProperties
 
-# Modeling language for Mathematical Optimization.
-# Used for allocation, see the docs: https://ribasim.org/dev/allocation.html
-import JuMP
-# The optimization backend of JuMP.
+# The LP solver of allocation, used through its C API, see the docs: https://ribasim.org/dev/allocation.html
 import HiGHS
-# Analyze infeasibilities and numerical properties
-import MathOptAnalyzer
 
 # The BMI is a standard for interacting with a Ribasim model,
 # see the docs: https://ribasim.org/dev/bmi.html
@@ -170,7 +165,7 @@ using MetaGraphsNext:
 using EnumX: EnumX, @enumx
 
 # Easily change an immutable field of an object.
-using Accessors: @set, @reset
+using Accessors: @set, @reset, getproperties
 
 # Iteration utilities, used to partition and group tables.
 import IterTools
@@ -212,14 +207,10 @@ include("logo.jl")
 include("logging.jl")
 include("allocation_util.jl")
 include("allocation_init.jl")
+include("allocation_values.jl")
 include("allocation_optim.jl")
-include("allocation_lp.jl")
-include("allocation_lp_values.jl")
-include("allocation_lp_solve.jl")
-include("allocation_lp_optimize.jl")
-include("allocation_lp_update.jl")
-include("allocation_lp_results.jl")
-include("allocation_lp_analysis.jl")
+include("allocation_results.jl")
+include("allocation_analysis.jl")
 include("util.jl")
 include("graph.jl")
 include("control_order.jl")
