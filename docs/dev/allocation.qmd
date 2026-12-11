@@ -596,7 +596,7 @@ print_source(Ribasim.update_allocation_lp_flow_bounds!)
 #| output: asis
 print_source(
     Ribasim.connector_flow_capacity_bounds,
-    (Ribasim.NodeID, Ribasim.Parameters, Float64, Float64, Float64),
+    (Ribasim.NodeID, Ribasim.Parameters, Float64, Float64),
 )
 ```
 
@@ -605,7 +605,7 @@ print_source(
 #| output: asis
 print_source(
     Ribasim.connector_flow_capacity_bounds,
-    (Ribasim.Pump, Ribasim.NodeID, Ribasim.Parameters, Float64, Float64, Float64),
+    (Ribasim.Pump, Ribasim.NodeID, Ribasim.Parameters, Float64, Float64),
 )
 ```
 
