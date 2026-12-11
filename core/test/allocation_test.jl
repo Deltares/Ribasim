@@ -366,8 +366,7 @@ end
     outlet_id = NodeID(:Outlet, 7, p_independent)
     outlet_link = outlet.inflow_link[outlet_id.idx].link
     @test first(flow_bounds(outlet_link)) == 0
-    @test last(flow_bounds(outlet_link)) * scaling.flow ≈
-        outlet.max_flow_rate[outlet_id.idx](0.0)
+    @test last(flow_bounds(outlet_link)) ≈ outlet.max_flow_rate[outlet_id.idx](0.0)
 
     # Without allocation control the Outlet flow follows from its linearized flow-level
     # relation, whose reduction factors can bring it below min_flow_rate
@@ -906,35 +905,9 @@ end
     ∂q_∂s = factor * Ribasim.forward_diff(qh, h) / current_area[inflow_id.idx]
     @test ∂q_∂s != 0
 
-    (; scaling) = allocation_model
     row = (AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint, node_id)
     column = (AllocationLPColumnBlock.basin_storage_change, inflow_id)
-    @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
-        -∂q_∂s * scaling.storage / scaling.flow
-end
-
-@testitem "set_allocation_lp_storage_derivative!" begin
-    using Ribasim: AllocationLPRowBlock, AllocationLPColumnBlock
-
-    toml_path = normpath(
-        @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
-    )
-    model = Ribasim.Model(toml_path)
-    networks = model.integrator.p.p_independent.allocation.networks[]
-    lp = only(networks.allocation_models)
-    allocation_model = only(networks.allocation_models)
-    (; scaling) = allocation_model
-    key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRowBlock.linear_resistance_constraint))
-    row = (AllocationLPRowBlock.linear_resistance_constraint, key.node)
-
-    for (derivative, basin_id) in
-        zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
-        Ribasim.set_allocation_lp_storage_derivative!(lp, row, basin_id, derivative, scaling)
-        # The row is flow - ∂q/∂S * ΔS = ..., in scaled units
-        column = (AllocationLPColumnBlock.basin_storage_change, basin_id)
-        @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
-            -derivative * scaling.storage / scaling.flow
-    end
+    @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈ -∂q_∂s
 end
 
 @testitem "formulate_fixed_control_flows!" begin

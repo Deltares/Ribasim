@@ -551,13 +551,12 @@ function set_allocation_lp_secondary_network_demands!(
     (; secondary_network_inlets, secondary_network_demand, has_demand_priority) = secondary_model
     (; flow_unit_demand, flow_unit_demand_total) = primary_model
     blocks = ALLOCATION_LP_FLOW_DEMAND_BLOCKS[3]
-    scale = secondary_model.scaling.flow / primary_model.scaling.flow
 
     for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
         has_demand_priority[demand_priority_idx] || continue
         for (i, link) in enumerate(secondary_network_inlets)
             key = (link, demand_priority)
-            d = secondary_network_demand[i, demand_priority_idx] * scale
+            d = secondary_network_demand[i, demand_priority_idx]
 
             # Demand is upper bound of what is allocated
             set_allocation_lp_bounds!(primary_model, (blocks.allocated, key), 0.0, d)
@@ -587,10 +586,9 @@ function allocate_allocation_lp_flows_to_subnetworks!(
 
     for i in secondary_indices
         allocation_model = allocation_models[i]
-        scale = primary_model.scaling.flow / allocation_model.scaling.flow
         for link in primary_network_connections[allocation_model.subnetwork_id]
             column = allocation_lp_column(primary_model, AllocationLPColumnBlock.flow, link)
-            allocated = primary_model.solution.col_value[column] * scale
+            allocated = primary_model.solution.col_value[column]
             set_allocation_lp_bounds!(allocation_model, (AllocationLPColumnBlock.flow, link), allocated, allocated)
         end
     end

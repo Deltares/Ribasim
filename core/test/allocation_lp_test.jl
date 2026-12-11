@@ -306,9 +306,15 @@ end
     @test any(startswith("volume_conservation_Basin_#2_: "), lines)
     @test any(startswith("pump_constraint_Pump_#3_: "), lines)
     @test "flow_(FlowBoundary_#1,_Basin_#2)_ = -1000.0 => 0.0" in lines
-    # The feasibility relaxation takes what is missing from the storage of Basin #2
+    # The feasibility relaxation takes what is missing from the storage of Basin #2: the flow over
+    # the allocation timestep minus the storage there is
+    basin_id = NodeID(:Basin, 2, p_independent)
+    Δt = -Ribasim.get_allocation_lp_coefficient(
+        allocation_model, (Ribasim.AllocationLPRowBlock.volume_conservation, basin_id), (AllocationLPColumnBlock.flow, link)
+    )
+    storage_now = -first(Ribasim.get_allocation_lp_bounds(allocation_model, (AllocationLPColumnBlock.basin_storage_change, basin_id)))
     storage_line = only(filter(startswith("basin_storage_change_Basin_#2_ >= "), lines))
-    @test parse(Float64, last(split(storage_line, " => "))) ≈ 1.0e3 rtol = 1.0e-3
+    @test parse(Float64, last(split(storage_line, " => "))) ≈ 1.0e3 * Δt - storage_now rtol = 1.0e-3
 
     for name in (
             :allocation_infeasible_problem,
