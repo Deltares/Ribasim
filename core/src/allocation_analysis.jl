@@ -73,8 +73,8 @@ function allocation_lp_iis(allocation_model::AllocationModel)::Vector{String}
     # the scaled LP, since in physical units violations of a flow and of a storage don't compare
     column_value = zeros(n_column)
     row_value = zeros(n_row)
-    column_penalty = inv.(getdata(allocation_model.lp_scaling.col_scale))
-    row_penalty = copy(getdata(allocation_model.lp_scaling.row_scale))
+    column_penalty = inv.(getdata(allocation_model.scaling.col_scale))
+    row_penalty = copy(getdata(allocation_model.scaling.row_scale))
     HiGHS.Highs_feasibilityRelaxation(
         highs.ptr, 1.0, 1.0, 1.0, column_penalty, column_penalty, row_penalty
     )

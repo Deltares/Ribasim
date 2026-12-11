@@ -33,7 +33,7 @@ function set_allocation_lp_values!(
     normalize_allocation_lp_flow_demand!(allocation_model)
     set_allocation_lp_allocation_control!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
-    set_allocation_lp_scaling!(allocation_model)
+    set_allocation_lp_scaling!(allocation_model, p, t, Δt_allocation, t_known)
     return nothing
 end
 
@@ -433,7 +433,6 @@ function set_allocation_lp_simulation_data!(
         t_level::Float64,
     )::Nothing
     (; current_area) = p.current_basin_properties
-    (; scaling) = allocation_model
     (; interpolations, current_interpolation_index) = tabulated_rating_curve
 
     for key in allocation_lp_keys(allocation_model, AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint)
@@ -444,8 +443,8 @@ function set_allocation_lp_simulation_data!(
         qh = interpolations[current_interpolation_index[node_id.idx](t_level)]
         factor = level_reduction_factor(tabulated_rating_curve, node_id, p, t_level)
         capacity = factor * qh(h_a)
-        # Treat what is left of the capacity as closed when it is negligible, see MIN_SCALED_CAPACITY
-        closed = (factor < 1) && (capacity < MIN_SCALED_CAPACITY * scaling.flow)
+        # Treat what is left of the capacity as closed when it is negligible, see MIN_CAPACITY_FRACTION
+        closed = factor < MIN_CAPACITY_FRACTION
         set_allocation_lp_rhs!(allocation_model, row, closed ? 0.0 : capacity)
         if inflow_id.type == NodeType.Basin
             set_allocation_lp_storage_derivative!(
@@ -797,12 +796,12 @@ function update_allocation_lp_flow_bounds!(
         t::Float64,
         Δt_allocation::Float64,
     )::Nothing
-    (; scaling, flow_links_subnetwork) = allocation_model
+    (; flow_links_subnetwork) = allocation_model
     for flow_link in flow_links_subnetwork
         lower, upper = -Inf, Inf
         for node_id in flow_link
             node_lower, node_upper =
-                connector_flow_capacity_bounds(node_id, p, t, Δt_allocation, scaling.flow)
+                connector_flow_capacity_bounds(node_id, p, t, Δt_allocation)
             lower = max(lower, node_lower)
             upper = min(upper, node_upper)
         end

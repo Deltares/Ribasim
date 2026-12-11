@@ -58,7 +58,6 @@ end
 function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndependent)
     (; graph, allocation) = p_independent
     node_ids_in_subnetwork = NodeIDsInSubnetwork(p_independent, subnetwork_id)
-    scaling = ScalingFactors(p_independent, subnetwork_id)
     has_demand_priority =
         has_demand_priority_subnetwork(p_independent, node_ids_in_subnetwork)
 
@@ -95,7 +94,6 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
     build_allocation_lp!(builder, p_independent)
     return AllocationModel(;
         builder,
-        scaling,
         has_demand_priority,
         user_demand_supplied_volume,
         flow_demand_inflow_links,
