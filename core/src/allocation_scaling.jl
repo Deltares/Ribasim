@@ -79,11 +79,19 @@ function allocation_lp_block_unit(
 end
 
 """
-The flow scale (m³/s) and storage scale (m³) of the `subnetwork` scaling strategy. The storage scale
-is the mean of the half maximum storage and the current storage of the Basins of the subnetwork, and
-the flow scale that storage over the allocation timestep `Δt`. A subnetwork without Basins is scaled
-by its flows instead, see `typical_boundary_flow`, and keeps its previous flow scale if these are
-all zero.
+The reference storage (m³) of a Basin, by which its storage change and level errors are scaled:
+the mean of half its maximum storage and its current storage.
+"""
+function basin_reference_storage(p::Parameters, basin_id::NodeID)::Float64
+    max_storage = p.p_independent.basin.storage_to_level[basin_id.idx].t[end]
+    return (max_storage / 2 + p.current_basin_properties.current_storage[basin_id.idx]) / 2
+end
+
+"""
+The flow scale (m³/s) and storage scale (m³) of the subnetwork. The storage scale is the mean
+reference storage of its Basins, see `basin_reference_storage`, and the flow scale that storage over
+the allocation timestep `Δt`. A subnetwork without Basins is scaled by its flows instead, see
+`typical_boundary_flow`, and keeps its previous flow scale if these are all zero.
 """
 function allocation_lp_subnetwork_scales(
         allocation_model::AllocationModel,
@@ -92,36 +100,123 @@ function allocation_lp_subnetwork_scales(
         Δt::Float64,
         t_known::Float64,
     )::Tuple{Float64, Float64}
-    (; p_independent, current_basin_properties) = p
-    (; basin) = p_independent
-    (; current_storage) = current_basin_properties
     (; node_ids_in_subnetwork, boundary_flows, scaling) = allocation_model
     (; basin_ids_subnetwork) = node_ids_in_subnetwork
 
     if isempty(basin_ids_subnetwork)
-        flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, boundary_flows, t, t_known)
+        flow = typical_boundary_flow(p.p_independent, node_ids_in_subnetwork, boundary_flows, t, t_known)
         isnothing(flow) || (scaling.subnetwork_flow[] = flow)
         return scaling.subnetwork_flow[], scaling.subnetwork_flow[] * Δt
     else
-        n_basin = length(basin_ids_subnetwork)
-        mean_half_max_storage =
-            sum(id -> basin.storage_to_level[id.idx].t[end], basin_ids_subnetwork) / (2 * n_basin)
-        mean_storage = sum(id -> current_storage[id.idx], basin_ids_subnetwork) / n_basin
-        storage = (mean_half_max_storage + mean_storage) / 2
+        storage = sum(id -> basin_reference_storage(p, id), basin_ids_subnetwork) /
+            length(basin_ids_subnetwork)
         return storage / Δt, storage
     end
 end
 
 """
+The magnitude of the variable of a column for the `natural` scaling strategy, in physical units:
+
+- a storage change or level error of a Basin: its reference storage, see `basin_reference_storage`
+- the average level error of a priority: the mean reference storage of its Basins
+- a flow, allocated flow or flow change: the largest finite bound, like a capacity, a boundary
+  flow or a demand. Without one a flow is scaled by the reference storage over `Δt` of the Basins it
+  connects, and otherwise by the flow scale of the subnetwork `subnetwork_flow`.
+- otherwise the column is dimensionless, like a low storage factor or the error of a demand in
+  flow units, which is a fraction of the demand
+"""
+function allocation_lp_natural_scale(
+        allocation_model::AllocationModel,
+        block::AllocationLPColumnBlock.T,
+        key::AllocationLPKey,
+        column::Int,
+        p::Parameters,
+        Δt::Float64,
+        subnetwork_flow::Float64,
+    )::Float64
+    if block in (
+            AllocationLPColumnBlock.average_storage_unit_error_lower,
+            AllocationLPColumnBlock.average_storage_unit_error_upper,
+        )
+        storage_sum = 0.0
+        n_basin = 0
+        for error_key in allocation_lp_keys(allocation_model, AllocationLPColumnBlock.level_demand_error_lower_first)
+            error_key.demand_priority == key.demand_priority || continue
+            storage_sum += basin_reference_storage(p, error_key.node)
+            n_basin += 1
+        end
+        return iszero(n_basin) ? 1.0 : storage_sum / n_basin
+    elseif block in ALLOCATION_LP_STORAGE_COLUMNS
+        return basin_reference_storage(p, key.node)
+    elseif block in ALLOCATION_LP_FLOW_COLUMNS
+        lower = allocation_model.lp.col_lower[column]
+        upper = allocation_model.lp.col_upper[column]
+        bound = max(isfinite(lower) ? abs(lower) : 0.0, isfinite(upper) ? abs(upper) : 0.0)
+        bound > 0 && return bound
+        if block == AllocationLPColumnBlock.flow
+            from_id, to_id = allocation_lp_link(key)
+            if from_id.is_basin && to_id.is_basin
+                return sqrt(basin_reference_storage(p, from_id) * basin_reference_storage(p, to_id)) / Δt
+            elseif from_id.is_basin
+                return basin_reference_storage(p, from_id) / Δt
+            elseif to_id.is_basin
+                return basin_reference_storage(p, to_id) / Δt
+            end
+        end
+        return subnetwork_flow
+    else
+        return 1.0
+    end
+end
+
+"""
+Set the factors of the `natural` scaling strategy: per column the magnitude of its variable, see
+`allocation_lp_natural_scale`, and per row the inverse of its largest entry times these magnitudes,
+so that the largest entry of every row of the scaled LP is about 1.
+"""
+function set_allocation_lp_natural_scaling!(
+        allocation_model::AllocationModel,
+        p::Parameters,
+        Δt::Float64,
+        subnetwork_flow::Float64,
+    )::Nothing
+    (; scaling, column_axes, lp) = allocation_model
+    (; col_scale, row_scale) = scaling
+    for block in instances(AllocationLPColumnBlock.T)
+        columns = column_axes[allocation_lp_block_index(block)]
+        for (column, key) in zip(columns, allocation_lp_keys(allocation_model, block))
+            col_scale[column] = nearest_power_of_two(
+                allocation_lp_natural_scale(allocation_model, block, key, column, p, Δt, subnetwork_flow)
+            )
+        end
+    end
+
+    # The largest entry of each row times the magnitudes of the columns, then its inverse
+    (; A) = lp
+    rows = rowvals(A)
+    entries = nonzeros(A)
+    fill!(getdata(row_scale), 0.0)
+    for column in axes(A, 2), i in nzrange(A, column)
+        row = rows[i]
+        row_scale[row] = max(row_scale[row], abs(entries[i]) * col_scale[column])
+    end
+    for row in eachindex(row_scale)
+        largest = row_scale[row]
+        row_scale[row] = (iszero(largest) || !isfinite(largest)) ? 1.0 : inv(nearest_power_of_two(largest))
+    end
+    return nothing
+end
+
+"""
 Set the factors of the scaled LP for the allocation timestep from `t` to `t + Δt`, from the values
-of the LP in physical units, see `AllocationLPScaling`. They hold for all stages, and are set after
-`set_allocation_lp_values!` has set the values of the LP. `t_known` is the intervention time, see
-`update_allocation!`.
+of the LP in physical units, see `AllocationLPScaling` and `AllocationLPScalingStrategy`. They hold
+for all stages, and are set after `set_allocation_lp_values!` has set the values of the LP.
+`t_known` is the intervention time, see `update_allocation!`.
 
 A unit of a column of the scaled LP is `col_scale` physical units, so `col_scale` is the magnitude of
-a column, and a row is divided by its magnitude. The costs of a stage are scaled such that the
-largest is 1 in the scaled LP, and the row `objective_constraint` of a stage is scaled like its
-costs.
+a column, and a row is divided by its magnitude. Whatever the strategy, the costs of a stage are
+scaled such that the largest is 1 in the scaled LP, and the row `objective_constraint` of a stage is
+scaled like its costs.
 """
 function set_allocation_lp_scaling!(
         allocation_model::AllocationModel,
@@ -131,7 +226,8 @@ function set_allocation_lp_scaling!(
         t_known::Float64,
     )::Nothing
     (; scaling, column_axes, row_axes, stages) = allocation_model
-    (; strategy, col_scale, row_scale, stage_cost_scale) = scaling
+    (; col_scale, row_scale, stage_cost_scale) = scaling
+    strategy = scaling.strategy[]
 
     if strategy == AllocationLPScalingStrategy.subnetwork
         flow, storage = nearest_power_of_two.(allocation_lp_subnetwork_scales(allocation_model, p, t, Δt, t_known))
@@ -143,6 +239,12 @@ function set_allocation_lp_scaling!(
             rows = row_axes[allocation_lp_block_index(block)]
             view(getdata(row_scale), rows) .= inv(allocation_lp_block_unit(block, flow, storage))
         end
+    elseif strategy == AllocationLPScalingStrategy.natural
+        subnetwork_flow, _ = allocation_lp_subnetwork_scales(allocation_model, p, t, Δt, t_known)
+        set_allocation_lp_natural_scaling!(allocation_model, p, Δt, subnetwork_flow)
+    else
+        fill!(getdata(col_scale), 1.0)
+        fill!(getdata(row_scale), 1.0)
     end
 
     for (stage_idx, stage) in enumerate(stages)
