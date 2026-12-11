@@ -29,6 +29,61 @@ allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumn
     allocation_model.solution.col_value[allocation_lp_column(allocation_model, block, key)]
 
 """
+Count an allocation timestep that failed and is retried with half the timestep, for the subnetwork
+whose LP failed, since an allocation timestep is shared by all subnetworks.
+"""
+function reject_allocation_timestep!(allocation::Allocation, failure::AllocationFailure)::Nothing
+    for allocation_model in allocation.allocation_models
+        if allocation_model.subnetwork_id == failure.subnetwork_id
+            allocation_model.statistics.rejected_timesteps += 1
+        end
+    end
+    return nothing
+end
+
+"""
+Record the statistics of each subnetwork since the previous record, of the allocation from `t` to
+`t + Δt`, see `AllocationStatsRecordDatum`. `start` is the time (ns) at the previous record, or at
+the start of the intervention interval. The time of allocation that isn't of one subnetwork is
+shared equally. Returns the time of this record (ns).
+"""
+function record_allocation_stats!(allocation::Allocation, t::Float64, Δt::Float64, start::UInt64)::UInt64
+    (; allocation_models, record_stats) = allocation
+    now = time_ns()
+    isempty(allocation_models) && return now
+    # The time (s) of the subnetworks themselves, and the rest shared equally
+    own_time = 0.0
+    for model in allocation_models
+        own_time += model.statistics.computation_time - model.statistics_recorded[].computation_time
+    end
+    shared_time = max((now - start) / 1.0e9 - own_time, 0.0) / length(allocation_models)
+    for allocation_model in allocation_models
+        (; statistics, statistics_recorded, subnetwork_id) = allocation_model
+        s, s0 = statistics, statistics_recorded[]
+        accepted_timesteps = s.accepted_timesteps - s0.accepted_timesteps
+        push!(
+            record_stats,
+            AllocationStatsRecordDatum(
+                t,
+                subnetwork_id,
+                (s.computation_time - s0.computation_time + shared_time) * 1000.0,
+                accepted_timesteps,
+                s.rejected_timesteps - s0.rejected_timesteps,
+                Δt / accepted_timesteps,
+                s.lp_solves - s0.lp_solves,
+                s.fallback_constrained - s0.fallback_constrained,
+                s.fallback_relaxed - s0.fallback_relaxed,
+                s.fallback_no_presolve - s0.fallback_no_presolve,
+                s.fallback_loose_tolerance - s0.fallback_loose_tolerance,
+                s.simplex_iterations - s0.simplex_iterations,
+            ),
+        )
+        statistics_recorded[] = deepcopy(statistics)
+    end
+    return now
+end
+
+"""
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
 ulps short of an active bound, in the units of the scaled LP, see `scale_allocation_lp!`.
 """

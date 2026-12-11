@@ -474,6 +474,21 @@ AllocationNetworks(p_independent::ParametersIndependent)::AllocationNetworks =
     AllocationNetworks(; p_independent.allocation.allocation_models)
 
 """
+    @timed_for allocation_model expr
+
+Evaluate `expr`, add its wall time to the computation time of the subnetwork of `allocation_model`,
+and return its value. This is a macro rather than a function that takes a closure, like `@threaded`.
+"""
+macro timed_for(allocation_model, expr)
+    return quote
+        local start = time_ns()
+        local value = $(esc(expr))
+        $(esc(allocation_model)).statistics.computation_time += (time_ns() - start) / 1.0e9
+        value
+    end
+end
+
+"""
 Optimize the allocation LPs of all subnetworks for one allocation timestep, up to reading the
 results, see `update_allocation!`. The linearization of the flows is that of this timestep, see
 `linearize_flows!`.
@@ -500,7 +515,9 @@ function optimize_allocation_lps!(
     foreach(release_allocation_lp_stages!, allocation_models)
 
     for i in secondary_indices
-        set_allocation_lp_values!(allocation_models[i], p, t, Δt, linearization, t_known)
+        @timed_for allocation_models[i] begin
+            set_allocation_lp_values!(allocation_models[i], p, t, Δt, linearization, t_known)
+        end
     end
 
     if !iszero(primary_index)
@@ -508,30 +525,34 @@ function optimize_allocation_lps!(
         for i in secondary_indices
             allocation_model = allocation_models[i]
             (; subnetwork_id) = allocation_model
-            preprocess_allocation_lp_demand_collection!(allocation_model, p.p_independent)
-            status, failed_stage = optimize_allocation_lp!(
-                allocation_model;
-                primary_network_connections = primary_network_connections[subnetwork_id],
-            )
+            status, failed_stage = @timed_for allocation_model begin
+                preprocess_allocation_lp_demand_collection!(allocation_model, p.p_independent)
+                optimize_allocation_lp!(
+                    allocation_model;
+                    primary_network_connections = primary_network_connections[subnetwork_id],
+                )
+            end
             allocation_lp_is_optimal(status) || return status, subnetwork_id, failed_stage
             # The allocation to this network solves its LP again, with new flow bounds
             release_allocation_lp_stages!(allocation_model)
         end
 
-        set_allocation_lp_values!(
-            allocation_models[primary_index],
-            p,
-            t,
-            Δt,
-            linearization,
-            t_known;
-            secondary_networks,
-        )
+        @timed_for allocation_models[primary_index] begin
+            set_allocation_lp_values!(
+                allocation_models[primary_index],
+                p,
+                t,
+                Δt,
+                linearization,
+                t_known;
+                secondary_networks,
+            )
+        end
     end
 
     # Allocate in all networks, starting with the primary network if it exists
     for (i, allocation_model) in enumerate(allocation_models)
-        status, failed_stage = optimize_allocation_lp!(allocation_model)
+        status, failed_stage = @timed_for allocation_model optimize_allocation_lp!(allocation_model)
         allocation_lp_is_optimal(status) ||
             return status, allocation_model.subnetwork_id, failed_stage
         i == primary_index &&

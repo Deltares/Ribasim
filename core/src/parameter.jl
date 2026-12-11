@@ -321,6 +321,27 @@ struct AllocationControlRecordDatum
     flow_rate::Float64
 end
 
+"""
+The statistics of the allocation of one subnetwork over an intervention interval, or over an
+allocation timestep if `saveat` is 0, for `allocation_stats.nc`. The `computation_time` (ms) is that
+of the subnetwork, plus an equal share of the time of allocation that isn't of one subnetwork, such
+as the linearization of the flows. The counts are those of `AllocationLPStatistics`.
+"""
+struct AllocationStatsRecordDatum
+    time::Float64
+    subnetwork_id::Int32
+    computation_time::Float64
+    accepted_timesteps::Int
+    rejected_timesteps::Int
+    dt::Float64
+    lp_solves::Int
+    fallback_constrained::Int
+    fallback_relaxed::Int
+    fallback_no_presolve::Int
+    fallback_loose_tolerance::Int
+    simplex_iterations::Int
+end
+
 """Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""
 struct LinearizationTag end
 
@@ -393,6 +414,10 @@ record_demand: A record of demands and allocated flows for nodes that have these
 record_flow: A record of all flows computed by allocation optimization, eventually saved to
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
+record_stats: A record of the statistics of the allocation of each subnetwork, see
+    `AllocationStatsRecordDatum`
+computation_time_ns: The wall time of all allocation so far (ns), which the computation time in
+    `solver_stats.nc` leaves out
 flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
 networks: The primary network and secondary networks of the allocation models, see `AllocationNetworks`
 """
@@ -409,6 +434,8 @@ networks: The primary network and secondary networks of the allocation models, s
     record_demand::Vector{DemandRecordDatum} = []
     record_flow::Vector{FlowRecordDatum} = []
     record_control::Vector{AllocationControlRecordDatum} = []
+    record_stats::Vector{AllocationStatsRecordDatum} = []
+    computation_time_ns::Base.RefValue{UInt64} = Ref(UInt64(0))
     # Set when allocation is initialized, since its size follows from the model
     flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
     # The LPs of the subnetworks, set when allocation is initialized, after the allocation models
