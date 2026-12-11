@@ -436,7 +436,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="allowed-connectivity" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Allowed connectivity</h1>
 <p>The diagram below shows every allowed upstream and downstream node type for each node type that can have flow links. Each group has its own nodes, with upstream neighbors on the left, downstream neighbors on the right, and flow directed from left to right. This is a connectivity illustration, not a valid simulation model.</p>
-<div id="2e7bc0cd" class="cell" data-fig-height="30" data-fig-width="5" data-execution_count="1">
+<div id="959511ef" class="cell" data-fig-height="30" data-fig-width="5" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="op">%</span>run ..<span class="op">/</span>..<span class="op">/</span>utils<span class="op">/</span>plot_node_connectivity.py</span>
@@ -945,6 +945,7 @@ Note
 <li>A Pump or Outlet that takes water from a Basin has a <code>min_upstream_level</code> that is not below the Basin bottom.</li>
 <li>The lowest level of a TabulatedRatingCurve that takes water from a Basin is not below the Basin bottom.</li>
 <li>For a ManningResistance, <code>profile_width</code> and <code>profile_slope</code> are not both zero, also not after a control state update.</li>
+<li>A LevelBoundary connected to a ManningResistance has a <code>bottom</code>, which is the same in all rows of the node in the Time table.</li>
 </ul>
 </section>
 <section id="control" class="level2" data-number="3.5">

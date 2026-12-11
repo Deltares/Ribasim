@@ -424,7 +424,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </header>
 
 
-<p>LevelBoundary is a node whose water level is determined by the input. It can be used as a boundary condition like the level of the sea or a lake. Since the water level is unaffected by flow, it acts like an infinitely large Basin. Connect the LevelBoundary to a node that will look at the level to calculate the flow, like a LinearResistance.</p>
+<p>LevelBoundary is a node whose water level is determined by the input. It can be used as a boundary condition like the level of the sea or a lake. Since the water level is unaffected by flow, it acts like an infinitely large Basin. Connect the LevelBoundary to a node that will look at the level to calculate the flow, like a LinearResistance. A LevelBoundary connected to a ManningResistance needs a <code>bottom</code>, the bottom of the reach at the LevelBoundary end.</p>
 <section id="allowed-connectivity" class="level1" data-number="1">
 <h1 data-number="1"><span class="header-section-number">1</span> Allowed connectivity</h1>
 <p>The diagram below shows which node types are allowed directly upstream (left) and downstream (right) of this node. This is a connectivity illustration, not a valid simulation model.</p>
@@ -451,16 +451,27 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <details class="code-fold">
 <summary>Code</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="fu">include</span>(<span class="st">"../../../utils/gen_docs_table.jl"</span>)</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(Ribasim.Schema.LevelBoundary.Static)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    Ribasim.Schema.LevelBoundary.Static;</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    restrictions <span class="op">=</span> <span class="fu">Dict</span>(<span class="op">:</span>bottom <span class="op">=&gt;</span> <span class="st">"required when connected to a ManningResistance"</span>),</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 7%">
+<col style="width: 12%">
+<col style="width: 58%">
+</colgroup>
 <thead>
 <tr class="header">
 <th>column</th>
 <th>type</th>
 <th>unit</th>
 <th>optional</th>
+<th>restriction</th>
 </tr>
 </thead>
 <tbody>
@@ -469,12 +480,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td>Int32</td>
 <td>-</td>
 <td>x</td>
+<td>-</td>
 </tr>
 <tr class="even">
 <td>level</td>
 <td>Float64</td>
 <td>m</td>
 <td>x</td>
+<td>-</td>
+</tr>
+<tr class="odd">
+<td>bottom</td>
+<td>Float64</td>
+<td>m</td>
+<td>✓</td>
+<td>required when connected to a ManningResistance</td>
 </tr>
 </tbody>
 </table>
@@ -483,20 +503,31 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="time" class="level2" data-number="2.2">
 <h2 data-number="2.2" class="anchored" data-anchor-id="time"><span class="header-section-number">2.2</span> Time</h2>
-<p>This table is the transient form of the <code>LevelBoundary</code> table. The only difference is that a time column is added. With this the levels can be updated over time. In between the given times the level is block interpolated (forward fill), and outside the level is constant given by the nearest time value. Note that a <code>node_id</code> can be either in this table or in the static one, but not both.</p>
+<p>This table is the transient form of the <code>LevelBoundary</code> table. The only difference is that a time column is added. With this the levels can be updated over time, but not the <code>bottom</code>: all rows of a node must have the same <code>bottom</code>. In between the given times the level is block interpolated (forward fill), and outside the level is constant given by the nearest time value. Note that a <code>node_id</code> can be either in this table or in the static one, but not both.</p>
 <div id="6" class="cell" data-execution_count="1">
 <details class="code-fold">
 <summary>Code</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(Ribasim.Schema.LevelBoundary.<span class="dt">Time</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode julia code-with-copy"><code class="sourceCode julia"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="fu">table_from_schema</span>(</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    Ribasim.Schema.LevelBoundary.<span class="dt">Time</span>;</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    restrictions <span class="op">=</span> <span class="fu">Dict</span>(<span class="op">:</span>bottom <span class="op">=&gt;</span> <span class="st">"required when connected to a ManningResistance, constant per node"</span>),</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display cell-output-markdown" data-execution_count="1">
 <table class="caption-top table table-sm table-striped small">
+<colgroup>
+<col style="width: 8%">
+<col style="width: 9%">
+<col style="width: 5%">
+<col style="width: 9%">
+<col style="width: 65%">
+</colgroup>
 <thead>
 <tr class="header">
 <th>column</th>
 <th>type</th>
 <th>unit</th>
 <th>optional</th>
+<th>restriction</th>
 </tr>
 </thead>
 <tbody>
@@ -505,18 +536,28 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td>Int32</td>
 <td>-</td>
 <td>x</td>
+<td>-</td>
 </tr>
 <tr class="even">
 <td>time</td>
 <td>DateTime</td>
 <td>-</td>
 <td>x</td>
+<td>-</td>
 </tr>
 <tr class="odd">
 <td>level</td>
 <td>Float64</td>
 <td>m</td>
 <td>x</td>
+<td>-</td>
+</tr>
+<tr class="even">
+<td>bottom</td>
+<td>Float64</td>
+<td>m</td>
+<td>✓</td>
+<td>required when connected to a ManningResistance, constant per node</td>
 </tr>
 </tbody>
 </table>
@@ -592,7 +633,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="equations" class="level1" data-number="3">
 <h1 data-number="3"><span class="header-section-number">3</span> Equations</h1>
-<p>A LevelBoundary can be connected to a Basin via a LinearResistance. This boundary node will then exchange water with the Basin based on the difference in water level between the two.</p>
+<p>A LevelBoundary can be connected to a Basin via a LinearResistance. This boundary node will then exchange water with the Basin based on the difference in water level between the two. Via a <a href="../../reference/node/manning-resistance.html">ManningResistance</a> the LevelBoundary acts like a Basin with its <code>bottom</code> as bottom. The water depth at the LevelBoundary end is then the level above the <code>bottom</code>, and no water flows from the LevelBoundary once its level drops to the sill, the higher of the two bottoms.</p>
 </section>
 <section id="behavior-in-allocation" class="level1" data-number="4">
 <h1 data-number="4"><span class="header-section-number">4</span> Behavior in allocation</h1>
