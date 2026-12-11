@@ -362,3 +362,40 @@ end
             iszero(junior_allocated)
     end
 end
+
+@testitem "Allocation LP gives the same allocation with every scaling strategy" begin
+    import BasicModelInterface as BMI
+    using DataFrames: DataFrame
+    using Ribasim: AllocationLPScalingStrategy
+
+    # A primary network with secondary networks, and Basins of different sizes
+    for model_name in ("medium_primary_secondary_network", "allocation_training")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
+        models = map(instances(AllocationLPScalingStrategy.T)) do strategy
+            model = Ribasim.Model(toml_path)
+            for allocation_model in model.integrator.p.p_independent.allocation.allocation_models
+                allocation_model.scaling.strategy[] = strategy
+            end
+            BMI.update_until(model, 10 * 86400.0)
+            model
+        end
+        # A demand priority that a node doesn't have is allocated NaN
+        allocated = [DataFrame(Ribasim.allocation_data(model)).allocated for model in models]
+        for other in allocated[2:end]
+            @test isapprox(other, first(allocated); rtol = 1.0e-5, nans = true)
+        end
+
+        if model_name == "allocation_training"
+            # The natural scaling follows the storage of each Basin
+            natural = models[findfirst(==(AllocationLPScalingStrategy.natural), instances(AllocationLPScalingStrategy.T))]
+            storage_scales = reduce(
+                vcat,
+                [
+                    collect(allocation_model.scaling.col_scale.basin_storage_change) for
+                        allocation_model in natural.integrator.p.p_independent.allocation.allocation_models
+                ],
+            )
+            @test allunique(storage_scales)
+        end
+    end
+end

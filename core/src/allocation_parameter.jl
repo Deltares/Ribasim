@@ -448,8 +448,11 @@ How the column and row factors of the scaled LP are chosen, see `set_allocation_
 
 - `subnetwork`: one flow scale and one storage scale per subnetwork, see
   `allocation_lp_subnetwork_scales`, for all columns and rows in flow and storage units
+- `natural`: per column the magnitude of its variable, see `allocation_lp_natural_scale`, and per
+  row the largest of its entries times these magnitudes
+- `none`: no scaling of the columns and rows, which leaves it to HiGHS
 """
-@enumx AllocationLPScalingStrategy subnetwork
+@enumx AllocationLPScalingStrategy subnetwork natural none
 
 "The scaling strategy of the allocation LPs"
 const ALLOCATION_LP_SCALING_STRATEGY = AllocationLPScalingStrategy.subnetwork
@@ -460,7 +463,7 @@ The scaling of the LP that HiGHS solves, see `scale_allocation_lp!`. HiGHS gets 
 of two, so that scaling is exact.
 """
 @kwdef struct AllocationLPScaling
-    strategy::AllocationLPScalingStrategy.T = ALLOCATION_LP_SCALING_STRATEGY
+    strategy::Base.RefValue{AllocationLPScalingStrategy.T} = Ref(ALLOCATION_LP_SCALING_STRATEGY)
     col_scale::AllocationLPColumnVector{Float64}
     row_scale::AllocationLPRowVector{Float64}
     # The scale of the costs of each stage
