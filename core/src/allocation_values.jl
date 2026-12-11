@@ -82,8 +82,8 @@ end
 
 function switch_off_allocation_lp_row!(allocation_model::AllocationModel, row)::Nothing
     i = allocation_lp_row(allocation_model, row...)
-    allocation_model.row_lower[i] = -Inf
-    allocation_model.row_upper[i] = Inf
+    allocation_model.lp.row_lower[i] = -Inf
+    allocation_model.lp.row_upper[i] = Inf
     return nothing
 end
 
@@ -186,7 +186,7 @@ Base.@constprop :aggressive function allocation_lp_slot(
         (column_block, column_key),
     )::Int
     slot = allocation_lp_slot(
-        allocation_model.A,
+        allocation_model.lp.A,
         allocation_lp_row(allocation_model, row_block, row_key),
         allocation_lp_column(allocation_model, column_block, column_key),
     )
@@ -202,7 +202,7 @@ Base.@constprop :aggressive function set_allocation_lp_coefficient!(
         column,
         value::Float64,
     )::Nothing
-    nonzeros(allocation_model.A)[allocation_lp_slot(allocation_model, row, column)] = value
+    nonzeros(allocation_model.lp.A)[allocation_lp_slot(allocation_model, row, column)] = value
     return nothing
 end
 
@@ -211,7 +211,7 @@ Base.@constprop :aggressive function get_allocation_lp_coefficient(
         row,
         column,
     )::Float64
-    return nonzeros(allocation_model.A)[allocation_lp_slot(allocation_model, row, column)]
+    return nonzeros(allocation_model.lp.A)[allocation_lp_slot(allocation_model, row, column)]
 end
 
 """
@@ -224,8 +224,8 @@ Base.@constprop :aggressive function set_allocation_lp_rhs!(
         value::Float64,
     )::Nothing
     row = allocation_lp_row(allocation_model, block, key)
-    allocation_model.row_lower[row] = block in ALLOCATION_LP_ROWS_LESS ? -Inf : value
-    allocation_model.row_upper[row] = block in ALLOCATION_LP_ROWS_GREATER ? Inf : value
+    allocation_model.lp.row_lower[row] = block in ALLOCATION_LP_ROWS_LESS ? -Inf : value
+    allocation_model.lp.row_upper[row] = block in ALLOCATION_LP_ROWS_GREATER ? Inf : value
     return nothing
 end
 
@@ -236,8 +236,8 @@ Base.@constprop :aggressive function set_allocation_lp_bounds!(
         upper::Float64,
     )::Nothing
     column = allocation_lp_column(allocation_model, block, key)
-    allocation_model.col_lower[column] = lower
-    allocation_model.col_upper[column] = upper
+    allocation_model.lp.col_lower[column] = lower
+    allocation_model.lp.col_upper[column] = upper
     return nothing
 end
 
@@ -246,7 +246,7 @@ Base.@constprop :aggressive function get_allocation_lp_bounds(
         (block, key),
     )::Tuple{Float64, Float64}
     column = allocation_lp_column(allocation_model, block, key)
-    return allocation_model.col_lower[column], allocation_model.col_upper[column]
+    return allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
 end
 
 """
@@ -872,7 +872,8 @@ error in the row of the average error is minus its demand divided by the total d
 function normalize_allocation_lp_flow_demand!(
         allocation_model::AllocationModel,
     )::Nothing
-    (; A, column_axes, flow_unit_demand, flow_unit_demand_total) = allocation_model
+    (; column_axes, flow_unit_demand, flow_unit_demand_total) = allocation_model
+    (; A) = allocation_model.lp
     entries = nonzeros(A)
     # Every objective has its last stage once
     for stage in allocation_model.stages

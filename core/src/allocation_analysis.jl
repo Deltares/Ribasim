@@ -3,7 +3,7 @@ The names of all columns and all rows of an allocation LP, in their order in the
 `allocation_lp_name`.
 """
 function allocation_lp_names(allocation_model::AllocationModel)::Tuple{Vector{String}, Vector{String}}
-    n_row, n_column = size(allocation_model.A)
+    n_row, n_column = size(allocation_model.lp.A)
     column_names = Vector{String}(undef, n_column)
     row_names = Vector{String}(undef, n_row)
     for block in instances(AllocationLPColumnBlock.T), key in allocation_lp_keys(allocation_model, block)
@@ -42,9 +42,11 @@ feasibility relaxation of HiGHS, which minimizes the sum of the violations. With
 is empty.
 """
 function allocation_lp_iis(allocation_model::AllocationModel)::Vector{String}
-    (; A, highs) = allocation_model
+    (; highs) = allocation_model
+    (; A) = allocation_model.lp
     n_row, n_column = size(A)
-    pass_allocation_lp!(allocation_model)
+    # In physical units, so that the violations are too
+    pass_allocation_lp!(allocation_model; scaled = false)
 
     # The default strategy only finds rows that are infeasible by themselves
     set_allocation_lp_option!(
@@ -74,8 +76,8 @@ function allocation_lp_iis(allocation_model::AllocationModel)::Vector{String}
     HiGHS.Highs_getSolution(highs.ptr, column_value, zeros(n_column), row_value, zeros(n_row))
 
     column_names, row_names = allocation_lp_names(allocation_model)
-    col_lower, col_upper = getdata(allocation_model.col_lower), getdata(allocation_model.col_upper)
-    row_lower, row_upper = getdata(allocation_model.row_lower), getdata(allocation_model.row_upper)
+    col_lower, col_upper = getdata(allocation_model.lp.col_lower), getdata(allocation_model.lp.col_upper)
+    row_lower, row_upper = getdata(allocation_model.lp.row_lower), getdata(allocation_model.lp.row_upper)
     # The transpose has the terms of a row in a column
     A_transposed = sparse(transpose(A))
 
@@ -111,7 +113,8 @@ bounds and right hand sides are written to `path`, and every matrix coefficient 
 thresholds is also logged as an error.
 """
 function analyze_allocation_lp_scaling(allocation_model::AllocationModel, path::String)::Nothing
-    (; A, highs) = allocation_model
+    (; highs) = allocation_model
+    (; A) = allocation_model.lp
     threshold = Ref(0.0)
     HiGHS.Highs_getDoubleOptionValue(highs.ptr, "small_matrix_value", threshold)
     threshold_small = threshold[]
@@ -127,9 +130,9 @@ function analyze_allocation_lp_scaling(allocation_model::AllocationModel, path::
     open(path, "w") do io
         println(io, "Ranges of the absolute values that are finite and nonzero:")
         println(io, "matrix: ", range_text(nonzeros(A)))
-        println(io, "cost:   ", range_text(getdata(allocation_model.col_cost)))
-        println(io, "bounds: ", range_text(vcat(getdata(allocation_model.col_lower), getdata(allocation_model.col_upper))))
-        println(io, "rhs:    ", range_text(vcat(getdata(allocation_model.row_lower), getdata(allocation_model.row_upper))))
+        println(io, "cost:   ", range_text(getdata(allocation_model.lp.col_cost)))
+        println(io, "bounds: ", range_text(vcat(getdata(allocation_model.lp.col_lower), getdata(allocation_model.lp.col_upper))))
+        println(io, "rhs:    ", range_text(vcat(getdata(allocation_model.lp.row_lower), getdata(allocation_model.lp.row_upper))))
         println(io, "Thresholds of HiGHS: small $threshold_small, large $threshold_large")
         for column in axes(A, 2), i in nzrange(A, column)
             coefficient = nonzeros(A)[i]

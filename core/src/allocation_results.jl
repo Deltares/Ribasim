@@ -26,7 +26,7 @@ end
 
 "The value of a column in the latest solution"
 allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumnBlock.T, key)::Float64 =
-    allocation_model.col_value[allocation_lp_column(allocation_model, block, key)]
+    allocation_model.solution.col_value[allocation_lp_column(allocation_model, block, key)]
 
 """
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
@@ -38,8 +38,8 @@ function allocation_lp_bounds_hit(
         key,
     )::Tuple{Bool, Bool}
     column = allocation_lp_column(allocation_model, block, key)
-    lower, upper = allocation_model.col_lower[column], allocation_model.col_upper[column]
-    value = allocation_model.col_value[column]
+    lower, upper = allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
+    value = allocation_model.solution.col_value[column]
     tol(bound) = 1.0e-9 * max(1.0, abs(bound))
     return isfinite(lower) && value ≤ lower + tol(lower),
         isfinite(upper) && value ≥ upper - tol(upper)
@@ -328,11 +328,12 @@ allocation_lp_name(block, key::AllocationLPKey)::String =
 
 """
 Write the allocation LP to a file, with its current cost and bounds and the names of its columns and
-rows. The format follows from the extension of `path`, see `Highs_writeModel`.
+rows, in physical units, not scaled like HiGHS solves it. The format follows from the extension of
+`path`, see `Highs_writeModel`.
 """
 function write_allocation_lp(allocation_model::AllocationModel, path::String)::Nothing
     (; highs) = allocation_model
-    pass_allocation_lp!(allocation_model)
+    pass_allocation_lp!(allocation_model; scaled = false)
     column_names, row_names = allocation_lp_names(allocation_model)
     for (column, name) in enumerate(column_names)
         HiGHS.Highs_passColName(highs.ptr, column - 1, name)
@@ -407,9 +408,9 @@ function allocation_lp_failure(
         Allocation optimization for subnetwork $subnetwork_id at t = $t s is $status_name, when optimizing for $stage.
         $analysis
         The LP is written to $lp_path, and the ranges of its coefficients to $scaling_path.
-        Fixed columns of previous stages: $(length(allocation_model.bounds_before_fixing))
-        Fixed rows of previous stages:    $(length(allocation_model.row_bounds_before_fixing))
-        Constrained previous stages:      $(length(allocation_model.constrained_stages))
+        Fixed columns of previous stages: $(length(allocation_model.hand_over.bounds_before_fixing))
+        Fixed rows of previous stages:    $(length(allocation_model.hand_over.row_bounds_before_fixing))
+        Constrained previous stages:      $(length(allocation_model.hand_over.constrained_stages))
         """,
     )
 end
