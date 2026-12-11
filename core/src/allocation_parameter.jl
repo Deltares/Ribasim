@@ -415,14 +415,79 @@ become row and column indices when the sizes of all blocks are known.
 end
 
 """
+The values of an allocation LP that can change after it is assembled: the matrix, and the costs and
+bounds of the columns and rows. HiGHS takes the lower and upper bounds as two vectors. The equalities
+have equal `row_lower` and `row_upper`, the inequalities an infinite bound on one side, see
+`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. An `AllocationModel` has these in physical
+units and scaled as HiGHS solves them, see `scale_allocation_lp!`.
+"""
+@kwdef struct AllocationLPValues
+    # The matrix, whose pattern doesn't change after it is assembled
+    A::SparseMatrixCSC{Float64, HiGHS.HighsInt}
+    # The cost of each column in the stage that is optimized
+    col_cost::AllocationLPColumnVector{Float64}
+    col_lower::AllocationLPColumnVector{Float64}
+    col_upper::AllocationLPColumnVector{Float64}
+    row_lower::AllocationLPRowVector{Float64}
+    row_upper::AllocationLPRowVector{Float64}
+end
+
+"""
+The solution of the latest solve of an allocation LP, in physical units: the values and reduced costs
+of the columns, and the values and duals of the rows, see `solve_allocation_lp!`.
+"""
+@kwdef struct AllocationLPSolution
+    col_value::AllocationLPColumnVector{Float64}
+    col_dual::AllocationLPColumnVector{Float64} = zero(col_value)
+    row_value::AllocationLPRowVector{Float64}
+    row_dual::AllocationLPRowVector{Float64} = zero(row_value)
+end
+
+"""
+The scaling of the LP that HiGHS solves, see `scale_allocation_lp!`. HiGHS gets the column
+`x / col_scale`, the row `row_scale * aᵀx` and the costs times `cost_scale`. The factors are powers
+of two, so that scaling is exact.
+"""
+@kwdef struct AllocationLPScaling
+    col_scale::AllocationLPColumnVector{Float64}
+    row_scale::AllocationLPRowVector{Float64}
+    # The scale of the costs of each stage
+    stage_cost_scale::Vector{Float64}
+    # The scale of the costs of the stage that is optimized
+    cost_scale::Base.RefValue{Float64} = Ref(1.0)
+end
+
+"""
+The hand-over between the stages of the lexicographic optimization, see `optimize_allocation_lp!`:
+which stages are retained, and the columns and rows that are fixed or the stages that are
+constrained so that the next stages can't make them worse.
+"""
+@kwdef struct AllocationLPHandOver
+    # The retained stages that were solved
+    retained_stages::Vector{Int} = []
+    # The retained stages of which the row `objective_constraint` is switched on
+    constrained_stages::Vector{Int} = []
+    # The columns and rows to fix before the next stage, with the bound to fix them at
+    columns_to_fix::Vector{Tuple{Int, Float64}} = []
+    rows_to_fix::Vector{Tuple{Int, Float64}} = []
+    # The fixed columns and rows, with their bounds before they were fixed
+    bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
+    row_bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
+    # Buffers of `select_allocation_lp_bounds_to_fix!`, so that it doesn't allocate
+    cost_changes::Vector{Float64} = []
+    cost_change_order::Vector{Int} = []
+    sort_scratch::Vector{Int} = []
+    fix_bound::Vector{Bool} = []
+end
+
+"""
 The allocation of one subnetwork: its nodes, its state between allocation timesteps, and its LP.
 Every field follows from the `builder` and a few arguments, see `AllocationModel(subnetwork_id,
 p_independent)`. All memory is allocated here, so an allocation timestep doesn't allocate.
 
-The LP is the sparse matrix `A` and where the blocks of columns and rows are. They follow from the
-`builder`, which keeps the identifiers of the columns and rows. Only `A.nzval` changes after
-assembly. The equalities have equal `row_lower` and `row_upper`, the inequalities an infinite
-bound on one side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
+The LP is the sparse matrix `lp.A` and where the blocks of columns and rows are. They follow from
+the `builder`, which keeps the identifiers of the columns and rows. Only the entries of the matrix
+change after assembly.
 """
 @kwdef struct AllocationModel
     # The builder of the LP, from which the subnetwork and the LP follow
@@ -484,30 +549,31 @@ bound on one side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS
     # Per block the position of each identifier in it, for the set up and diagnostics
     column_position::AllocationLPPositions = builder.column_position
     row_position::AllocationLPPositions = builder.row_position
-    # The matrix, whose pattern doesn't change after it is assembled
-    A::SparseMatrixCSC{Float64, HiGHS.HighsInt} = allocation_lp_matrix!(builder)
-    # The 0-based start of each column in `nonzeros(A)` and row index of each entry, for HiGHS
-    a_start0::Vector{HiGHS.HighsInt} = A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
-    a_index0::Vector{HiGHS.HighsInt} = rowvals(A) .- HiGHS.HighsInt(1)
     # The range of each block of columns and rows
     column_axes::AllocationLPColumnAxes = allocation_lp_axes(AllocationLPColumnAxes, column_keys)
     row_axes::AllocationLPRowAxes = allocation_lp_axes(AllocationLPRowAxes, row_keys)
-    # The bounds of the columns and rows; HiGHS takes the lower and upper bounds as two vectors
-    col_lower::AllocationLPColumnVector{Float64} = allocation_lp_static_col_lower(column_axes)
-    col_upper::AllocationLPColumnVector{Float64} = allocation_lp_static_col_upper(column_axes)
-    row_lower::AllocationLPRowVector{Float64} = allocation_lp_static_row_lower(row_axes)
-    row_upper::AllocationLPRowVector{Float64} = allocation_lp_static_row_upper(row_axes)
-    # The cost of each column in the stage that is optimized
-    col_cost::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
+    # The matrix, costs and bounds in physical units
+    lp::AllocationLPValues = AllocationLPValues(;
+        A = allocation_lp_matrix!(builder),
+        col_cost = allocation_lp_vector(column_axes, 0.0),
+        col_lower = allocation_lp_static_col_lower(column_axes),
+        col_upper = allocation_lp_static_col_upper(column_axes),
+        row_lower = allocation_lp_static_row_lower(row_axes),
+        row_upper = allocation_lp_static_row_upper(row_axes),
+    )
+    # The same, scaled as HiGHS solves them
+    scaled_lp::AllocationLPValues = deepcopy(lp)
+    # The 0-based start of each column in `nonzeros(A)` and row index of each entry, for HiGHS
+    a_start0::Vector{HiGHS.HighsInt} = lp.A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
+    a_index0::Vector{HiGHS.HighsInt} = rowvals(lp.A) .- HiGHS.HighsInt(1)
     # Per column, the demand in flow units of the column of its first error, see
     # `AllocationLPCostSource`
-    flow_unit_demand::AllocationLPColumnVector{Float64} = copy(col_cost)
-    # The solution of the latest solve: the values and reduced costs of the columns, and the values
-    # and duals of the rows, see `solve_allocation_lp!`
-    col_value::AllocationLPColumnVector{Float64} = copy(col_cost)
-    col_dual::AllocationLPColumnVector{Float64} = copy(col_cost)
-    row_value::AllocationLPRowVector{Float64} = allocation_lp_vector(row_axes, 0.0)
-    row_dual::AllocationLPRowVector{Float64} = copy(row_value)
+    flow_unit_demand::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
+    # The solution of the latest solve
+    solution::AllocationLPSolution = AllocationLPSolution(;
+        col_value = allocation_lp_vector(column_axes, 0.0),
+        row_value = allocation_lp_vector(row_axes, 0.0),
+    )
     # The instance of HiGHS that solves this LP
     highs::AllocationLPHighs = AllocationLPHighs()
     # The feasibility tolerance of the latest solve, which a retry loosens
@@ -515,24 +581,17 @@ bound on one side, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS
 
     # The lexicographic optimization, see `optimize_allocation_lp!`
     # The stages, in the order in which they are optimized
-    stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, A)
+    stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, lp.A)
     # The value of each stage in the latest solution
     stage_values::Vector{Float64} = zeros(length(stages))
-    # The retained stages that were solved
-    retained_stages::Vector{Int} = []
-    # The retained stages of which the row `objective_constraint` is switched on
-    constrained_stages::Vector{Int} = []
-    # The columns and rows to fix before the next stage, with the bound to fix them at
-    columns_to_fix::Vector{Tuple{Int, Float64}} = []
-    rows_to_fix::Vector{Tuple{Int, Float64}} = []
-    # The fixed columns and rows, with their bounds before they were fixed
-    bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
-    row_bounds_before_fixing::Vector{Tuple{Int, Float64, Float64}} = []
-    # Buffers of `select_allocation_lp_bounds_to_fix!`, so that it doesn't allocate
-    cost_changes::Vector{Float64} = []
-    cost_change_order::Vector{Int} = []
-    sort_scratch::Vector{Int} = []
-    fix_bound::Vector{Bool} = []
+    # The scaling of the LP that HiGHS solves
+    lp_scaling::AllocationLPScaling = AllocationLPScaling(;
+        col_scale = allocation_lp_vector(column_axes, 1.0),
+        row_scale = allocation_lp_vector(row_axes, 1.0),
+        stage_cost_scale = ones(length(stages)),
+    )
+    # The hand-over between the stages
+    hand_over::AllocationLPHandOver = AllocationLPHandOver()
 
     # The flows per link of the physical layer while they are saved, see `save_allocation_lp_flows!`
     horizontal_flow_record::OrderedDict{Tuple{NodeID, NodeID}, FlowRecordDatum} = OrderedDict()

@@ -146,7 +146,7 @@ Everything that is stored in an `AllocationModel` has a concrete type that doesn
 
 ## Values per allocation timestep
 
-Before the LP of a subnetwork is optimized, `set_allocation_lp_values!` writes the values of the current state of the simulation into it: the coefficients in `nonzeros(A)`, the bounds of the columns and the bounds of the rows.
+Before the LP of a subnetwork is optimized, `set_allocation_lp_values!` writes the values of the current state of the simulation into it: the coefficients in `nonzeros(lp.A)`, the bounds of the columns and the bounds of the rows.
 
 ```{julia}
 #| echo: false
@@ -817,7 +817,7 @@ A column or row is identified by its block and an `AllocationLPKey`, which is co
 print_source(Ribasim.allocation_lp_column)
 ```
 
-The ranges of the blocks are in `column_axes` and `row_axes`, and the vectors of the LP (`col_lower`, `row_value`, …) are `CVector`s with these axes, so a block can also be read as a whole, like `allocation_model.col_value.flow`.
+The ranges of the blocks are in `column_axes` and `row_axes`, and the vectors of the LP (`col_lower`, `row_value`, …) are `CVector`s with these axes, so a block can also be read as a whole, like `allocation_model.solution.col_value.flow`.
 
 ## AllocationModel Struct
 
@@ -827,6 +827,17 @@ The allocation of one subnetwork: its nodes, its state between allocation timest
 #| echo: false
 #| output: asis
 print_source(:AllocationModel)
+```
+
+The LP itself is grouped in sub-structs: its values, which an `AllocationModel` has twice, in physical units (`lp`) and scaled as HiGHS solves them (`scaled_lp`); the solution of the latest solve; the scaling; and the hand-over between the stages of the lexicographic optimization.
+
+```{julia}
+#| echo: false
+#| output: asis
+print_source(:AllocationLPValues)
+print_source(:AllocationLPSolution)
+print_source(:AllocationLPScaling)
+print_source(:AllocationLPHandOver)
 ```
 
 `AllocationNetworks` holds the models of all subnetworks, and which of them are the primary network and the secondary networks:
@@ -1045,8 +1056,8 @@ Ribasim.write_allocation_lp(allocation_model, "allocation.lp")
 Ribasim.allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link)
 
 # A whole block of the solution or of the bounds
-allocation_model.col_value.basin_storage_change
-allocation_model.row_lower.user_demand_relative_error_constraint
+allocation_model.solution.col_value.basin_storage_change
+allocation_model.lp.row_lower.user_demand_relative_error_constraint
 
 # A coefficient of the matrix
 Ribasim.get_allocation_lp_coefficient(allocation_model, row, column)
