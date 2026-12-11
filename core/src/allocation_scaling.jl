@@ -79,22 +79,62 @@ function allocation_lp_block_unit(
 end
 
 """
-Set the factors of the scaled LP for this allocation timestep, from the values of the LP in
-physical units, see `AllocationLPScaling`. They hold for all stages, and are set after
-`set_allocation_lp_values!` has set the values of the LP.
+The flow scale (m³/s) and storage scale (m³) of the `subnetwork` scaling strategy. The storage scale
+is the mean of the half maximum storage and the current storage of the Basins of the subnetwork, and
+the flow scale that storage over the allocation timestep `Δt`. A subnetwork without Basins is scaled
+by its flows instead, see `typical_boundary_flow`, and keeps its previous flow scale if these are
+all zero.
+"""
+function allocation_lp_subnetwork_scales(
+        allocation_model::AllocationModel,
+        p::Parameters,
+        t::Float64,
+        Δt::Float64,
+        t_known::Float64,
+    )::Tuple{Float64, Float64}
+    (; p_independent, current_basin_properties) = p
+    (; basin) = p_independent
+    (; current_storage) = current_basin_properties
+    (; node_ids_in_subnetwork, boundary_flows, scaling) = allocation_model
+    (; basin_ids_subnetwork) = node_ids_in_subnetwork
+
+    if isempty(basin_ids_subnetwork)
+        flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, boundary_flows, t, t_known)
+        isnothing(flow) || (scaling.subnetwork_flow[] = flow)
+        return scaling.subnetwork_flow[], scaling.subnetwork_flow[] * Δt
+    else
+        n_basin = length(basin_ids_subnetwork)
+        mean_half_max_storage =
+            sum(id -> basin.storage_to_level[id.idx].t[end], basin_ids_subnetwork) / (2 * n_basin)
+        mean_storage = sum(id -> current_storage[id.idx], basin_ids_subnetwork) / n_basin
+        storage = (mean_half_max_storage + mean_storage) / 2
+        return storage / Δt, storage
+    end
+end
+
+"""
+Set the factors of the scaled LP for the allocation timestep from `t` to `t + Δt`, from the values
+of the LP in physical units, see `AllocationLPScaling`. They hold for all stages, and are set after
+`set_allocation_lp_values!` has set the values of the LP. `t_known` is the intervention time, see
+`update_allocation!`.
 
 A unit of a column of the scaled LP is `col_scale` physical units, so `col_scale` is the magnitude of
 a column, and a row is divided by its magnitude. The costs of a stage are scaled such that the
 largest is 1 in the scaled LP, and the row `objective_constraint` of a stage is scaled like its
 costs.
 """
-function set_allocation_lp_scaling!(allocation_model::AllocationModel)::Nothing
-    (; lp_scaling, column_axes, row_axes, stages, scaling) = allocation_model
-    (; strategy, col_scale, row_scale, stage_cost_scale) = lp_scaling
+function set_allocation_lp_scaling!(
+        allocation_model::AllocationModel,
+        p::Parameters,
+        t::Float64,
+        Δt::Float64,
+        t_known::Float64,
+    )::Nothing
+    (; scaling, column_axes, row_axes, stages) = allocation_model
+    (; strategy, col_scale, row_scale, stage_cost_scale) = scaling
 
     if strategy == AllocationLPScalingStrategy.subnetwork
-        flow = nearest_power_of_two(scaling.flow)
-        storage = nearest_power_of_two(scaling.storage)
+        flow, storage = nearest_power_of_two.(allocation_lp_subnetwork_scales(allocation_model, p, t, Δt, t_known))
         for block in instances(AllocationLPColumnBlock.T)
             columns = column_axes[allocation_lp_block_index(block)]
             view(getdata(col_scale), columns) .= allocation_lp_block_unit(block, flow, storage)

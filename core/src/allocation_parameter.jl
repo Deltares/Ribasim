@@ -446,8 +446,8 @@ end
 """
 How the column and row factors of the scaled LP are chosen, see `set_allocation_lp_scaling!`:
 
-- `subnetwork`: one flow scale and one storage scale per subnetwork, see `update_scaling!`, for all
-  columns and rows in flow and storage units
+- `subnetwork`: one flow scale and one storage scale per subnetwork, see
+  `allocation_lp_subnetwork_scales`, for all columns and rows in flow and storage units
 """
 @enumx AllocationLPScalingStrategy subnetwork
 
@@ -467,6 +467,9 @@ of two, so that scaling is exact.
     stage_cost_scale::Vector{Float64}
     # The scale of the costs of the stage that is optimized
     cost_scale::Base.RefValue{Float64} = Ref(1.0)
+    # The flow scale (m³/s) of a subnetwork without Basins, which is kept when all its flows are
+    # zero, see `allocation_lp_subnetwork_scales`
+    subnetwork_flow::Base.RefValue{Float64} = Ref(1.0e3)
 end
 
 """
@@ -535,8 +538,6 @@ change after assembly.
         zeros(length(secondary_network_inlets), length(has_demand_priority))
     # The flow links with at least one node in this subnetwork
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = builder.flow_links_subnetwork
-    # The flow and storage scaling factors, which keep the values of the LP near 1
-    scaling::ScalingFactors = ScalingFactors()
 
     # Buffers which are filled per allocation timestep
     # The flows that scale a subnetwork without a Basin, see `typical_boundary_flow`
@@ -597,7 +598,7 @@ change after assembly.
     # The value of each stage in the latest solution
     stage_values::Vector{Float64} = zeros(length(stages))
     # The scaling of the LP that HiGHS solves
-    lp_scaling::AllocationLPScaling = AllocationLPScaling(;
+    scaling::AllocationLPScaling = AllocationLPScaling(;
         col_scale = allocation_lp_vector(column_axes, 1.0),
         row_scale = allocation_lp_vector(row_axes, 1.0),
         stage_cost_scale = ones(length(stages)),

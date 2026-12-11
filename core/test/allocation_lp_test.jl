@@ -2,11 +2,10 @@
     import Ribasim
 
     """
-    The linearization of the flows for an allocation timestep `Δt` from `t`, with the scaling of
-    that timestep, like `update_allocation!` does before it sets the values of the LPs.
+    The linearization of the flows for an allocation timestep `Δt` from `t`, like
+    `update_allocation!` does before it sets the values of the LPs.
     """
     function linearize_allocation!(p, u, t, Δt)
-        Ribasim.update_scaling!(p, t, Δt, t)
         linearization = p.p_independent.allocation.flow_linearization[]
         storage = p.current_basin_properties.current_storage
         Ribasim.linearize_flows!(linearization, p, storage, u, zero(u), t + Δt)
@@ -147,11 +146,11 @@ end
     @test unscaled[1][columns] ≈ [6.0, 4.0, 0.0]
     @test !all(iszero, unscaled[2])
 
-    allocation_model.lp_scaling.col_scale[columns] .= (4.0, 0.25, 8.0)
-    allocation_model.lp_scaling.row_scale .= 2.0
-    allocation_model.lp_scaling.stage_cost_scale[1] = 0.5
+    allocation_model.scaling.col_scale[columns] .= (4.0, 0.25, 8.0)
+    allocation_model.scaling.row_scale .= 2.0
+    allocation_model.scaling.stage_cost_scale[1] = 0.5
     scaled = solve()
-    @test allocation_model.lp_scaling.cost_scale[] == 0.5
+    @test allocation_model.scaling.cost_scale[] == 0.5
     for (value_scaled, value_unscaled) in zip(scaled, unscaled)
         @test value_scaled ≈ value_unscaled atol = 1.0e-9
     end
@@ -347,13 +346,13 @@ end
                 ([:junior => -1.0 / unit], true),
             ]
         )
-        (; lp, lp_scaling) = allocation_model
+        (; lp, scaling) = allocation_model
         lp.row_lower .*= unit
         lp.row_upper .*= unit
         lp.col_upper[senior] *= unit
         lp.col_upper[junior] = junior_demand * unit
-        lp_scaling.col_scale .= unit
-        lp_scaling.row_scale .= 1 / unit
+        scaling.col_scale .= unit
+        scaling.row_scale .= 1 / unit
 
         status, _ = Ribasim.optimize_allocation_lp!(allocation_model)
         @test Ribasim.allocation_lp_is_optimal(status)

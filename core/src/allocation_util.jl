@@ -82,21 +82,6 @@ function outflow_link_fraction(junction::Junction, link::Tuple{NodeID, NodeID}):
     return junction.fraction[from_id.idx][link_idx]
 end
 
-function ScalingFactors(
-        p_independent::ParametersIndependent,
-        subnetwork_id::Int32,
-    )
-    (; basin, graph) = p_independent
-    max_storages = [
-        basin.storage_to_level[node_id.idx].t[end] for
-            node_id in basin.node_id if graph[node_id].subnetwork_id == subnetwork_id
-    ]
-    # The problem is scaled by the Basin storages of the subnetwork. A subnetwork without
-    # a Basin is scaled by its boundary flows and demands instead, see `update_scaling!`.
-    isempty(max_storages) && return ScalingFactors()
-    return ScalingFactors(; mean_half_storage = sum(max_storages) / (2 * length(max_storages)))
-end
-
 """
 The order of magnitude (power of 10) of the geometric mean of the nonzero FlowBoundary flow
 rates and UserDemand and FlowDemand demands in the subnetwork, as a typical flow rate for a
@@ -132,30 +117,6 @@ function typical_boundary_flow(
     end
     filter!(q -> isfinite(q) && !iszero(q), flows)
     return isempty(flows) ? nothing : exp10(round(sum(log10 ∘ abs, flows) / length(flows)))
-end
-
-function update_scaling!(p::Parameters, t::Float64, Δt::Float64, t_known::Float64)
-    (; p_independent, current_basin_properties) = p
-    (; allocation_models) = p_independent.allocation
-    (; current_storage) = current_basin_properties
-    for allocation_model in allocation_models
-        (; node_ids_in_subnetwork, scaling, boundary_flows) = allocation_model
-        (; basin_ids_subnetwork) = node_ids_in_subnetwork
-
-        if isempty(basin_ids_subnetwork)
-            # Without a Basin the storage scale is not used, so scale by the flows. If these
-            # are all zero, keep the previous scaling.
-            flow = typical_boundary_flow(p_independent, node_ids_in_subnetwork, boundary_flows, t, t_known)
-            isnothing(flow) || (scaling.flow = flow)
-            scaling.storage = scaling.flow * Δt
-        else
-            storage_sum = sum(current_storage[id.idx] for id in basin_ids_subnetwork)
-            scaling.storage =
-                (scaling.mean_half_storage + storage_sum / length(basin_ids_subnetwork)) / 2
-            scaling.flow = scaling.storage / Δt
-        end
-    end
-    return
 end
 
 # Custom iterator to iterate over the demand priorities for which a particular node has a demand

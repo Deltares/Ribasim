@@ -196,7 +196,7 @@ Each part of the formulation below is followed by where it is in the LP: its blo
 
 ## Decision Variables
 
-All variables are scaled, see [Scaling for Numerical Stability](#scaling-for-numerical-stability): flows are divided by `scaling.flow`, storages by `scaling.storage`.
+All variables are in physical units: flows in m³/s and storages in m³. HiGHS solves a scaled copy of the LP, see [Scaling for Numerical Stability](#scaling-for-numerical-stability).
 
 ### Flow Variables
 
@@ -274,7 +274,7 @@ $$\Delta S = \Delta t \left(\sum_{k} Q_k^{n+1} + f_{\text{pos}} - f^{n+1}_{\text
 **In the LP:**
 
 - Row block `volume_conservation`, identified by the Basin
-- Added by `add_allocation_lp_conservation!`; the coefficients of the flows ($\mp \Delta t$ in scaled units), of `low_storage_factor` ($f_{\text{neg}} \Delta t$) and the right-hand side ($f_{\text{pos}} \Delta t$) are set by `set_allocation_lp_simulation_data!` for the Basins, see [Basin updates](#basin-updates)
+- Added by `add_allocation_lp_conservation!`; the coefficients of the flows ($\mp \Delta t$), of `low_storage_factor` ($f_{\text{neg}} \Delta t$) and the right-hand side ($f_{\text{pos}} \Delta t$) are set by `set_allocation_lp_simulation_data!` for the Basins, see [Basin updates](#basin-updates)
 - The `low_storage_factor` linearizes the state-dependent negative forcing (evaporation, infiltration) to prevent negative storage, without requiring a nonlinear (fully implicit) solve
 
 ### UserDemand Allocated Sum
@@ -541,7 +541,7 @@ print_source(
 **Key concepts:**
 
 - Demands are time-varying and interpolated from input tables, at the start of the allocation timestep
-- The demands are stored in the LP already divided by `scaling.flow`
+- The demands are stored in the LP in m³/s
 - While they are set, the demands in flow units are kept per column (`flow_unit_demand`) and summed per demand priority (`flow_unit_demand_total`) and per UserDemand (`user_demand_total`). The normalization, the stage costs and the flow bounds of the UserDemands follow from these, without reading values back from the LP
 
 After all demands of a priority are set, including those of the secondary networks, `normalize_allocation_lp_flow_demand!` divides the weights of the errors in the row of the average error by the total demand of the priority:
@@ -609,9 +609,9 @@ print_source(
 )
 ```
 
-- **Pump and Outlet controlled by allocation**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end. If this leaves less than `MIN_SCALED_CAPACITY` (in units of the flow scaling), the node is treated as closed: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
+- **Pump and Outlet controlled by allocation**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end. If this leaves less than the fraction `MIN_CAPACITY_FRACTION` of its capacity, the node is treated as closed: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
 - **Pump and Outlet not controlled by allocation, LinearResistance, ManningResistance and TabulatedRatingCurve not controlled by allocation**: no bound, since the flow follows from the linearized flow-level relation, whose reduction factors can bring it below `min_flow_rate`;
-- **TabulatedRatingCurve controlled by allocation**: $[0, \infty)$, with the upper bound set by the row `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below `MIN_SCALED_CAPACITY` the rating curve is treated as closed, see `set_allocation_lp_simulation_data!` for the TabulatedRatingCurves;
+- **TabulatedRatingCurve controlled by allocation**: $[0, \infty)$, with the upper bound set by the row `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below the fraction `MIN_CAPACITY_FRACTION` of its capacity the rating curve is treated as closed, see `set_allocation_lp_simulation_data!` for the TabulatedRatingCurves;
 - **UserDemand**: $[0, \infty)$, tightened afterwards by `update_allocation_lp_user_demand_flow_bounds!`;
 - **Junction in `Junction / static`**: $[0, \infty)$, since the flows into and out of a Junction that divides the flow are never negative;
 - **anything else**: $(-\infty, \infty)$, i.e. no bound from this node.
@@ -744,46 +744,29 @@ print_source(:AllocationLPHighs)
 
 # Scaling for Numerical Stability
 
-The optimization uses scaling factors to improve numerical conditioning:
+The LP is set up in physical units. HiGHS solves a copy of it that is scaled per column, per row and per stage, see `scale_allocation_lp!`. The factors are set per allocation timestep:
 
 ```{julia}
 #| echo: false
 #| output: asis
-print_source(:ScalingFactors)
+print_source(Ribasim.set_allocation_lp_scaling!)
 ```
 
 ```{julia}
 #| echo: false
 #| output: asis
-print_source(Ribasim.update_scaling!)
+print_source(Ribasim.allocation_lp_subnetwork_scales)
 ```
 
-`mean_half_storage` is computed once when the allocation problem is built, as the mean over the Basins in the subnetwork of half their maximum storage.
 A subnetwork without a Basin is scaled by its flows instead: `typical_boundary_flow` gives the order of magnitude (power of 10) of the geometric mean of the nonzero FlowBoundary flow rates and UserDemand and FlowDemand demands in the subnetwork. Unlike the arithmetic mean, the geometric mean is not dominated by a single large value, like a demand that is much larger than the available flow. As in the optimization, the FlowBoundary flow rates are read at the intervention time `t_known`, so that a future change of a boundary flow doesn't change the scaling.
 
 **Key concepts:**
 
-- Storage variables are divided by `scaling.storage`
-- Flow variables are divided by `scaling.flow`
-- The storage scale is updated for each allocation solve from the current mean storage and the initialization-time mean half-storage
-- The flow scale equals `scaling.storage / Δt`, so that a typical flow over an allocation timestep amounts to a typical storage change
+- Columns and rows in storage units are scaled by the storage scale, those in flow units by the flow scale, see `ALLOCATION_LP_FLOW_COLUMNS` and the other blocks by unit
+- The storage scale is updated for each allocation solve from the current mean storage and the mean half maximum storage
+- The flow scale equals the storage scale divided by `Δt`, so that a typical flow over an allocation timestep amounts to a typical storage change
 - Per-priority flow-demand objectives are normalized independently, because a global flow scale can still make a small active demand numerically insignificant
-- Must scale/unscale when communicating with physical layer
-
-## Example: Scaled Volume Conservation
-
-**Unscaled formulation:**
-$$\Delta S \text{ [m³]} = \Delta t \text{ [s]} \cdot \left( Q_{\text{in}} - Q_{\text{out}} \text{ [m³/s]} \right)$$
-
-**Scaled formulation:**
-$$\tilde{\Delta S} \cdot S_{\text{scale}} = \Delta t \cdot \left( \tilde{Q}_{\text{in}} \cdot Q_{\text{scale}} - \tilde{Q}_{\text{out}} \cdot Q_{\text{scale}} \right)$$
-
-where $\tilde{\Delta S} = \Delta S / S_{\text{scale}}$ and $\tilde{Q} = Q / Q_{\text{scale}}$.
-
-Dividing through by $S_{\text{scale}}$:
-$$\tilde{\Delta S} = \frac{\Delta t \cdot Q_{\text{scale}}}{S_{\text{scale}}} \left( \tilde{Q}_{\text{in}} - \tilde{Q}_{\text{out}} \right)$$
-
-In `set_allocation_lp_simulation_data!` for the Basins this is the coefficient `Δt_flow_storage_ratio` of the flows in the row `volume_conservation`. It carries both the unit conversion from flow rate to volume over the allocation timestep and the ratio of the two scaling factors. Since `update_scaling!` sets `scaling.flow = scaling.storage / Δt` for the same timestep, it is 1 up to rounding, so the flows and the storage changes are of the same magnitude.
+- The factors are powers of two, so scaling and unscaling the solution are exact
 
 # Data Structures and Indexing
 
@@ -1052,7 +1035,7 @@ By default the allocation timestep $\Delta t_{\text{allocation}}$ within an inte
 # Write the LP of a subnetwork to a file, with the names of its columns and rows
 Ribasim.write_allocation_lp(allocation_model, "allocation.lp")
 
-# The value of a column in the latest solution, in scaled units
+# The value of a column in the latest solution, in physical units
 Ribasim.allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link)
 
 # A whole block of the solution or of the bounds

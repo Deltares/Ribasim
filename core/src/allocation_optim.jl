@@ -7,9 +7,9 @@ the row factors `R` and the cost factor `σ` of the stage that is optimized:
 so that HiGHS solves for `x̂ = x ./ C`. See `unscale_allocation_lp_solution!` for the way back.
 """
 function scale_allocation_lp!(allocation_model::AllocationModel)::Nothing
-    (; lp, scaled_lp, lp_scaling) = allocation_model
-    (; col_scale, row_scale) = lp_scaling
-    σ = lp_scaling.cost_scale[]
+    (; lp, scaled_lp, scaling) = allocation_model
+    (; col_scale, row_scale) = scaling
+    σ = scaling.cost_scale[]
     # The matrices share their pattern, so only the entries are scaled
     copyto!(nonzeros(scaled_lp.A), nonzeros(lp.A))
     lmul!(Diagonal(getdata(row_scale)), scaled_lp.A)
@@ -29,7 +29,7 @@ with the duals `y = R ŷ / σ` of the physical rows.
 """
 function unscale_allocation_lp_solution!(allocation_model::AllocationModel)::Nothing
     (; col_value, col_dual, row_value, row_dual) = allocation_model.solution
-    (; col_scale, row_scale, cost_scale) = allocation_model.lp_scaling
+    (; col_scale, row_scale, cost_scale) = allocation_model.scaling
     σ = cost_scale[]
     @. col_value *= col_scale
     @. col_dual /= σ * col_scale
@@ -123,7 +123,7 @@ allocation_lp_is_optimal(model_status::Integer)::Bool =
 "The objective value of the latest solve, for the cost vector `allocation_model.lp.col_cost`"
 allocation_lp_objective_value(allocation_model::AllocationModel)::Float64 =
     HiGHS.Highs_getObjectiveValue(allocation_model.highs.ptr) /
-    allocation_model.lp_scaling.cost_scale[]
+    allocation_model.scaling.cost_scale[]
 
 """
 Optimize the stages of the allocation LP in order, each within the optimal solutions of the
@@ -214,7 +214,7 @@ function optimize_allocation_lp!(
         # All costs are zero, for instance when all demands are zero in a subnetwork without
         # Basins. Solve for a feasible point so there are results to read.
         allocation_model.lp.col_cost .= 0.0
-        allocation_model.lp_scaling.cost_scale[] = 1.0
+        allocation_model.scaling.cost_scale[] = 1.0
         status = solve_allocation_lp!(allocation_model)
         allocation_lp_is_optimal(status) || return status, 0
     end
@@ -223,7 +223,7 @@ end
 
 function set_allocation_lp_cost!(allocation_model::AllocationModel, stage_idx::Int)::Nothing
     (; col_cost) = allocation_model.lp
-    (; cost_scale, stage_cost_scale) = allocation_model.lp_scaling
+    (; cost_scale, stage_cost_scale) = allocation_model.scaling
     stage = allocation_model.stages[stage_idx]
     col_cost .= 0.0
     col_cost[stage.columns] .= stage.coefficients
@@ -258,7 +258,7 @@ HiGHS solves, see `scale_allocation_lp!`, since that is where the tolerance hold
 function select_allocation_lp_bounds_to_fix!(allocation_model::AllocationModel)::Nothing
     (; col_lower, col_upper, row_lower, row_upper) = allocation_model.lp
     (; col_value, col_dual, row_value, row_dual) = allocation_model.solution
-    (; col_scale, row_scale, cost_scale) = allocation_model.lp_scaling
+    (; col_scale, row_scale, cost_scale) = allocation_model.scaling
     (; columns_to_fix, rows_to_fix, cost_changes, cost_change_order, sort_scratch, fix_bound) =
         allocation_model.hand_over
     empty!(columns_to_fix)
@@ -407,7 +407,7 @@ function relax_allocation_lp_stages!(allocation_model::AllocationModel)::Nothing
     (; stages) = allocation_model
     (; constrained_stages) = allocation_model.hand_over
     (; row_upper) = allocation_model.lp
-    (; row_scale) = allocation_model.lp_scaling
+    (; row_scale) = allocation_model.scaling
     for stage_idx in constrained_stages
         row = stages[stage_idx].row
         row_upper[row] += LEXICOGRAPHIC_SLACK * max(inv(row_scale[row]), abs(row_upper[row]))
@@ -462,8 +462,8 @@ AllocationNetworks(p_independent::ParametersIndependent)::AllocationNetworks =
 
 """
 Optimize the allocation LPs of all subnetworks for one allocation timestep, up to reading the
-results, see `update_allocation!`. The scaling factors and the linearization of
-the flows are those of this timestep, see `update_scaling!` and `linearize_flows!`.
+results, see `update_allocation!`. The linearization of the flows is that of this timestep, see
+`linearize_flows!`.
 
 With a primary network, the secondary networks first find the demands they ask from the primary
 network, then the primary network allocates, and then the secondary networks allocate what the
@@ -743,12 +743,13 @@ function reset_cumulative!(allocation_model::AllocationModel)::Nothing
 end
 
 """
-The capacity of a Pump or Outlet that its level limits leave, in units of `scaling.flow`,
-below which it is treated as closed. A level that rests at its limit leaves a capacity of
-~1e-6 m³/s. Scaled, that is below the feasibility tolerance of the solver
-(`ALLOCATION_LP_FEASIBILITY_TOLERANCE`), and next to a demand this makes the allocation problem infeasible.
+The fraction of its capacity that the level limits leave to a Pump, Outlet or allocation controlled
+TabulatedRatingCurve, below which it is treated as closed. A level that rests at its limit leaves a
+tiny capacity. Scaled by the capacity, as in the scaled LP, that is below the feasibility tolerance
+of the solver (`ALLOCATION_LP_FEASIBILITY_TOLERANCE`), and next to a demand this makes the allocation
+problem infeasible.
 """
-const MIN_SCALED_CAPACITY = 1.0e-6
+const MIN_CAPACITY_FRACTION = 1.0e-6
 
 """
 Flow capacity imposed on a link by one of the nodes it connects.
@@ -760,15 +761,14 @@ function connector_flow_capacity_bounds(
         p::Parameters,
         t::Float64,
         Δt_allocation::Float64,
-        scaling_flow::Float64,
     )::Tuple{Float64, Float64}
     (; tabulated_rating_curve, pump, outlet) = p.p_independent
 
     # One call per node type: a variable that holds either a Pump or an Outlet allocates
     if node_id.type == NodeType.Pump
-        return connector_flow_capacity_bounds(pump, node_id, p, t, Δt_allocation, scaling_flow)
+        return connector_flow_capacity_bounds(pump, node_id, p, t, Δt_allocation)
     elseif node_id.type == NodeType.Outlet
-        return connector_flow_capacity_bounds(outlet, node_id, p, t, Δt_allocation, scaling_flow)
+        return connector_flow_capacity_bounds(outlet, node_id, p, t, Δt_allocation)
     elseif node_id.type == NodeType.TabulatedRatingCurve &&
             tabulated_rating_curve.allocation_controlled[node_id.idx]
         # The upper bound is the tabulated_rating_curve_capacity_constraint
@@ -791,7 +791,6 @@ function connector_flow_capacity_bounds(
         p::Parameters,
         t::Float64,
         Δt_allocation::Float64,
-        scaling_flow::Float64,
     )::Tuple{Float64, Float64}
     # Without allocation control the flow follows from the linearized flow-level relation,
     # whose reduction factors can bring it below min_flow_rate
@@ -808,9 +807,7 @@ function connector_flow_capacity_bounds(
     # timestep, while Basin levels are those at its start.
     factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
     # Treat what is left of the capacity as closed when it is negligible
-    if factor < 1 && factor * upper < MIN_SCALED_CAPACITY * scaling_flow
-        return (0.0, 0.0)
-    end
+    factor < MIN_CAPACITY_FRACTION && return (0.0, 0.0)
     return (factor * lower, factor * upper)
 end
 
@@ -891,7 +888,6 @@ function optimize_allocation!(
         t_known::Float64,
     )::Tuple{Int32, Int32, Int}
     (; allocation) = p.p_independent
-    update_scaling!(p, t, Δt, t_known)
 
     # The flows do not depend on the subnetwork, so they are linearized once for all of them.
     # LevelBoundary levels are read with foresight at the end of the allocation timestep.
