@@ -577,7 +577,7 @@ end
 
 """
 Flow over the sill of a ManningResistance reach, the most that can pass the cross-section
-at the higher of the two Basin bottoms for the upstream and downstream levels. With the
+at the higher of the two bottoms for the upstream and downstream levels. With the
 depth d over the sill, the velocity head h_upstream - (z_sill + d) is fully lost, so
 
     Q = A(d) sqrt(2 g (h_upstream - z_sill - d)),  d = max(h_downstream - z_sill, d_c)
@@ -600,7 +600,7 @@ function sill_flow(h_upstream, h_downstream, z_sill, width, slope, L)
 end
 
 """
-Flow through a ManningResistance node for the levels h_a and h_b of the Basins on either side,
+Flow through a ManningResistance node for the levels h_a and h_b of the Basins or LevelBoundaries on either side,
 positive in the direction of the link. See `formulate_flow!` for the equations.
 """
 function manning_flow(
@@ -625,7 +625,7 @@ function manning_flow(
     n = manning_n[node_id.idx]
     L = length[node_id.idx]
 
-    # Upstream and downstream Basin as given by the flow direction.
+    # Upstream and downstream end as given by the flow direction.
     # ifelse instead of a branch keeps this usable for sparsity detection.
     forward = h_a >= h_b
     h_upstream = ifelse(forward, h_a, h_b)
@@ -657,7 +657,7 @@ function manning_flow(
 end
 
 """
-Flow through a ManningResistance node for the storages s_a and s_b of the Basins on either side,
+Flow through a ManningResistance node for the storages s_a and s_b on either side,
 positive in the direction of the link.
 """
 function manning_resistance_flow(
@@ -714,7 +714,8 @@ The hydraulic radius is defined as:
 Where P is the wetted perimeter.
 
 A and R_h are evaluated at both ends of the reach and the resulting factors A / n * R_h^(2/3)
-are averaged. The upstream end is the Basin the water comes from, so a Basin can receive
+are averaged. The depth at an end is the level above the bottom of the Basin there, or above
+the `bottom` of the LevelBoundary there. The upstream end is the Basin the water comes from, so a Basin can receive
 water after it has gone dry.
 
 Two limits from open channel hydraulics are added to this. The downstream water level cannot

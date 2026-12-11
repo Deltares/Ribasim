@@ -204,12 +204,14 @@ module Schema
         struct Static <: Table
             node_id::Int32
             level::Float64
+            bottom::Union{Missing, Float64}
         end
 
         struct Time <: Table
             node_id::Int32
             time::DateTime
             level::Float64
+            bottom::Union{Missing, Float64}
         end
 
         struct Concentration <: Table

@@ -92,6 +92,7 @@ Each node page documents its own parameters; this overview lists the checks that
 - A Pump or Outlet that takes water from a Basin has a `min_upstream_level` that is not below the Basin bottom.
 - The lowest level of a TabulatedRatingCurve that takes water from a Basin is not below the Basin bottom.
 - For a ManningResistance, `profile_width` and `profile_slope` are not both zero, also not after a control state update.
+- A LevelBoundary connected to a ManningResistance has a `bottom`, which is the same in all rows of the node in the Time table.
 
 ## Control
 

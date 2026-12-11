@@ -3,7 +3,7 @@ title: "![](/assets/node-icons/ManningResistance.svg){height=20} ManningResistan
 engine: julia
 ---
 
-The ManningResistance node calculates a flow rate between two Basins based on their water levels.
+The ManningResistance node calculates a flow rate between two Basins, or a Basin and a LevelBoundary, based on their water levels.
 The flow rate is calculated by conservation of energy and the Manning-Gauckler formula to estimate friction losses.
 
 # Schematic
@@ -166,6 +166,7 @@ $$
 The $\textrm{sign}(\Delta h)$ term causes the direction of the flow to reverse
 if the head in basin $b$ is larger than in basin $a$.
 Below we call the Basin the water comes from the upstream Basin, with level $h_\text{up}$ and bottom $z_\text{up}$, and the other one the downstream Basin, with level $h_\text{dn}$ and bottom $z_\text{dn}$.
+A [LevelBoundary](/reference/node/level-boundary.qmd) can take the place of either Basin, with its `bottom` as the bottom $z$ of the reach at that end.
 
 The factor $\frac{A}{n} R_h^{2/3}$ is evaluated at the water depth of each end of the reach, and the two values are averaged.
 Since the upstream depth is always included, a Basin can receive water after it has gone dry.
@@ -287,6 +288,7 @@ plot!(x, y_s; label = raw"$s(x; 10^{-5})$")
 ```
 
 Finally the flow $Q$ is multiplied by the reduction factor $\phi$, which makes the flow go smoothly to $0$ as the upstream water depth (as determined by the flow direction) goes from `depth_threshold` to the Basin bottom.
+When the water comes from a LevelBoundary there is no such factor, and the sill flow goes to $0$ as the level of the LevelBoundary drops to the sill.
 
 For `depth_threshold` see [Solver settings](/reference/usage.qmd#sec-solver-settings).
 

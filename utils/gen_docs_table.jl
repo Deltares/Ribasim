@@ -25,6 +25,7 @@ const UNITS = Dict{Symbol, String}(
     :storage => VOLUME_UNIT,
     :area => AREA_UNIT,
     :level => LENGTH_UNIT,
+    :bottom => LENGTH_UNIT,
     :concentration => CONCENTRATION_UNIT,
     :load => LOAD_UNIT,
     :flow_rate => FLOW_RATE_UNIT,
