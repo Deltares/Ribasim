@@ -2,20 +2,20 @@
 min
  obj: +1 flow_change_Pump_#7_ +1.0024999999999999 flow_change_Outlet_#5_ +1.0049999999999999 flow_change_Outlet_#10_ +1.0075000000000001 flow_change_Outlet_#12_ +1.01 flow_change_Outlet_#13_ 
 st
- volume_conservation_Basin_#3_: +1 basin_storage_change_Basin_#3_ +1 flow_(Basin_#3,_Outlet_#5)_ +1 flow_(Basin_#3,_ManningResistance_#2)_ -1 flow_(Outlet_#12,_Basin_#3)_ = +0.0050427525316358883
- volume_conservation_Basin_#4_: +1 basin_storage_change_Basin_#4_ -1 flow_(Outlet_#5,_Basin_#4)_ +1 flow_(Basin_#4,_Outlet_#13)_ = +0.0050427525316358883
- volume_conservation_Basin_#6_: +1 basin_storage_change_Basin_#6_ -1 flow_(Outlet_#13,_Basin_#6)_ +1 flow_(Basin_#6,_Pump_#7)_ = +0.0050427525316358883
- volume_conservation_Basin_#9_: +1 basin_storage_change_Basin_#9_ -1 flow_(ManningResistance_#2,_Basin_#9)_ -1 flow_(Pump_#7,_Basin_#9)_ +1 flow_(Basin_#9,_Outlet_#10)_ = +0.0050427525316358883
+ volume_conservation_Basin_#3_: +1 basin_storage_change_Basin_#3_ +32400 flow_(Basin_#3,_Outlet_#5)_ +32400 flow_(Basin_#3,_ManningResistance_#2)_ -32400 flow_(Outlet_#12,_Basin_#3)_ = +32400
+ volume_conservation_Basin_#4_: +1 basin_storage_change_Basin_#4_ -32400 flow_(Outlet_#5,_Basin_#4)_ +32400 flow_(Basin_#4,_Outlet_#13)_ = +32400
+ volume_conservation_Basin_#6_: +1 basin_storage_change_Basin_#6_ -32400 flow_(Outlet_#13,_Basin_#6)_ +32400 flow_(Basin_#6,_Pump_#7)_ = +32400
+ volume_conservation_Basin_#9_: +1 basin_storage_change_Basin_#9_ -32400 flow_(ManningResistance_#2,_Basin_#9)_ -32400 flow_(Pump_#7,_Basin_#9)_ +32400 flow_(Basin_#9,_Outlet_#10)_ = +32400
  flow_conservation_pump_Pump_#7_: +1 flow_(Basin_#6,_Pump_#7)_ -1 flow_(Pump_#7,_Basin_#9)_ = +0
  flow_conservation_outlet_Outlet_#5_: +1 flow_(Basin_#3,_Outlet_#5)_ -1 flow_(Outlet_#5,_Basin_#4)_ = +0
  flow_conservation_outlet_Outlet_#10_: +1 flow_(Basin_#9,_Outlet_#10)_ -1 flow_(Outlet_#10,_LevelBoundary_#17)_ = +0
  flow_conservation_outlet_Outlet_#12_: +1 flow_(LevelBoundary_#11,_Outlet_#12)_ -1 flow_(Outlet_#12,_Basin_#3)_ = +0
  flow_conservation_outlet_Outlet_#13_: +1 flow_(Basin_#4,_Outlet_#13)_ -1 flow_(Outlet_#13,_Basin_#6)_ = +0
  flow_conservation_manning_resistance_ManningResistance_#2_: -1 flow_(ManningResistance_#2,_Basin_#9)_ +1 flow_(Basin_#3,_ManningResistance_#2)_ = +0
- manning_resistance_constraint_ManningResistance_#2_: -513.32326586244392 basin_storage_change_Basin_#3_ +513.32831133460559 basin_storage_change_Basin_#9_ +0.0035814269990316339 low_storage_factor_Basin_#9_ +1 flow_(Basin_#3,_ManningResistance_#2)_ = +0
+ manning_resistance_constraint_ManningResistance_#2_: -0.015843310674766787 basin_storage_change_Basin_#3_ +0.015843466399216223 basin_storage_change_Basin_#9_ +0.71021272143802883 low_storage_factor_Basin_#9_ +1 flow_(Basin_#3,_ManningResistance_#2)_ = +0
  flow_demand_allocated_sum_constraint_Pump_#7_: +1 flow_(Basin_#6,_Pump_#7)_ -1 flow_demand_allocated_(Pump_#7,_priority_2)_ -1 flow_demand_extra_Pump_#7_ = +0
  flow_demand_relative_error_constraint_(Pump_#7,_priority_2)_: +1 flow_demand_allocated_(Pump_#7,_priority_2)_ >= +0
- storage_constraint_lower_(Basin_#3,_priority_3)_: +1 basin_storage_change_Basin_#3_ +1 level_demand_error_lower_first_(Basin_#3,_priority_3)_ >= -0.015564051023567557
+ storage_constraint_lower_(Basin_#3,_priority_3)_: +1 basin_storage_change_Basin_#3_ +1 level_demand_error_lower_first_(Basin_#3,_priority_3)_ >= -100000
  storage_constraint_lower_(Basin_#4,_priority_1)_: +1 basin_storage_change_Basin_#4_ +1 level_demand_error_lower_first_(Basin_#4,_priority_1)_ >= +0
  storage_constraint_lower_(Basin_#6,_priority_1)_: +1 basin_storage_change_Basin_#6_ +1 level_demand_error_lower_first_(Basin_#6,_priority_1)_ >= +0
  storage_constraint_upper_(Basin_#3,_priority_3)_: -1 basin_storage_change_Basin_#3_ +1 level_demand_error_upper_first_(Basin_#3,_priority_3)_ >= +0
@@ -33,39 +33,39 @@ st
  level_demand_fairness_error_constraint_(Basin_#3,_priority_3,_upper)_: -1 level_demand_error_upper_first_(Basin_#3,_priority_3)_ +1 level_demand_error_upper_second_(Basin_#3,_priority_3)_ +1 average_storage_unit_error_upper_priority_3_ >= +0
  level_demand_fairness_error_constraint_(Basin_#4,_priority_1,_upper)_: -0.99545454550000001 level_demand_error_upper_first_(Basin_#4,_priority_1)_ +1 level_demand_error_upper_second_(Basin_#4,_priority_1)_ +1 average_storage_unit_error_upper_priority_1_ >= +0
  level_demand_fairness_error_constraint_(Basin_#6,_priority_1,_upper)_: -1.0045871559170103 level_demand_error_upper_first_(Basin_#6,_priority_1)_ +1 level_demand_error_upper_second_(Basin_#6,_priority_1)_ +1 average_storage_unit_error_upper_priority_1_ >= +0
- flow_change_constraint_(Pump_#7,_sign_minus_1)_: +1 flow_(Basin_#6,_Pump_#7)_ +1 flow_change_Pump_#7_ >= +0.010085505063271777
- flow_change_constraint_(Pump_#7,_sign_1)_: -1 flow_(Basin_#6,_Pump_#7)_ +1 flow_change_Pump_#7_ >= -0.010085505063271777
+ flow_change_constraint_(Pump_#7,_sign_minus_1)_: +1 flow_(Basin_#6,_Pump_#7)_ +1 flow_change_Pump_#7_ >= +2
+ flow_change_constraint_(Pump_#7,_sign_1)_: -1 flow_(Basin_#6,_Pump_#7)_ +1 flow_change_Pump_#7_ >= -2
  flow_change_constraint_(Outlet_#5,_sign_minus_1)_: +1 flow_(Basin_#3,_Outlet_#5)_ +1 flow_change_Outlet_#5_ >= +0
  flow_change_constraint_(Outlet_#5,_sign_1)_: -1 flow_(Basin_#3,_Outlet_#5)_ +1 flow_change_Outlet_#5_ >= -0
- flow_change_constraint_(Outlet_#10,_sign_minus_1)_: +1 flow_(Basin_#9,_Outlet_#10)_ +1 flow_change_Outlet_#10_ >= +0.0028732691366891183
- flow_change_constraint_(Outlet_#10,_sign_1)_: -1 flow_(Basin_#9,_Outlet_#10)_ +1 flow_change_Outlet_#10_ >= -0.0028732691366891183
+ flow_change_constraint_(Outlet_#10,_sign_minus_1)_: +1 flow_(Basin_#9,_Outlet_#10)_ +1 flow_change_Outlet_#10_ >= +0.56978190356626879
+ flow_change_constraint_(Outlet_#10,_sign_1)_: -1 flow_(Basin_#9,_Outlet_#10)_ +1 flow_change_Outlet_#10_ >= -0.56978190356626879
  flow_change_constraint_(Outlet_#12,_sign_minus_1)_: +1 flow_(LevelBoundary_#11,_Outlet_#12)_ +1 flow_change_Outlet_#12_ >= +0
  flow_change_constraint_(Outlet_#12,_sign_1)_: -1 flow_(LevelBoundary_#11,_Outlet_#12)_ +1 flow_change_Outlet_#12_ >= -0
- flow_change_constraint_(Outlet_#13,_sign_minus_1)_: +1 flow_(Basin_#4,_Outlet_#13)_ +1 flow_change_Outlet_#13_ >= +0.0050427525316358883
- flow_change_constraint_(Outlet_#13,_sign_1)_: -1 flow_(Basin_#4,_Outlet_#13)_ +1 flow_change_Outlet_#13_ >= -0.0050427525316358883
+ flow_change_constraint_(Outlet_#13,_sign_minus_1)_: +1 flow_(Basin_#4,_Outlet_#13)_ +1 flow_change_Outlet_#13_ >= +1
+ flow_change_constraint_(Outlet_#13,_sign_1)_: -1 flow_(Basin_#4,_Outlet_#13)_ +1 flow_change_Outlet_#13_ >= -1
 bounds
- -0.89493294241536259 <= basin_storage_change_Basin_#3_
- -0.85602281485644371 <= basin_storage_change_Basin_#4_
- -0.84052950951863958 <= basin_storage_change_Basin_#6_
- -0.89493991925450656 <= basin_storage_change_Basin_#9_
+ -5750000.0549999997 <= basin_storage_change_Basin_#3_
+ -5500000.0549999997 <= basin_storage_change_Basin_#4_
+ -5400454.6004500007 <= basin_storage_change_Basin_#6_
+ -5750044.8816272924 <= basin_storage_change_Basin_#9_
  low_storage_factor_Basin_#3_ <= 1
  low_storage_factor_Basin_#4_ <= 1
  low_storage_factor_Basin_#6_ <= 1
  low_storage_factor_Basin_#9_ <= 1
  flow_(ManningResistance_#2,_Basin_#9)_ free
- flow_(Basin_#3,_Outlet_#5)_ <= 0.025213762658179442
+ flow_(Basin_#3,_Outlet_#5)_ <= 5
  flow_(Basin_#3,_ManningResistance_#2)_ free
- flow_(Outlet_#5,_Basin_#4)_ <= 0.025213762658179442
- flow_(Basin_#4,_Outlet_#13)_ <= 0.025213762658179442
- flow_(Outlet_#13,_Basin_#6)_ <= 0.025213762658179442
- flow_(Basin_#6,_Pump_#7)_ <= 0.10085505063271777
- flow_(Pump_#7,_Basin_#9)_ <= 0.10085505063271777
- flow_(Basin_#9,_Outlet_#10)_ <= 0.050427525316358884
- flow_(LevelBoundary_#11,_Outlet_#12)_ <= 0.010085505063271777
- flow_(Outlet_#12,_Basin_#3)_ <= 0.010085505063271777
- flow_(Outlet_#10,_LevelBoundary_#17)_ <= 0.050427525316358884
+ flow_(Outlet_#5,_Basin_#4)_ <= 5
+ flow_(Basin_#4,_Outlet_#13)_ <= 5
+ flow_(Outlet_#13,_Basin_#6)_ <= 5
+ flow_(Basin_#6,_Pump_#7)_ <= 20
+ flow_(Pump_#7,_Basin_#9)_ <= 20
+ flow_(Basin_#9,_Outlet_#10)_ <= 10
+ flow_(LevelBoundary_#11,_Outlet_#12)_ <= 2
+ flow_(Outlet_#12,_Basin_#3)_ <= 2
+ flow_(Outlet_#10,_LevelBoundary_#17)_ <= 10
  flow_demand_allocated_(Pump_#7,_priority_2)_ = 0
- flow_demand_extra_Pump_#7_ <= 0.10085505063271777
+ flow_demand_extra_Pump_#7_ <= 20
  flow_demand_error_first_(Pump_#7,_priority_2)_ <= 1
  flow_demand_error_second_(Pump_#7,_priority_2)_ <= 1
  average_flow_unit_error_priority_2_ <= 1

@@ -251,19 +251,6 @@ const IndexLookup = ConstantInterpolation{
 @enumx AllocationObjectiveType demand_flow demand_storage low_storage_factor route_priorities flow_change none
 
 """
-Factors with which the variables in the allocation optimization problem are scaled.
-This doesn't change the results, it just makes the problem easier for the optimizer.
-"""
-@kwdef mutable struct ScalingFactors
-    # Typical flow rate (m³/s), by which the flows in the LP are divided
-    flow::Float64 = 1.0e3
-    # Typical storage (m³), by which the storages in the LP are divided
-    storage::Float64 = 1.0e6
-    # The mean over the Basins of half their maximum storage, computed once (m³)
-    mean_half_storage::Float64 = 0.0
-end
-
-"""
 Node ids per relevant node type in a subnetwork, as well as
 connector nodes with a flow demand and Basins with a level demand. All are sorted.
 The fields of the node types come first, named after the node type, see

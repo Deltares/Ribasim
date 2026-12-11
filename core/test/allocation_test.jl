@@ -346,7 +346,6 @@ end
     lp = only(allocation.allocation_models)
     # The bounds from the allocation data, not those fixed by the hand-over between stages
     Ribasim.release_allocation_lp_fixed_bounds!(lp)
-    (; scaling) = allocation_model
     flow_bounds(link) = Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumnBlock.flow, link))
 
     user_demand_id = NodeID(:UserDemand, 5, p_independent)
@@ -366,14 +365,13 @@ end
     outlet_id = NodeID(:Outlet, 7, p_independent)
     outlet_link = outlet.inflow_link[outlet_id.idx].link
     @test first(flow_bounds(outlet_link)) == 0
-    @test last(flow_bounds(outlet_link)) * scaling.flow ≈
-        outlet.max_flow_rate[outlet_id.idx](0.0)
+    @test last(flow_bounds(outlet_link)) ≈ outlet.max_flow_rate[outlet_id.idx](0.0)
 
     # Without allocation control the Outlet flow follows from its linearized flow-level
     # relation, whose reduction factors can bring it below min_flow_rate
     outlet.allocation_controlled[outlet_id.idx] = false
     outlet.min_flow_rate[outlet_id.idx].u .= 1.0e-3
-    @test Ribasim.connector_flow_capacity_bounds(outlet_id, model.integrator.p, 0.0, 86400.0, scaling.flow) ==
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, model.integrator.p, 0.0, 86400.0) ==
         (-Inf, Inf)
 
     # ManningResistance flows are only constrained by their linearized flow-level relation,
@@ -386,7 +384,6 @@ end
 
     (; p_independent) = model.integrator.p
     (; allocation, manning_resistance) = p_independent
-    (; scaling) = only(allocation.allocation_models)
     lp = only(allocation.allocation_models)
     Ribasim.release_allocation_lp_fixed_bounds!(lp)
 
@@ -409,7 +406,7 @@ end
     outlet_id = NodeID(:Outlet, 5, p_independent)
     max_flow_rate = outlet.max_flow_rate[outlet_id.idx](0.0)
     capacity() =
-        Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow)
+        Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0)
     @test capacity() == (0.0, max_flow_rate)
     outlet.min_upstream_level[outlet_id.idx].u .= 10.0
     @test capacity() == (0.0, 0.0)
@@ -420,7 +417,7 @@ end
     @test capacity() == (0.0, max_flow_rate)
 
     # What is left of the capacity by the level limits is kept, unless it is negligible
-    # compared to the flow scaling, which would make the problem infeasible
+    # compared to the capacity, which would make the problem infeasible
     upstream_id = outlet.inflow_link[outlet_id.idx].link[1]
     upstream_level = Ribasim.get_level(0.0, p, upstream_id, 0.0)
     (; level_difference_threshold) = p_independent
@@ -430,14 +427,14 @@ end
     @test 0 < factor() < 1
     @test capacity() == (0.0, factor() * max_flow_rate)
     outlet.min_upstream_level[outlet_id.idx].u .=
-        upstream_level - 1.0e-3 * level_difference_threshold
-    @test 0 < factor() * max_flow_rate < Ribasim.MIN_SCALED_CAPACITY * scaling.flow
+        upstream_level - 1.0e-4 * level_difference_threshold
+    @test 0 < factor() < Ribasim.MIN_CAPACITY_FRACTION
     @test capacity() == (0.0, 0.0)
     outlet.min_upstream_level[outlet_id.idx].u .= -Inf
 
     pump_id = NodeID(:Pump, 7, p_independent)
     pump.min_upstream_level[pump_id.idx].u .= 10.0
-    @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0, scaling.flow) ==
+    @test Ribasim.connector_flow_capacity_bounds(pump_id, p, 0.0, 86400.0) ==
         (0.0, 0.0)
 
     # Like in the linearized connector rows, LevelBoundary levels are read at the end of the
@@ -450,7 +447,7 @@ end
         [0.0, 43200.0];
         extrapolation = Ribasim.ConstantExtrapolation,
     )
-    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0, scaling.flow) ==
+    @test Ribasim.connector_flow_capacity_bounds(outlet_id, p, 0.0, 86400.0) ==
         (0.0, 0.0)
 end
 
@@ -849,8 +846,8 @@ end
     time.dt = dtmax
     # A low storage factor of at least 2 makes every allocation LP infeasible. Its bounds are
     # those by definition, which are not set again per allocation timestep.
-    lp = first(allocation.allocation_models)
-    lp.col_lower.low_storage_factor[1] = 2.0
+    allocation_model = first(allocation.allocation_models)
+    allocation_model.lp.col_lower.low_storage_factor[1] = 2.0
     @test_throws ErrorException update_allocation_until!(integrator, 86400.0)
     @test time.dt == dtmin
 end
@@ -906,35 +903,9 @@ end
     ∂q_∂s = factor * Ribasim.forward_diff(qh, h) / current_area[inflow_id.idx]
     @test ∂q_∂s != 0
 
-    (; scaling) = allocation_model
     row = (AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint, node_id)
     column = (AllocationLPColumnBlock.basin_storage_change, inflow_id)
-    @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
-        -∂q_∂s * scaling.storage / scaling.flow
-end
-
-@testitem "set_allocation_lp_storage_derivative!" begin
-    using Ribasim: AllocationLPRowBlock, AllocationLPColumnBlock
-
-    toml_path = normpath(
-        @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
-    )
-    model = Ribasim.Model(toml_path)
-    networks = model.integrator.p.p_independent.allocation.networks[]
-    lp = only(networks.allocation_models)
-    allocation_model = only(networks.allocation_models)
-    (; scaling) = allocation_model
-    key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRowBlock.linear_resistance_constraint))
-    row = (AllocationLPRowBlock.linear_resistance_constraint, key.node)
-
-    for (derivative, basin_id) in
-        zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
-        Ribasim.set_allocation_lp_storage_derivative!(lp, row, basin_id, derivative, scaling)
-        # The row is flow - ∂q/∂S * ΔS = ..., in scaled units
-        column = (AllocationLPColumnBlock.basin_storage_change, basin_id)
-        @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
-            -derivative * scaling.storage / scaling.flow
-    end
+    @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈ -∂q_∂s
 end
 
 @testitem "formulate_fixed_control_flows!" begin
