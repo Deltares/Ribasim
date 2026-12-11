@@ -503,6 +503,32 @@ constrained so that the next stages can't make them worse.
 end
 
 """
+Counters of the solves of an allocation LP over the simulation, to compare scaling strategies and
+solver settings, see `optimize_allocation_lp!`. A fallback is counted per stage and per step of the
+fallback chain that the stage needed. The names follow the proposed `allocation_stats.nc` (#3566).
+"""
+@kwdef mutable struct AllocationLPStatistics
+    # The runs of HiGHS, including fallbacks and the demand collection of secondary networks
+    lp_solves::Int = 0
+    # The stages that were optimized
+    optimized_stages::Int = 0
+    # The stages that were solved again with the previous objectives as constraints instead of
+    # fixed bounds, with these constraints relaxed, without presolve after an infeasible status, or
+    # with the looser feasibility tolerance
+    fallback_constrained::Int = 0
+    fallback_relaxed::Int = 0
+    fallback_no_presolve::Int = 0
+    fallback_loose_tolerance::Int = 0
+    # The stages that could not be solved
+    failed_stages::Int = 0
+    # The simplex iterations, and the time of all runs of HiGHS (s)
+    simplex_iterations::Int = 0
+    solve_time::Float64 = 0.0
+    # A buffer to read an integer from HiGHS without allocating
+    int_buffer::Base.RefValue{HiGHS.HighsInt} = Ref{HiGHS.HighsInt}(0)
+end
+
+"""
 The allocation of one subnetwork: its nodes, its state between allocation timesteps, and its LP.
 Every field follows from the `builder` and a few arguments, see `AllocationModel(subnetwork_id,
 p_independent)`. All memory is allocated here, so an allocation timestep doesn't allocate.
@@ -598,6 +624,8 @@ change after assembly.
     highs::AllocationLPHighs = AllocationLPHighs()
     # The feasibility tolerance of the latest solve, which a retry loosens
     feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
+    # Counters of the solves over the simulation
+    statistics::AllocationLPStatistics = AllocationLPStatistics()
 
     # The lexicographic optimization, see `optimize_allocation_lp!`
     # The stages, in the order in which they are optimized
