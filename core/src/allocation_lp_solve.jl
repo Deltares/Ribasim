@@ -24,7 +24,9 @@ function pass_allocation_lp!(lp::AllocationLP)::Nothing
         lp.a_index0,
         nonzeros(A),
     )
-    status == HiGHS.kHighsStatusOk || error("HiGHS did not accept the allocation LP.")
+    # A warning is fine: HiGHS gives one when it drops coefficients below `small_matrix_value`,
+    # which the linearization of the connectors produces on large models
+    status == HiGHS.kHighsStatusError && error("HiGHS did not accept the allocation LP.")
     return nothing
 end
 
@@ -50,6 +52,9 @@ function solve_allocation_lp!(
     set_allocation_lp_option!(highs, "presolve", presolve ? "choose" : "off")
     lp.feasibility_tolerance[] = feasibility_tolerance
 
+    # HiGHS checks the time limit against the run time of all solves of this instance together,
+    # unless its clocks are reset
+    HiGHS.Highs_zeroAllClocks(highs.ptr)
     HiGHS.Highs_run(highs.ptr)
     model_status = HiGHS.Highs_getModelStatus(highs.ptr)
 

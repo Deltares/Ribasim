@@ -367,6 +367,7 @@ end
 
 @testitem "Allocation LP solves a small problem with HiGHS" begin
     using Ribasim: AllocationLP, AllocationLPBuilder, solve_allocation_lp!, allocation_lp_is_optimal
+    using SparseArrays: nonzeros
 
     # min x subject to x = 3
     link = (Ribasim.NodeID(:Basin, 1, 1), Ribasim.NodeID(:Pump, 2, 1))
@@ -397,6 +398,14 @@ end
     lp.row_upper .= 5.0
     @test allocation_lp_is_optimal(solve_allocation_lp!(lp))
     @test only(lp.col_value) ≈ 5.0
+
+    # HiGHS accepts an LP with a warning when it drops a coefficient below small_matrix_value
+    nonzeros(lp.A) .= 1.0e-20
+    lp.row_lower .= 0.0
+    lp.row_upper .= 0.0
+    lp.col_lower .= 1.0
+    @test allocation_lp_is_optimal(solve_allocation_lp!(lp))
+    @test only(lp.col_value) ≈ 1.0
 end
 
 @testitem "Allocation LP solves like the JuMP problem" setup = [AllocationLPOracle] begin
