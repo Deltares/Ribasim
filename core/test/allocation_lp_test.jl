@@ -332,19 +332,27 @@ end
     # Water for the junior user makes the stage of the senior user worse by 1e-6 per unit. With a
     # demand of 0.1 that is within the tolerance of 1e-7 times the optimal value of 6, so the
     # junior user is not fixed and gets its demand. With a demand of 8 it is fixed.
-    for (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
+    # The same holds in other units of flow, since the tolerance is compared in the units of the
+    # scaled LP: with flows 1024 times larger and costs 1024 times smaller, scaled back by `unit`.
+    for unit in (1.0, 1024.0), (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
         allocation_model, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
             [
-                ([:senior => -1.0, :junior => 1.0e-6], true),
-                ([:junior => -1.0], true),
+                ([:senior => -1.0 / unit, :junior => 1.0e-6 / unit], true),
+                ([:junior => -1.0 / unit], true),
             ]
         )
-        allocation_model.lp.col_upper[junior] = junior_demand
+        (; lp, lp_scaling) = allocation_model
+        lp.row_lower .*= unit
+        lp.row_upper .*= unit
+        lp.col_upper[senior] *= unit
+        lp.col_upper[junior] = junior_demand * unit
+        lp_scaling.col_scale .= unit
+        lp_scaling.row_scale .= 1 / unit
 
         status, _ = Ribasim.optimize_allocation_lp!(allocation_model)
         @test Ribasim.allocation_lp_is_optimal(status)
-        @test allocation_model.solution.col_value[senior] ≈ 6
-        @test allocation_model.solution.col_value[junior] ≈ junior_allocated atol = 1.0e-9
+        @test allocation_model.solution.col_value[senior] ≈ 6 * unit
+        @test allocation_model.solution.col_value[junior] ≈ junior_allocated * unit atol = 1.0e-9 * unit
         @test any(fixed -> first(fixed) == junior, allocation_model.hand_over.bounds_before_fixing) ==
             iszero(junior_allocated)
     end

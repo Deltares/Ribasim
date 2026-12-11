@@ -251,29 +251,37 @@ it would let the next stages make no use of it for a gain below the accuracy of 
 Therefore the columns and rows that can change the cost least, by |d_j| (u_j - l_j), are not fixed,
 as long as together they can make it worse by at most the tolerance relative to the optimal value.
 An inequality row has an infinite range, so it is fixed whenever its dual is nonzero.
+
+The duals, values and costs are compared with the tolerance in the units of the scaled LP that
+HiGHS solves, see `scale_allocation_lp!`, since that is where the tolerance holds.
 """
 function select_allocation_lp_bounds_to_fix!(allocation_model::AllocationModel)::Nothing
     (; col_lower, col_upper, row_lower, row_upper) = allocation_model.lp
     (; col_value, col_dual, row_value, row_dual) = allocation_model.solution
+    (; col_scale, row_scale, cost_scale) = allocation_model.lp_scaling
     (; columns_to_fix, rows_to_fix, cost_changes, cost_change_order, sort_scratch, fix_bound) =
         allocation_model.hand_over
     empty!(columns_to_fix)
     empty!(rows_to_fix)
     empty!(cost_changes)
     tolerance = allocation_model.feasibility_tolerance[]
+    σ = cost_scale[]
 
-    # The columns come first in `cost_changes`, then the rows
+    # The columns come first in `cost_changes`, then the rows. A unit of the scaled LP is
+    # `col_scale` of a column, and `1 / row_scale` of a row.
     add_allocation_lp_bounds_to_fix!(
-        columns_to_fix, cost_changes, col_lower, col_upper, col_value, col_dual, tolerance
+        columns_to_fix, cost_changes, col_lower, col_upper, col_value, col_dual,
+        col_scale, false, σ, tolerance,
     )
     add_allocation_lp_bounds_to_fix!(
-        rows_to_fix, cost_changes, row_lower, row_upper, row_value, row_dual, tolerance
+        rows_to_fix, cost_changes, row_lower, row_upper, row_value, row_dual,
+        row_scale, true, σ, tolerance,
     )
 
     # Leave the columns and rows which change the cost least free, within the tolerance
     order = resize!(cost_change_order, length(cost_changes))
     sortperm!(order, cost_changes; scratch = sort_scratch)
-    budget = tolerance * max(1.0, abs(allocation_lp_objective_value(allocation_model)))
+    budget = tolerance * max(1.0, σ * abs(allocation_lp_objective_value(allocation_model)))
     n_free = 0
     for i in order
         budget -= cost_changes[i]
@@ -293,6 +301,10 @@ end
 """
 Add the columns or rows with a nonzero dual which are at the bound that the sign of their dual
 points to, with how much they can change the cost between their bounds.
+
+The values and duals are in physical units, and are compared with the tolerance in the units of
+the scaled LP: a unit of the scaled LP is `scales[i]` physical units, or `1 / scales[i]` if
+`inverse_scales`, and the costs are scaled by `σ`.
 """
 function add_allocation_lp_bounds_to_fix!(
         to_fix::Vector{Tuple{Int, Float64}},
@@ -301,20 +313,24 @@ function add_allocation_lp_bounds_to_fix!(
         upper_bounds::CVector,
         values::CVector,
         duals::CVector,
+        scales::CVector,
+        inverse_scales::Bool,
+        σ::Float64,
         tolerance::Float64,
     )::Nothing
     for i in eachindex(duals)
         dual = duals[i]
-        abs(dual) > tolerance || continue
+        unit = inverse_scales ? inv(scales[i]) : scales[i]
+        σ * unit * abs(dual) > tolerance || continue
         lower, upper = lower_bounds[i], upper_bounds[i]
         # Equal bounds fix it already
         lower < upper || continue
         bound = dual > 0 ? lower : upper
         value = values[i]
         # Only fix it where it is, so that x* stays feasible for the next stage
-        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
+        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(unit, abs(bound))
             push!(to_fix, (i, bound))
-            push!(cost_changes, abs(dual) * (upper - lower))
+            push!(cost_changes, σ * abs(dual) * (upper - lower))
         end
     end
     return nothing
@@ -383,13 +399,18 @@ function constrain_allocation_lp_stages!(allocation_model::AllocationModel)::Not
     return nothing
 end
 
+"""
+Relax the rows `objective_constraint` of the constrained stages by `LEXICOGRAPHIC_SLACK`, relative
+in the units of the scaled LP, see `scale_allocation_lp!`.
+"""
 function relax_allocation_lp_stages!(allocation_model::AllocationModel)::Nothing
     (; stages) = allocation_model
     (; constrained_stages) = allocation_model.hand_over
     (; row_upper) = allocation_model.lp
+    (; row_scale) = allocation_model.lp_scaling
     for stage_idx in constrained_stages
         row = stages[stage_idx].row
-        row_upper[row] += LEXICOGRAPHIC_SLACK * max(1.0, abs(row_upper[row]))
+        row_upper[row] += LEXICOGRAPHIC_SLACK * max(inv(row_scale[row]), abs(row_upper[row]))
     end
     return nothing
 end
