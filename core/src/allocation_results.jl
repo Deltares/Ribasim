@@ -40,7 +40,7 @@ function allocation_lp_bounds_hit(
     column = allocation_lp_column(allocation_model, block, key)
     lower, upper = allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
     value = allocation_model.solution.col_value[column]
-    unit = allocation_model.lp_scaling.col_scale[column]
+    unit = allocation_model.scaling.col_scale[column]
     tol(bound) = 1.0e-9 * max(unit, abs(bound))
     return isfinite(lower) && value ≤ lower + tol(lower),
         isfinite(upper) && value ≥ upper - tol(upper)
