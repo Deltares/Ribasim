@@ -30,7 +30,7 @@ allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumn
 
 """
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
-ulps short of an active bound.
+ulps short of an active bound, in the units of the scaled LP, see `scale_allocation_lp!`.
 """
 function allocation_lp_bounds_hit(
         allocation_model::AllocationModel,
@@ -40,7 +40,8 @@ function allocation_lp_bounds_hit(
     column = allocation_lp_column(allocation_model, block, key)
     lower, upper = allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
     value = allocation_model.solution.col_value[column]
-    tol(bound) = 1.0e-9 * max(1.0, abs(bound))
+    unit = allocation_model.lp_scaling.col_scale[column]
+    tol(bound) = 1.0e-9 * max(unit, abs(bound))
     return isfinite(lower) && value ≤ lower + tol(lower),
         isfinite(upper) && value ≥ upper - tol(upper)
 end
