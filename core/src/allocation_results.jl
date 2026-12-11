@@ -73,7 +73,6 @@ function parse_allocation_lp_allocations!(
         subnetwork_id,
         user_demand_supplied_volume,
         flow_demand_supplied_volume,
-        scaling,
         node_ids_in_subnetwork,
     ) = allocation_model
     (; record_demand, demand_priorities_all) = p_independent.allocation
@@ -95,7 +94,7 @@ function parse_allocation_lp_allocations!(
             link_alloc = node.inflow_link_allocated[node_id.idx]
             for (i, link_metadata) in enumerate(inflow_links)
                 flow = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link_metadata.link)
-                link_alloc[i] = max(0.0, flow * scaling.flow)
+                link_alloc[i] = max(0.0, flow)
             end
         end
     end
@@ -108,7 +107,7 @@ function parse_allocation_lp_allocations!(
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
             !has_demand_priority[demand_id.idx, demand_priority_idx] && continue
             allocated = allocation_lp_value(allocation_model, allocated_block, (node_id, demand_priority))
-            allocated_flow = max(0.0, allocated * scaling.flow)
+            allocated_flow = max(0.0, allocated)
             push!(
                 record_demand,
                 DemandRecordDatum(
@@ -144,13 +143,12 @@ function parse_allocation_lp_allocations!(
     (; allocation, basin) = p_independent
     (; record_demand, demand_priorities_all) = allocation
     (; has_demand_priority, storage_prev, storage_demand) = level_demand
-    (; subnetwork_id, node_ids_in_subnetwork, scaling) = allocation_model
+    (; subnetwork_id, node_ids_in_subnetwork) = allocation_model
 
     for node_id in node_ids_in_subnetwork.basin_ids_subnetwork_with_level_demand
         supplied_basin_volume = current_storage[node_id.idx] - storage_prev[node_id]
         storage_change_basin =
-            allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, node_id) *
-            scaling.storage
+            allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, node_id)
 
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
             level_demand_id = basin.level_demand_id[node_id.idx]
@@ -191,7 +189,6 @@ function save_allocation_lp_flows!(
     )::Nothing
     (;
         subnetwork_id,
-        scaling,
         node_ids_in_subnetwork,
         flow_links_subnetwork,
         explicit_positive_forcing_volume,
@@ -212,7 +209,7 @@ function save_allocation_lp_flows!(
         !is_primary_network(subnetwork_id) && internal_flow_link in connections && continue
         internal_flow_link_idx = findfirst(x -> x.link == internal_flow_link, internal_flow_links)
 
-        flow_value = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link) * scaling.flow
+        flow_value = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link)
         # A FlowBoundary flow is given rather than optimized, so its fixed column hits no bounds
         is_given = internal_flow_link[1].type == NodeType.FlowBoundary
         hit_lower_bound, hit_upper_bound = is_given ? (false, false) :
@@ -287,12 +284,12 @@ function apply_control_from_allocation_lp!(
     )::Nothing
     (; graph, allocation) = p.p_independent
     (; record_control) = allocation
-    (; subnetwork_id, scaling) = allocation_model
+    (; subnetwork_id) = allocation_model
 
     for (node_id, inflow_link) in zip(node.node_id, node.inflow_link)
         in_subnetwork = (graph[node_id].subnetwork_id == subnetwork_id)
         if in_subnetwork && node.allocation_controlled[node_id.idx]
-            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, inflow_link.link) * scaling.flow
+            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, inflow_link.link)
             node.flow_rate[node_id.idx] = flow_rate
             push!(
                 record_control,
@@ -311,10 +308,10 @@ function update_allocation_lp_storage!(
         storage::Vector{Float64},
         allocation_model::AllocationModel,
     )::Nothing
-    (; scaling, node_ids_in_subnetwork) = allocation_model
+    (; node_ids_in_subnetwork) = allocation_model
     for basin_id in node_ids_in_subnetwork.basin_ids_subnetwork
         storage_change = allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, basin_id)
-        storage[basin_id.idx] = max(0.0, storage[basin_id.idx] + storage_change * scaling.storage)
+        storage[basin_id.idx] = max(0.0, storage[basin_id.idx] + storage_change)
     end
     return nothing
 end

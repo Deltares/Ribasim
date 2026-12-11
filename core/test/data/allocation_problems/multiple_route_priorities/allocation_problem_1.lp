@@ -2,7 +2,7 @@
 min
  obj: +1 flow_change_Pump_#4_ +1.0049999999999999 flow_change_Pump_#5_ +1.01 flow_change_Pump_#6_ 
 st
- volume_conservation_Basin_#2_: +1 basin_storage_change_Basin_#2_ -1 flow_(Pump_#4,_Basin_#2)_ -1 flow_(Pump_#5,_Basin_#2)_ -1 flow_(Pump_#6,_Basin_#2)_ +1 flow_(Basin_#2,_UserDemand_#1)_ -1 flow_(UserDemand_#1,_Basin_#2)_ = +0
+ volume_conservation_Basin_#2_: +1 basin_storage_change_Basin_#2_ -32400 flow_(Pump_#4,_Basin_#2)_ -32400 flow_(Pump_#5,_Basin_#2)_ -32400 flow_(Pump_#6,_Basin_#2)_ +32400 flow_(Basin_#2,_UserDemand_#1)_ -32400 flow_(UserDemand_#1,_Basin_#2)_ = +0
  flow_conservation_pump_Pump_#4_: -1 flow_(Pump_#4,_Basin_#2)_ +1 flow_(LevelBoundary_#7,_Pump_#4)_ = +0
  flow_conservation_pump_Pump_#5_: -1 flow_(Pump_#5,_Basin_#2)_ +1 flow_(LevelBoundary_#8,_Pump_#5)_ = +0
  flow_conservation_pump_Pump_#6_: -1 flow_(Pump_#6,_Basin_#2)_ +1 flow_(LevelBoundary_#9,_Pump_#6)_ = +0
@@ -24,14 +24,14 @@ st
  flow_change_constraint_(Pump_#6,_sign_minus_1)_: +1 flow_(LevelBoundary_#9,_Pump_#6)_ +1 flow_change_Pump_#6_ >= +0
  flow_change_constraint_(Pump_#6,_sign_1)_: -1 flow_(LevelBoundary_#9,_Pump_#6)_ +1 flow_change_Pump_#6_ >= -0
 bounds
- -0.5714285714285714 <= basin_storage_change_Basin_#2_
+ -2000 <= basin_storage_change_Basin_#2_
  low_storage_factor_Basin_#2_ <= 1
- flow_(Pump_#4,_Basin_#2)_ <= 9.257142857142858
- flow_(LevelBoundary_#7,_Pump_#4)_ <= 9.257142857142858
- flow_(Pump_#5,_Basin_#2)_ <= 9.257142857142858
- flow_(LevelBoundary_#8,_Pump_#5)_ <= 9.257142857142858
- flow_(Pump_#6,_Basin_#2)_ <= 9.257142857142858
- flow_(LevelBoundary_#9,_Pump_#6)_ <= 9.257142857142858
+ flow_(Pump_#4,_Basin_#2)_ <= 1
+ flow_(LevelBoundary_#7,_Pump_#4)_ <= 1
+ flow_(Pump_#5,_Basin_#2)_ <= 1
+ flow_(LevelBoundary_#8,_Pump_#5)_ <= 1
+ flow_(Pump_#6,_Basin_#2)_ <= 1
+ flow_(LevelBoundary_#9,_Pump_#6)_ <= 1
  flow_(Basin_#2,_UserDemand_#1)_ = 0
  flow_(UserDemand_#1,_Basin_#2)_ = 0
  user_demand_allocated_(UserDemand_#1,_priority_2)_ = 0
