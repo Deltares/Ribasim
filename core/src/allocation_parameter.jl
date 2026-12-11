@@ -450,9 +450,11 @@ How the column and row factors of the scaled LP are chosen, see `set_allocation_
   `allocation_lp_subnetwork_scales`, for all columns and rows in flow and storage units
 - `natural`: per column the magnitude of its variable, see `allocation_lp_natural_scale`, and per
   row the largest of its entries times these magnitudes
+- `equilibration`: from the matrix alone, such that the largest entry of every row and column of
+  the scaled matrix is about 1, see `set_allocation_lp_equilibration_scaling!`
 - `none`: no scaling of the columns and rows, which leaves it to HiGHS
 """
-@enumx AllocationLPScalingStrategy subnetwork natural none
+@enumx AllocationLPScalingStrategy subnetwork natural equilibration none
 
 "The scaling strategy of the allocation LPs"
 const ALLOCATION_LP_SCALING_STRATEGY = AllocationLPScalingStrategy.subnetwork
@@ -466,6 +468,8 @@ of two, so that scaling is exact.
     strategy::Base.RefValue{AllocationLPScalingStrategy.T} = Ref(ALLOCATION_LP_SCALING_STRATEGY)
     col_scale::AllocationLPColumnVector{Float64}
     row_scale::AllocationLPRowVector{Float64}
+    # A buffer with the largest entry of each row, see `set_allocation_lp_equilibration_scaling!`
+    row_largest::AllocationLPRowVector{Float64} = zero(row_scale)
     # The scale of the costs of each stage
     stage_cost_scale::Vector{Float64}
     # The scale of the costs of the stage that is optimized

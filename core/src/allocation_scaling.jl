@@ -207,6 +207,52 @@ function set_allocation_lp_natural_scaling!(
     return nothing
 end
 
+"The number of passes of the equilibration of the matrix, see `set_allocation_lp_equilibration_scaling!`"
+const ALLOCATION_LP_EQUILIBRATION_PASSES = 10
+
+"""
+Set the factors of the `equilibration` scaling strategy, from the matrix alone (Ruiz
+equilibration): starting from factors 1, each pass divides every row by the square root of its
+largest entry in the scaled matrix, and then every column likewise. The largest entry of every row
+and column then tends to 1. The bounds and costs are not taken into account. The rows
+`objective_constraint` are left out, since they are scaled like the costs of their stage.
+"""
+function set_allocation_lp_equilibration_scaling!(allocation_model::AllocationModel)::Nothing
+    (; scaling, row_axes, lp) = allocation_model
+    (; col_scale, row_scale, row_largest) = scaling
+    (; A) = lp
+    rows = rowvals(A)
+    entries = nonzeros(A)
+    objective_rows = row_axes.objective_constraint
+    fill!(getdata(col_scale), 1.0)
+    fill!(getdata(row_scale), 1.0)
+
+    for _ in 1:ALLOCATION_LP_EQUILIBRATION_PASSES
+        fill!(getdata(row_largest), 0.0)
+        for column in axes(A, 2), i in nzrange(A, column)
+            row = rows[i]
+            row_largest[row] = max(row_largest[row], abs(row_scale[row] * entries[i] * col_scale[column]))
+        end
+        for row in eachindex(row_scale)
+            largest = row_largest[row]
+            (row in objective_rows || iszero(largest)) || (row_scale[row] /= sqrt(largest))
+        end
+        for column in axes(A, 2)
+            largest = 0.0
+            for i in nzrange(A, column)
+                row = rows[i]
+                row in objective_rows && continue
+                largest = max(largest, abs(row_scale[row] * entries[i] * col_scale[column]))
+            end
+            iszero(largest) || (col_scale[column] /= sqrt(largest))
+        end
+    end
+
+    getdata(col_scale) .= nearest_power_of_two.(getdata(col_scale))
+    getdata(row_scale) .= nearest_power_of_two.(getdata(row_scale))
+    return nothing
+end
+
 """
 Set the factors of the scaled LP for the allocation timestep from `t` to `t + Δt`, from the values
 of the LP in physical units, see `AllocationLPScaling` and `AllocationLPScalingStrategy`. They hold
@@ -242,6 +288,8 @@ function set_allocation_lp_scaling!(
     elseif strategy == AllocationLPScalingStrategy.natural
         subnetwork_flow, _ = allocation_lp_subnetwork_scales(allocation_model, p, t, Δt, t_known)
         set_allocation_lp_natural_scaling!(allocation_model, p, Δt, subnetwork_flow)
+    elseif strategy == AllocationLPScalingStrategy.equilibration
+        set_allocation_lp_equilibration_scaling!(allocation_model)
     else
         fill!(getdata(col_scale), 1.0)
         fill!(getdata(row_scale), 1.0)
