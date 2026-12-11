@@ -198,6 +198,10 @@ end
         first(optimize_allocation_lp!(allocation_model, 2:3))
     end
     @test allocation_lp_is_optimal(status)
+    # The fallback is counted for one of the two stages
+    (; statistics) = allocation_model
+    @test (statistics.optimized_stages, statistics.fallback_constrained, statistics.failed_stages) == (2, 1, 0)
+    @test statistics.lp_solves == 3
 
     # The senior user keeps its 6 and the junior user gets the remaining 4. The next stage is
     # handed over with a row as well, instead of by fixing columns

@@ -86,7 +86,7 @@ function solve_allocation_lp!(
         feasibility_tolerance::Float64 = ALLOCATION_LP_FEASIBILITY_TOLERANCE,
         presolve::Bool = true,
     )::Int32
-    (; highs, solution) = allocation_model
+    (; highs, solution, statistics) = allocation_model
     pass_allocation_lp!(allocation_model)
 
     # The tolerances and presolve are set for every solve, since a retry can change them
@@ -95,7 +95,12 @@ function solve_allocation_lp!(
     set_allocation_lp_option!(highs, "presolve", presolve ? "choose" : "off")
     allocation_model.feasibility_tolerance[] = feasibility_tolerance
 
+    start = time_ns()
     HiGHS.Highs_run(highs.ptr)
+    statistics.solve_time += (time_ns() - start) / 1.0e9
+    statistics.lp_solves += 1
+    HiGHS.Highs_getIntInfoValue(highs.ptr, "simplex_iteration_count", statistics.int_buffer)
+    statistics.simplex_iterations += statistics.int_buffer[]
     model_status = HiGHS.Highs_getModelStatus(highs.ptr)
 
     if model_status == HiGHS.kHighsModelStatusOptimal
@@ -141,7 +146,7 @@ function optimize_allocation_lp!(
         stage_indices = eachindex(allocation_model.stages);
         primary_network_connections = (),
     )::Tuple{Int32, Int}
-    (; stages, stage_values) = allocation_model
+    (; stages, stage_values, statistics) = allocation_model
     (; bounds_before_fixing, row_bounds_before_fixing, constrained_stages, retained_stages) =
         allocation_model.hand_over
     status = HiGHS.kHighsModelStatusNotset
@@ -161,12 +166,14 @@ function optimize_allocation_lp!(
             hand_over = false
             set_allocation_lp_cost!(allocation_model, stage_idx)
             status = solve_allocation_lp!(allocation_model)
+            statistics.optimized_stages += 1
             optimized = true
 
             if !allocation_lp_is_optimal(status) &&
                     !(isempty(bounds_before_fixing) && isempty(row_bounds_before_fixing))
                 @info "Allocation failed with the previous objectives handed over by fixing variables, constraining them instead." stage.type subnetwork_id =
                     allocation_model.subnetwork_id status
+                statistics.fallback_constrained += 1
                 release_allocation_lp_fixed_bounds!(allocation_model)
                 constrain_allocation_lp_stages!(allocation_model)
                 status = solve_allocation_lp!(allocation_model)
@@ -174,20 +181,26 @@ function optimize_allocation_lp!(
             if !allocation_lp_is_optimal(status) && !isempty(constrained_stages)
                 # The rows of the previous stages hold at their optimum only up to the solver
                 # tolerance, which can make this stage infeasible, so relax them
+                statistics.fallback_relaxed += 1
                 relax_allocation_lp_stages!(allocation_model)
                 status = solve_allocation_lp!(allocation_model)
             end
             if status == HiGHS.kHighsModelStatusInfeasible
                 # Presolve can report a feasible problem as infeasible, when a row has a
                 # coefficient that is small compared to the feasibility tolerance
+                statistics.fallback_no_presolve += 1
                 status = solve_allocation_lp!(allocation_model; presolve = false)
             end
             if !allocation_lp_is_optimal(status)
                 # A solution can just violate the tolerance after unscaling. This is the last
                 # resort, since it gives a less accurate solution.
+                statistics.fallback_loose_tolerance += 1
                 status = solve_allocation_lp!(allocation_model; feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE)
             end
-            allocation_lp_is_optimal(status) || return status, stage_idx
+            if !allocation_lp_is_optimal(status)
+                statistics.failed_stages += 1
+                return status, stage_idx
+            end
 
             if stage.retain
                 push!(retained_stages, stage_idx)
