@@ -623,13 +623,13 @@ function save_concentrations!(saved::SavedResults, p_independent::ParametersInde
     return nothing
 end
 
-"The cumulative solver stats at time t."
+"The cumulative solver stats at time t. The computation time leaves out the time of allocation."
 function get_solver_stats(t::Float64, integrator)::SolverStats
     (; stats) = integrator.sol
-    (; step_stats) = integrator.p.p_independent
+    (; step_stats, allocation) = integrator.p.p_independent
     return (;
         time = t,
-        time_ns = time_ns(),
+        time_ns = time_ns() - allocation.computation_time_ns[],
         rhs_calls = stats.nf,
         linear_solves = stats.nsolve,
         accepted_timesteps = stats.naccept,
@@ -1127,10 +1127,12 @@ Move the allocation records to the allocation results. The records are the same 
 so the coordinates can be set from the first ones.
 """
 function save_allocation_records!(saved::SavedResults, p_independent::ParametersIndependent)::Nothing
-    (; record_demand, record_flow, record_control, demand_priorities_all) = p_independent.allocation
+    (; record_demand, record_flow, record_control, record_stats, demand_priorities_all) =
+        p_independent.allocation
     save_records!(saved.allocation, record_demand, demand_priorities_all)
     save_records!(saved.allocation_flow, record_flow)
     save_records!(saved.allocation_control, record_control)
+    save_records!(saved.allocation_stats, record_stats)
     return nothing
 end
 
@@ -1209,6 +1211,28 @@ function save_records!(file::SavedFile, records::Vector{AllocationControlRecordD
         is_new_time(file, datum.time) && add_time_step!(file, datum.time)
         index = (length(file.time) - 1) * nvalue + searchsortedfirst(node_id, datum.node_id)
         flow_rate[index] = datum.flow_rate
+    end
+    empty!(records)
+    return nothing
+end
+
+function save_records!(file::SavedFile, records::Vector{AllocationStatsRecordDatum})::Nothing
+    (; subnetwork_id) = file.coordinates
+    (; variables) = file
+    nvalue = prod(file.size)
+    for datum in records
+        is_new_time(file, datum.time) && add_time_step!(file, datum.time)
+        index = (length(file.time) - 1) * nvalue + searchsortedfirst(subnetwork_id, datum.subnetwork_id)
+        variables.computation_time[index] = datum.computation_time
+        variables.accepted_timesteps[index] = datum.accepted_timesteps
+        variables.rejected_timesteps[index] = datum.rejected_timesteps
+        variables.dt[index] = datum.dt
+        variables.lp_solves[index] = datum.lp_solves
+        variables.fallback_constrained[index] = datum.fallback_constrained
+        variables.fallback_relaxed[index] = datum.fallback_relaxed
+        variables.fallback_no_presolve[index] = datum.fallback_no_presolve
+        variables.fallback_loose_tolerance[index] = datum.fallback_loose_tolerance
+        variables.simplex_iterations[index] = datum.simplex_iterations
     end
     empty!(records)
     return nothing

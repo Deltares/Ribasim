@@ -79,7 +79,7 @@ Plot it over time to see whether a node is always problematic or only during, fo
 | `rejected_out_of_domain` | rejected because a Basin would have run dry within the step |
 | `mean_order` | average order of the accepted timesteps |
 | `rhs_calls`, `linear_solves` | raw solver work |
-| `computation_time` | wall time in milliseconds spent on the interval |
+| `computation_time` | wall time in milliseconds spent on the interval, without allocation |
 
 A high `rejected_local_error` means the model is *stiff*: some node reacts far faster than the timestep you would like to take.
 Combine it with the convergence bottlenecks above to find which node, then look at its parametrization.
@@ -87,6 +87,17 @@ Combine it with the convergence bottlenecks above to find which node, then look 
 A high `rejected_nonlinear_solve` or `rejected_out_of_domain` instead points at a Basin that is (nearly) empty, or at a discontinuity such as a control switch.
 
 A `mean_order` that is stuck around 1 or 2 while the solver can go up to 5 is a second sign of stiffness or of a discontinuity that keeps resetting the solver.
+
+### 4. Check allocation, using the allocation statistics
+
+With allocation, its time is not in `solver_stats.nc` but in [`allocation_stats.nc`](/reference/usage.qmd#sec-allocation-stats), per subnetwork and intervention interval.
+Compare its `computation_time` with that of `solver_stats.nc` to see whether allocation or the physical layer takes the time, and in which subnetwork.
+Then the other variables tell you why:
+
+- A high `rejected_timesteps` means the optimization of the subnetwork failed and was retried with a smaller allocation timestep, which makes allocation take more timesteps (a smaller `dt`).
+- The `fallback_*` variables count the objectives that could not be solved at first and were solved again with other settings, which costs extra solves (`lp_solves`).
+  A fallback often points at a demand that cannot be met within the limits of the network, for instance a demand next to a node whose capacity is limited by a level.
+- Many `simplex_iterations` per `lp_solves` mean that the optimization problems themselves are hard, which grows with the size of the subnetwork.
 
 ### What to change
 

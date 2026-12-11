@@ -841,6 +841,15 @@ end
     @test time.t_intervention_end == 86400.0
     # Records are averaged over the intervention interval
     @test all(datum -> datum.time == 0.0, allocation.record_flow)
+    # The statistics are recorded once per subnetwork for the intervention interval
+    datum = only(allocation.record_stats)
+    @test datum.time == 0.0
+    @test datum.accepted_timesteps == 5
+    @test datum.rejected_timesteps == 0
+    @test datum.dt == 86400.0 / 5
+    @test datum.lp_solves > 0
+    @test datum.computation_time > 0
+    @test allocation.computation_time_ns[] > 0
 
     # A failing optimization is retried with halved timesteps, and errors at dtmin
     time.dt = dtmax
@@ -848,8 +857,14 @@ end
     # those by definition, which are not set again per allocation timestep.
     allocation_model = first(allocation.allocation_models)
     allocation_model.lp.col_lower.low_storage_factor[1] = 2.0
+    (; statistics) = allocation_model
+    rejected_before = statistics.rejected_timesteps
+    fallbacks_before = statistics.fallback_loose_tolerance
     @test_throws ErrorException update_allocation_until!(integrator, 86400.0)
     @test time.dt == dtmin
+    # Rejected at each timestep from dtmax down to dtmin, each after going through the fallbacks
+    @test statistics.rejected_timesteps - rejected_before == ceil(Int, log2(dtmax / dtmin))
+    @test statistics.fallback_loose_tolerance > fallbacks_before
 end
 
 @testitem "allocation output per timestep for saveat = 0" begin
@@ -868,6 +883,10 @@ end
     update_allocation_until!(model.integrator, 86400.0)
     times = unique(datum.time for datum in allocation.record_flow)
     @test times == [0.0, 3600.0, 10800.0, 25200.0, 54000.0]
+    # The statistics are recorded per allocation timestep as well
+    @test [datum.time for datum in allocation.record_stats] == times
+    @test all(datum -> datum.accepted_timesteps == 1, allocation.record_stats)
+    @test [datum.dt for datum in allocation.record_stats] == diff([times; 86400.0])
 end
 
 @testitem "Rating curve capacity uses the area of its inflow Basin" begin

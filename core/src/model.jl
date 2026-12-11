@@ -33,7 +33,7 @@ The `control` results share their vectors with `discrete_control.record`, which 
 a control state changes. Allocation results are moved here from `allocation.record_demand` and
 the like at each saveat, because those are averaged over an intervention interval first.
 """
-@kwdef mutable struct SavedResults{B, F, C, S, T, D, A, AF, AC}
+@kwdef mutable struct SavedResults{B, F, C, S, T, D, A, AF, AC, AS}
     const basin::B
     const flow::F
     const concentration::C
@@ -43,6 +43,7 @@ the like at each saveat, because those are averaged over an intervention interva
     const allocation::A
     const allocation_flow::AF
     const allocation_control::AC
+    const allocation_stats::AS
     const mean_flows::MeanFlows
     const level_prev::Vector{Float64}
     const concentration_prev::Matrix{Float64}
@@ -312,6 +313,7 @@ optimization is retried with half the timestep (down to `dtmin`), and after a
 successful one the timestep is doubled (up to `dtmax`).
 """
 function update_allocation_until!(integrator, t_intervention_end::Float64)::Nothing
+    start = time_ns()
     (; u, p, t) = integrator
     (; allocation) = p.p_independent
     (; time, allocation_models, record_demand, record_flow, record_control) = allocation
@@ -330,7 +332,11 @@ function update_allocation_until!(integrator, t_intervention_end::Float64)::Noth
 
     record_lengths = (length(record_demand), length(record_flow), length(record_control))
     result_sum = AllocationResultSum(p.p_independent)
+    # With saveat 0 the results are per allocation timestep, otherwise per intervention interval
+    record_each_timestep = iszero(time.saveat)
+    record_start = start
     τ = t
+    τ_prev = t
     while τ < t_intervention_end
         τ_next = next_allocation_time(time, τ, t_intervention_end)
         can_retry = time.adaptive && time.dt > dtmin
@@ -347,6 +353,7 @@ function update_allocation_until!(integrator, t_intervention_end::Float64)::Noth
             )
         catch e
             (can_retry && e isa AllocationFailure) || rethrow()
+            reject_allocation_timestep!(allocation, e)
             time.dt = max(time.dt / 2, dtmin)
             @debug "Allocation failed, retrying with a smaller timestep." e time.dt
             continue
@@ -354,9 +361,15 @@ function update_allocation_until!(integrator, t_intervention_end::Float64)::Noth
         add_allocation_results!(result_sum, p.p_independent, τ_next - τ)
         for allocation_model in allocation_models
             update_allocation_lp_storage!(current_storage, allocation_model)
+            allocation_model.statistics.accepted_timesteps += 1
         end
         set_basin_properties!(p_allocation)
         time.adaptive && (time.dt = min(2 * time.dt, dtmax))
+        # The last timestep is recorded after the results are set, so that it includes that time
+        if record_each_timestep && τ_next < t_intervention_end
+            record_start = record_allocation_stats!(allocation, τ, τ_next - τ, record_start)
+        end
+        τ_prev = τ
         τ = τ_next
     end
 
@@ -369,12 +382,15 @@ function update_allocation_until!(integrator, t_intervention_end::Float64)::Noth
     for allocation_model in allocation_models
         reset_cumulative!(allocation_model)
     end
+    τ_record = record_each_timestep ? τ_prev : t
+    record_allocation_stats!(allocation, τ_record, t_intervention_end - τ_record, record_start)
 
     update_storage_prev!(p)
     time.t_intervention = t
     time.t_intervention_end = t_intervention_end
     add_tstop!(integrator, t_intervention_end)
     derivative_discontinuity!(integrator, true)
+    allocation.computation_time_ns[] += time_ns() - start
     return nothing
 end
 

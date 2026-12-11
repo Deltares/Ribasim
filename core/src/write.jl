@@ -58,6 +58,7 @@ function write_saved_files(saved::SavedResults, config::Config; nkeep::NamedTupl
     write_file!(saved.allocation, :allocation, chunk_time)
     write_file!(saved.allocation_flow, :allocation_flow, chunk_time)
     write_file!(saved.allocation_control, :allocation_control, chunk_time)
+    write_file!(saved.allocation_stats, :allocation_stats, chunk_time)
     isempty(failed) && return nothing
     error(
         "Cannot write these result NetCDF files, are they open in another application?\n" *
@@ -76,7 +77,9 @@ intervention interval that is not finished at the last save, and of those after 
 """
 function ntime_after_save(
         saved::SavedResults,
-    )::@NamedTuple{control::Int, allocation::Int, allocation_flow::Int, allocation_control::Int}
+    )::@NamedTuple{
+        control::Int, allocation::Int, allocation_flow::Int, allocation_control::Int, allocation_stats::Int,
+    }
     (; t_prev, t_allocation_unfinished) = saved
     ntime_from(file::SavedFile) = length(file.time) - searchsortedfirst(file.time, t_allocation_unfinished) + 1
     return (;
@@ -84,6 +87,7 @@ function ntime_after_save(
         allocation = ntime_from(saved.allocation),
         allocation_flow = ntime_from(saved.allocation_flow),
         allocation_control = ntime_from(saved.allocation_control),
+        allocation_stats = ntime_from(saved.allocation_stats),
     )
 end
 
@@ -124,6 +128,7 @@ function write_chunk!(saved::SavedResults, config::Config)::Nothing
     remove_written!(saved.allocation; nkeep = nkeep.allocation)
     remove_written!(saved.allocation_flow; nkeep = nkeep.allocation_flow)
     remove_written!(saved.allocation_control; nkeep = nkeep.allocation_control)
+    remove_written!(saved.allocation_stats; nkeep = nkeep.allocation_stats)
     return nothing
 end
 
@@ -154,6 +159,7 @@ const RESULTS_FILENAME = (
     allocation = "allocation.nc",
     allocation_flow = "allocation_flow.nc",
     allocation_control = "allocation_control.nc",
+    allocation_stats = "allocation_stats.nc",
     subgrid_level = "subgrid_level.nc",
     solver_stats = "solver_stats.nc",
     allocation_analysis_infeasibility = "allocation_analysis_infeasibility.log",
@@ -248,6 +254,8 @@ function nc_dims(file_name::String, var_name::String)::Vector{String}
         ["node_id"]
     elseif file_name == "allocation_flow" && var_name == "subnetwork_id"
         ["link_id"]
+    elseif file_name == "allocation_stats" && var_name == "subnetwork_id"
+        ["subnetwork_id"]
         # data variables have the same dimensions in a file
     elseif file_name == "basin"
         ["node_id", "time"]
@@ -265,6 +273,8 @@ function nc_dims(file_name::String, var_name::String)::Vector{String}
         ["link_id", "time"]
     elseif file_name == "allocation_control"
         ["node_id", "time"]
+    elseif file_name == "allocation_stats"
+        ["subnetwork_id", "time"]
     elseif file_name == "subgrid_level"
         ["subgrid_id", "time"]
     elseif file_name == "solver_stats"
@@ -386,6 +396,25 @@ const CF = OrderedDict{String, OrderedDict{String, String}}(
         "long_name" => "average order of the accepted timesteps",
     ),
     "dt" => OrderedDict("units" => "s", "long_name" => "average timestep size"),
+    "lp_solves" => OrderedDict("units" => "1", "long_name" => "number of LP solves"),
+    "fallback_constrained" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with the previous objectives as constraints",
+    ),
+    "fallback_relaxed" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with relaxed constraints on the previous objectives",
+    ),
+    "fallback_no_presolve" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again without presolve",
+    ),
+    "fallback_loose_tolerance" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with a looser feasibility tolerance",
+    ),
+    "simplex_iterations" =>
+        OrderedDict("units" => "1", "long_name" => "number of simplex iterations"),
     "from_node_id" => OrderedDict("long_name" => "source node identifier"),
     "to_node_id" => OrderedDict("long_name" => "destination node identifier"),
     "substance" =>
@@ -446,6 +475,7 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
     substance = String.(basin.concentration_data.substances)
     subgrid_id = sort(vcat(subgrid.subgrid_id_static, subgrid.subgrid_id_time))
     allocation_control_id = allocation_control_node_ids(p_independent)
+    stats_subnetwork_id = sort!([model.subnetwork_id for model in p_independent.allocation.allocation_models])
     chunk_time = result_chunk_time(p_independent, config, saveat)
 
     saved = SavedResults(;
@@ -541,6 +571,22 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
             ),
             variables = (; flow_rate = Float64[]),
             size = (length(allocation_control_id),),
+        ),
+        allocation_stats = SavedFile(;
+            coordinates = (; subnetwork_id = stats_subnetwork_id),
+            variables = (;
+                computation_time = Float64[],
+                accepted_timesteps = Int[],
+                rejected_timesteps = Int[],
+                dt = Float64[],
+                lp_solves = Int[],
+                fallback_constrained = Int[],
+                fallback_relaxed = Int[],
+                fallback_no_presolve = Int[],
+                fallback_loose_tolerance = Int[],
+                simplex_iterations = Int[],
+            ),
+            size = (length(stats_subnetwork_id),),
         ),
         mean_flows = MeanFlows(;
             flow = similar(cumulative_flow_dt),
@@ -746,6 +792,11 @@ function allocation_control_data(model::Model; table::Bool = true)
     return saved_data(model.saved.allocation_control, "allocation_control", model; table)
 end
 
+function allocation_stats_data(model::Model; table::Bool = true)
+    finish_allocation_results!(model)
+    return saved_data(model.saved.allocation_stats, "allocation_stats", model; table)
+end
+
 subgrid_level_data(model::Model; table::Bool = true) =
     saved_data(model.saved.subgrid_level, "subgrid_level", model; table)
 
@@ -843,7 +894,7 @@ function nc_chunksizes(
         chunk_time::Union{Int, Nothing} = nothing,
     )::Union{Vector{Int}, Nothing}
     i_time = findfirst(==("time"), var_dims)
-    i_location = findfirst(in(("node_id", "link_id", "subgrid_id")), var_dims)
+    i_location = findfirst(in(("node_id", "link_id", "subgrid_id", "subnetwork_id")), var_dims)
     isnothing(i_time) && return nothing
     if isnothing(i_location)
         # All chunks are complete after a write, like those of the variables with a location
