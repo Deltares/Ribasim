@@ -94,7 +94,7 @@ using SparseMatrixColorings: GreedyColoringAlgorithm, sparsity_pattern
 using SparseArrays: SparseMatrixCSC, sparse, spzeros, nonzeros, nzrange, rowvals, findnz
 
 # Linear algebra
-using LinearAlgebra: LinearAlgebra, I, mul!, UniformScaling, dot
+using LinearAlgebra: LinearAlgebra, I, mul!, lmul!, rmul!, Diagonal, UniformScaling, dot
 using LinearSolve:
     OperatorAssumptions, NonstructuralZeros, KLUFactorization, LinearAliasSpecifier
 

@@ -849,8 +849,8 @@ end
     time.dt = dtmax
     # A low storage factor of at least 2 makes every allocation LP infeasible. Its bounds are
     # those by definition, which are not set again per allocation timestep.
-    lp = first(allocation.allocation_models)
-    lp.col_lower.low_storage_factor[1] = 2.0
+    allocation_model = first(allocation.allocation_models)
+    allocation_model.lp.col_lower.low_storage_factor[1] = 2.0
     @test_throws ErrorException update_allocation_until!(integrator, 86400.0)
     @test time.dt == dtmin
 end
