@@ -5,6 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- ManningResistance: Allow connections to a LevelBoundary, which then needs the new optional `bottom` column in its static or time table. [#3568](https://github.com/Deltares/Ribasim/pull/3568)
+
 ### Fixed
 - Python: Avoid the `Pandas4Warning`s of pandas 3.1, for calls that pandas 4 removes. [#3563](https://github.com/Deltares/Ribasim/pull/3563)
 
