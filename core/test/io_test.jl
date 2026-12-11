@@ -808,6 +808,21 @@ end
         @test dimnames(ds["flow_rate"]) == ("node_id", "time")
         @test dimnames(ds["node_type"]) == ("node_id",)
     end
+
+    # Test allocation_stats NetCDF output, per subnetwork and aligned with allocation.nc
+    ntime_allocation = NCDataset(ds -> length(ds["time"]), results_path(config, RESULTS_FILENAME.allocation))
+    path = results_path(config, RESULTS_FILENAME.allocation_stats)
+    @test isfile(path)
+    NCDataset(path) do ds
+        (; allocation_models) = model.integrator.p.p_independent.allocation
+        @test ds["subnetwork_id"][:] == sort([m.subnetwork_id for m in allocation_models])
+        @test length(ds["time"]) == ntime_allocation
+        @test dimnames(ds["lp_solves"]) == ("subnetwork_id", "time")
+        @test ds["computation_time"].attrib["units"] == "ms"
+        @test all(>(0), ds["accepted_timesteps"][:])
+        @test all(>(0), ds["lp_solves"][:])
+        @test all(>=(0), ds["computation_time"][:])
+    end
 end
 
 @testitem "netcdf dimensions" begin

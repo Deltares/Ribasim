@@ -505,7 +505,8 @@ end
 """
 Counters of the solves of an allocation LP over the simulation, to compare scaling strategies and
 solver settings, see `optimize_allocation_lp!`. A fallback is counted per stage and per step of the
-fallback chain that the stage needed. The names follow the proposed `allocation_stats.nc` (#3566).
+fallback chain that the stage needed. The differences between two records are written to
+`allocation_stats.nc`, see `record_allocation_stats!`.
 """
 @kwdef mutable struct AllocationLPStatistics
     # The runs of HiGHS, including fallbacks and the demand collection of secondary networks
@@ -524,6 +525,12 @@ fallback chain that the stage needed. The names follow the proposed `allocation_
     # The simplex iterations, and the time of all runs of HiGHS (s)
     simplex_iterations::Int = 0
     solve_time::Float64 = 0.0
+    # The time of setting up and optimizing the LP of this subnetwork (s)
+    computation_time::Float64 = 0.0
+    # The allocation timesteps that were kept, and those that were retried with half the timestep
+    # because the LP of this subnetwork failed
+    accepted_timesteps::Int = 0
+    rejected_timesteps::Int = 0
     # A buffer to read an integer from HiGHS without allocating
     int_buffer::Base.RefValue{HiGHS.HighsInt} = Ref{HiGHS.HighsInt}(0)
 end
@@ -626,6 +633,8 @@ change after assembly.
     feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
     # Counters of the solves over the simulation
     statistics::AllocationLPStatistics = AllocationLPStatistics()
+    # The counters at the latest record of `allocation_stats.nc`
+    statistics_recorded::Base.RefValue{AllocationLPStatistics} = Ref(AllocationLPStatistics())
 
     # The lexicographic optimization, see `optimize_allocation_lp!`
     # The stages, in the order in which they are optimized
