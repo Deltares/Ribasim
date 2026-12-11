@@ -531,13 +531,13 @@ ds = xr.open_dataset("../../generated_testmodels/allocation_control/results/allo
 ds
 ```
 
-## Allocation feasibility analysis - `allocation_analysis_feasibility.log`
+## Allocation infeasibility analysis - `allocation_analysis_infeasibility.log`
 
-When an allocation optimization problem turns out to be infeasible, an infeasibility analysis is performed. Some user friendly data is logged in the main log, but the full report of the analysis is written to this separate file. For details on the infeasibility analysis see [here](https://jump.dev/MathOptAnalyzer.jl/dev/).
+When an allocation optimization problem turns out to be infeasible, the solver HiGHS searches for an irreducible infeasible subsystem: a set of constraints and variable bounds that contradict each other, and that no longer do without any one of them. These are written to this file and to the main log. Each line ends with how much the constraint or bound is violated in the solution that violates all of them the least in total, which points to where the problem is. The problem itself is written to `allocation_infeasible_problem.lp`.
 
 ## Allocation scaling analysis - `allocation_analysis_scaling.log`
 
-When an allocation optimization problem turns out to be infeasible, a scaling analysis is performed in addition to the feasibility analysis described above. Some user friendly data is logged in the main log, but the full report of the analysis is written to this separate file. For details on the scaling analysis see [here](https://jump.dev/MathOptAnalyzer.jl/dev/).
+When an allocation optimization fails, the ranges of the coefficients, costs, bounds and right hand sides of the problem are written to this file. Coefficients that are too small or too large for the solver are also listed, and logged in the main log.
 
 ## Concentration - `concentration.nc`
 
