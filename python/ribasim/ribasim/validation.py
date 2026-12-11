@@ -51,6 +51,7 @@ node_type_connectivity: dict[str, list[str]] = {
     ],
     "LevelBoundary": [
         "LinearResistance",
+        "ManningResistance",
         "Pump",
         "Outlet",
         "TabulatedRatingCurve",
@@ -65,6 +66,7 @@ node_type_connectivity: dict[str, list[str]] = {
     ],
     "ManningResistance": [
         "Basin",
+        "LevelBoundary",
         "Junction",
     ],
     "Observation": [],

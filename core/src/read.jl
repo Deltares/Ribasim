@@ -677,7 +677,13 @@ function TabulatedRatingCurve(db::DB, config::Config, graph::MetaGraph)
     return rating_curve
 end
 
-function ManningResistance(db::DB, config::Config, graph::MetaGraph, basin::Basin)
+function ManningResistance(
+        db::DB,
+        config::Config,
+        graph::MetaGraph,
+        basin::Basin,
+        level_boundary::LevelBoundary,
+    )
     static = load_structvector(db, config, Schema.ManningResistance.Static)
     node_id = get_node_ids(db, NodeType.ManningResistance)
 
@@ -698,10 +704,24 @@ function ManningResistance(db::DB, config::Config, graph::MetaGraph, basin::Basi
         manning_resistance.control_mapping,
     )
 
-    # The neighbor is not necessarily a Basin, then the bottom is not used
-    bottom_or_zero(id) = id.is_basin ? basin_bottom(basin, id) : 0.0
-    map!(id -> bottom_or_zero(inflow_id(graph, id)), manning_resistance.upstream_bottom, node_id)
-    map!(id -> bottom_or_zero(outflow_id(graph, id)), manning_resistance.downstream_bottom, node_id)
+    # The Junction nodes between a ManningResistance and its neighbors are removed from the
+    # graph already, so the neighbors are a Basin or a LevelBoundary
+    for id in node_id
+        for (bottom, neighbor_id) in (
+                (manning_resistance.upstream_bottom, inflow_id(graph, id)),
+                (manning_resistance.downstream_bottom, outflow_id(graph, id)),
+            )
+            bottom[id.idx] = if neighbor_id.is_basin
+                basin_bottom(basin, neighbor_id)
+            else
+                level_boundary.bottom[neighbor_id.idx]
+            end
+            if isnan(bottom[id.idx])
+                @error "$neighbor_id is connected to $id, so it needs a bottom."
+                errors = true
+            end
+        end
+    end
 
     errors && error("Errors encountered when parsing ManningResistance data.")
 
@@ -728,6 +748,16 @@ function LevelBoundary(db::DB, config::Config)
     level_boundary = LevelBoundary(; node_id, concentration_itp)
 
     errors = parse_parameter!(level_boundary, config, Val(:level); static, time, cyclic_times)
+    # Only needed for a connection to a ManningResistance, which checks that it is given
+    errors |= parse_parameter!(
+        level_boundary,
+        config,
+        Val(:bottom);
+        static,
+        time,
+        default = NaN,
+        is_optional = true,
+    )
     errors |= !valid_concentrations(concentration_time, :concentration)
 
     errors && error("Errors encountered when parsing LevelBoundary data.")
@@ -2224,12 +2254,13 @@ function Parameters(db::DB, config::Config)::Parameters
     end
 
     basin = Basin(db, config, graph)
+    level_boundary = LevelBoundary(db, config)
     nodes = (;
         basin,
         linear_resistance = LinearResistance(db, config, graph),
-        manning_resistance = ManningResistance(db, config, graph, basin),
+        manning_resistance = ManningResistance(db, config, graph, basin, level_boundary),
         tabulated_rating_curve = TabulatedRatingCurve(db, config, graph),
-        level_boundary = LevelBoundary(db, config),
+        level_boundary,
         flow_boundary = FlowBoundary(db, config, graph),
         pump = Pump(db, config, graph),
         outlet = Outlet(db, config, graph),

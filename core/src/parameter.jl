@@ -926,6 +926,8 @@ outflow_link: outgoing flow link metadata
     The ID of the source node is always the ID of the ManningResistance node
 length: reach length
 manning_n: roughness; Manning's n in (SI units).
+upstream_bottom, downstream_bottom: the bottom of the reach at either end of the link: the bottom of the
+    Basin or LevelBoundary there
 
 The profile is described by a trapezoid:
 
@@ -946,8 +948,8 @@ A rectangular profile requires a slope of 0.0.
 
 Requirements:
 
-* from: must be (Basin,) node
-* to: must be (Basin,) node
+* from: must be (Basin, LevelBoundary) node
+* to: must be (Basin, LevelBoundary) node
 * length > 0
 * manning_n > 0
 * profile_width >= 0
@@ -973,12 +975,14 @@ end
 """
 node_id: node ID of the LevelBoundary node
 level: the fixed level of this 'infinitely big Basin'
+bottom: the bottom of a ManningResistance reach that connects to it, NaN if not given
 concentration_itp: matrix with timeseries interpolations of concentrations per LevelBoundary per substance
 """
 @kwdef struct LevelBoundary <: AbstractParameterNode
     node_id::Vector{NodeID}
     level::Vector{ScalarConstantInterpolation} =
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
+    bottom::Vector{Float64} = fill(NaN, length(node_id))
     concentration_itp::Vector{Vector{ScalarConstantInterpolation}}
 end
 

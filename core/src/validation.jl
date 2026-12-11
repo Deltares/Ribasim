@@ -33,10 +33,11 @@ neighbortypes(::Val{:junction}) = OrderedSet(
 )
 neighbortypes(::Val{:flow_boundary}) =
     OrderedSet((:basin, :terminal, :level_boundary, :junction))
-neighbortypes(::Val{:level_boundary}) =
-    OrderedSet((:linear_resistance, :pump, :outlet, :tabulated_rating_curve))
+neighbortypes(::Val{:level_boundary}) = OrderedSet(
+    (:linear_resistance, :manning_resistance, :pump, :outlet, :tabulated_rating_curve)
+)
 neighbortypes(::Val{:linear_resistance}) = OrderedSet((:basin, :level_boundary, :junction))
-neighbortypes(::Val{:manning_resistance}) = OrderedSet((:basin, :junction))
+neighbortypes(::Val{:manning_resistance}) = OrderedSet((:basin, :level_boundary, :junction))
 neighbortypes(::Val{:continuous_control}) = OrderedSet((:pump, :outlet))
 neighbortypes(::Val{:discrete_control}) = OrderedSet(
     (

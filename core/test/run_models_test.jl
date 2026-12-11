@@ -670,6 +670,32 @@ end
     @test maximum(abs, basin_table.balance_error) < 1.0e-6
 end
 
+@testitem "ManningResistance between LevelBoundary nodes" begin
+    using DataFrames: DataFrame
+    toml_path = normpath(
+        @__DIR__,
+        "../../generated_testmodels/manning_resistance_level_boundary/ribasim.toml",
+    )
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+    @test model.integrator.p.p_independent.manning_resistance.upstream_bottom == [1.0, 0.0]
+
+    flow_table = DataFrame(Ribasim.flow_data(model))
+    inflow = flow_table.flow_rate[flow_table.from_node_id .== 1]
+    outflow = flow_table.flow_rate[flow_table.from_node_id .== 4]
+    level = DataFrame(Ribasim.basin_data(model)).level
+
+    # Steady flow from the upstream to the downstream LevelBoundary
+    @test all(>(4.0), inflow[2:10])
+    @test inflow[2:10] ≈ outflow[2:10]
+    # After the upstream level drops below its bottom of 1 m, the Basin flows back over the
+    # sill until it reaches it, and after that no water flows over the sill
+    @test inflow[11] < 0
+    @test all(iszero, inflow[12:end])
+    @test level[end] ≈ 0.5
+end
+
 @testitem "Pump pit between two Basins" begin
     toml_path = normpath(@__DIR__, "../../generated_testmodels/pump_pit/ribasim.toml")
     @test ispath(toml_path)
