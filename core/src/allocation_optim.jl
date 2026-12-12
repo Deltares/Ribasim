@@ -94,7 +94,7 @@ function solve_allocation_lp!(
     # The tolerances and presolve are set for every solve, since a retry can change them
     set_allocation_lp_option!(highs, "primal_feasibility_tolerance", feasibility_tolerance)
     set_allocation_lp_option!(highs, "dual_feasibility_tolerance", feasibility_tolerance)
-    set_allocation_lp_option!(highs, "presolve", presolve ? "choose" : "off")
+    set_allocation_lp_option!(highs, "presolve", presolve && allocation_model.presolve[] ? "choose" : "off")
     allocation_model.feasibility_tolerance[] = feasibility_tolerance
 
     # HiGHS checks the time limit against the run time of all solves of this instance together,

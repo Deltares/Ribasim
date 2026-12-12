@@ -631,6 +631,8 @@ change after assembly.
     highs::AllocationLPHighs = AllocationLPHighs()
     # The feasibility tolerance of the latest solve, which a retry loosens
     feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
+    # Whether HiGHS may presolve, so that solver settings can be compared
+    presolve::Base.RefValue{Bool} = Ref(true)
     # Counters of the solves over the simulation
     statistics::AllocationLPStatistics = AllocationLPStatistics()
     # The counters at the latest record of `allocation_stats.nc`
