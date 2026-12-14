@@ -182,7 +182,7 @@ function allocation_lp_slot(A::SparseMatrixCSC, row::Int, column::Int)::Int
     return i ≤ length(range) && rowvals(A)[range[i]] == row ? range[i] : 0
 end
 
-Base.@constprop :aggressive function allocation_lp_slot(
+function allocation_lp_slot(
         allocation_model::AllocationModel,
         (row_block, row_key),
         (column_block, column_key),
@@ -198,7 +198,7 @@ Base.@constprop :aggressive function allocation_lp_slot(
     return slot
 end
 
-Base.@constprop :aggressive function set_allocation_lp_coefficient!(
+function set_allocation_lp_coefficient!(
         allocation_model::AllocationModel,
         row,
         column,
@@ -208,7 +208,7 @@ Base.@constprop :aggressive function set_allocation_lp_coefficient!(
     return nothing
 end
 
-Base.@constprop :aggressive function get_allocation_lp_coefficient(
+function get_allocation_lp_coefficient(
         allocation_model::AllocationModel,
         row,
         column,
@@ -220,7 +220,7 @@ end
 Set the right hand side of a row: both bounds for an equality, and the finite bound for an
 inequality, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
 """
-Base.@constprop :aggressive function set_allocation_lp_rhs!(
+function set_allocation_lp_rhs!(
         allocation_model::AllocationModel,
         (block, key),
         value::Float64,
@@ -231,7 +231,7 @@ Base.@constprop :aggressive function set_allocation_lp_rhs!(
     return nothing
 end
 
-Base.@constprop :aggressive function set_allocation_lp_bounds!(
+function set_allocation_lp_bounds!(
         allocation_model::AllocationModel,
         (block, key),
         lower::Float64,
@@ -243,7 +243,7 @@ Base.@constprop :aggressive function set_allocation_lp_bounds!(
     return nothing
 end
 
-Base.@constprop :aggressive function get_allocation_lp_bounds(
+function get_allocation_lp_bounds(
         allocation_model::AllocationModel,
         (block, key),
     )::Tuple{Float64, Float64}
