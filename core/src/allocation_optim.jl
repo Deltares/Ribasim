@@ -158,6 +158,8 @@ function optimize_allocation_lp!(
     optimized = false
     # Whether the latest solve was of a retained stage, to hand over to the next one
     hand_over = false
+    # A demand priority without a stage to optimize has no demand from the primary network
+    isempty(primary_network_connections) || fill!(allocation_model.secondary_network_demand, 0.0)
 
     for stage_idx in stage_indices
         stage = stages[stage_idx]
@@ -217,7 +219,8 @@ function optimize_allocation_lp!(
             end
         end
 
-        stage.last_of_objective &&
+        # Before the first solve of this timestep the solution is that of the previous one
+        stage.last_of_objective && optimized &&
             collect_allocation_lp_secondary_network_demand!(
             allocation_model, stage, primary_network_connections
         )
@@ -462,10 +465,14 @@ function collect_allocation_lp_secondary_network_demand!(
         return nothing
     (; secondary_network_demand) = allocation_model
     for (i, link) in enumerate(primary_network_connections)
-        demand_of_previous_priority =
-            demand_priority_idx > 1 ? secondary_network_demand[i, demand_priority_idx - 1] : 0.0
+        # The flow is that of this and all previous demand priorities together, so subtract the
+        # demands of all previous priorities, of which those without a stage are zero
         flow = allocation_model.solution.col_value[allocation_lp_column(allocation_model, AllocationLPColumnBlock.flow, link)]
-        secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priority
+        demand_of_previous_priorities = 0.0
+        for previous_idx in 1:(demand_priority_idx - 1)
+            demand_of_previous_priorities += secondary_network_demand[i, previous_idx]
+        end
+        secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priorities
     end
     return nothing
 end

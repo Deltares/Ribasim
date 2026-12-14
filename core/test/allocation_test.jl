@@ -264,6 +264,31 @@ end
     @test all(df.supplied .> 0.01)
 end
 
+@testitem "Secondary network demand per demand priority" setup = [ModelEdit] begin
+    import BasicModelInterface as BMI
+    using .ModelEdit: edited_model
+
+    # The secondary network has a LevelDemand at priority 1 and a UserDemand at priority 3, the
+    # primary network a UserDemand at priority 2. The LevelDemand alone takes the full capacity
+    # of the inlet, so nothing is left to demand at priority 3.
+    toml_path = edited_model(
+        "small_primary_secondary_network",
+        """UPDATE "UserDemand / static" SET demand_priority = 3, demand = 0.002 WHERE node_id = 6""",
+        """UPDATE "UserDemand / static" SET demand = 0.001 WHERE node_id = 3""",
+        """UPDATE "Basin / state" SET level = 0.45 WHERE node_id = 5""",
+    )
+    model = Ribasim.Model(toml_path)
+    BMI.update_until(model, 100.0)
+    secondary_model = only(
+        filter(m -> m.subnetwork_id == 2, model.integrator.p.p_independent.allocation.allocation_models),
+    )
+    demand = secondary_model.secondary_network_demand
+    # The demands of the priorities add up to the flow through the inlet, at most its capacity
+    @test demand[1, 1] ≈ 1.0
+    @test demand[1, 2] == 0.0
+    @test abs(demand[1, 3]) < 1.0e-9
+end
+
 @testitem "Low storage factor only prevents negative storage" begin
     import BasicModelInterface as BMI
 
