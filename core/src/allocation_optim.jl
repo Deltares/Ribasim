@@ -192,9 +192,11 @@ function optimize_allocation_lp!(
                 relax_allocation_lp_stages!(allocation_model)
                 status = solve_allocation_lp!(allocation_model)
             end
-            if status == HiGHS.kHighsModelStatusInfeasible
+            if status == HiGHS.kHighsModelStatusInfeasible ||
+                    status == HiGHS.kHighsModelStatusUnboundedOrInfeasible
                 # Presolve can report a feasible problem as infeasible, when a row has a
-                # coefficient that is small compared to the feasibility tolerance
+                # coefficient that is small compared to the feasibility tolerance. When presolve
+                # can't tell infeasible from unbounded it reports the latter status.
                 statistics.fallback_no_presolve += 1
                 status = solve_allocation_lp!(allocation_model; presolve = false)
             end
