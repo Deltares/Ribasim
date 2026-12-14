@@ -413,8 +413,13 @@ const CF = OrderedDict{String, OrderedDict{String, String}}(
         "units" => "1",
         "long_name" => "number of stages solved again with a looser feasibility tolerance",
     ),
+    "failed_stages" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages that could not be solved, also not by the fallbacks",
+    ),
     "simplex_iterations" =>
         OrderedDict("units" => "1", "long_name" => "number of simplex iterations"),
+    "solve_time" => OrderedDict("units" => "ms", "long_name" => "wall time in the LP solver"),
     "from_node_id" => OrderedDict("long_name" => "source node identifier"),
     "to_node_id" => OrderedDict("long_name" => "destination node identifier"),
     "substance" =>
@@ -584,7 +589,9 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
                 fallback_relaxed = Int[],
                 fallback_no_presolve = Int[],
                 fallback_loose_tolerance = Int[],
+                failed_stages = Int[],
                 simplex_iterations = Int[],
+                solve_time = Float64[],
             ),
             size = (length(stats_subnetwork_id),),
         ),

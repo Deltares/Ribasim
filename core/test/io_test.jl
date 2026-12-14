@@ -363,7 +363,7 @@ end
         for filename in filenames
             NCDataset(results_path(model.config, filename)) do ds
                 for name in keys(ds)
-                    name == "computation_time" && continue
+                    name in ("computation_time", "solve_time") && continue
                     results["$filename/$name"] = Array(ds[name])
                 end
             end
@@ -588,7 +588,7 @@ end
             (endswith(filename, ".nc") && isfile(path)) || continue
             NCDataset(path) do ds
                 for name in keys(ds)
-                    name == "computation_time" && continue
+                    name in ("computation_time", "solve_time") && continue
                     results["$filename/$name"] = Array(ds[name])
                 end
             end
@@ -822,6 +822,8 @@ end
         @test all(>(0), ds["accepted_timesteps"][:])
         @test all(>(0), ds["lp_solves"][:])
         @test all(>=(0), ds["computation_time"][:])
+        @test all(ds["solve_time"][:] .<= ds["computation_time"][:])
+        @test all(==(0), ds["failed_stages"][:])
     end
 end
 

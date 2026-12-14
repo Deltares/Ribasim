@@ -325,7 +325,7 @@ end
 The statistics of the allocation of one subnetwork over an intervention interval, or over an
 allocation timestep if `saveat` is 0, for `allocation_stats.nc`. The `computation_time` (ms) is that
 of the subnetwork, plus an equal share of the time of allocation that isn't of one subnetwork, such
-as the linearization of the flows. The counts are those of `AllocationLPStatistics`.
+as the linearization of the flows. The `solve_time` (ms) is the part of it in HiGHS. The counts are those of `AllocationLPStatistics`.
 """
 struct AllocationStatsRecordDatum
     time::Float64
@@ -339,7 +339,9 @@ struct AllocationStatsRecordDatum
     fallback_relaxed::Int
     fallback_no_presolve::Int
     fallback_loose_tolerance::Int
+    failed_stages::Int
     simplex_iterations::Int
+    solve_time::Float64
 end
 
 """Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""

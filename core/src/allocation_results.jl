@@ -75,7 +75,9 @@ function record_allocation_stats!(allocation::Allocation, t::Float64, Δt::Float
                 s.fallback_relaxed - s0.fallback_relaxed,
                 s.fallback_no_presolve - s0.fallback_no_presolve,
                 s.fallback_loose_tolerance - s0.fallback_loose_tolerance,
+                s.failed_stages - s0.failed_stages,
                 s.simplex_iterations - s0.simplex_iterations,
+                (s.solve_time - s0.solve_time) * 1000.0,
             ),
         )
         statistics_recorded[] = deepcopy(statistics)

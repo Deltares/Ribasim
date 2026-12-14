@@ -548,7 +548,9 @@ The file is only written if the model has allocation.
 | `fallback_relaxed` | objectives that were solved again with those constraints relaxed |
 | `fallback_no_presolve` | objectives that were solved again without presolve, after the problem was reported infeasible |
 | `fallback_loose_tolerance` | objectives that were solved again with a looser feasibility tolerance |
+| `failed_stages` | objectives that could not be solved, also not by the fallbacks, so that the allocation timestep was rejected |
 | `simplex_iterations` | simplex iterations of the solver HiGHS |
+| `solve_time` | wall time in milliseconds spent in HiGHS, part of `computation_time` |
 
 Each `fallback_*` variable counts the objectives that needed that step of the fallback chain; one objective can need several steps.
 An optimization that still fails after the fallbacks leads to a rejected timestep, or to an error if the timestep cannot be made smaller.

@@ -1232,7 +1232,9 @@ function save_records!(file::SavedFile, records::Vector{AllocationStatsRecordDat
         variables.fallback_relaxed[index] = datum.fallback_relaxed
         variables.fallback_no_presolve[index] = datum.fallback_no_presolve
         variables.fallback_loose_tolerance[index] = datum.fallback_loose_tolerance
+        variables.failed_stages[index] = datum.failed_stages
         variables.simplex_iterations[index] = datum.simplex_iterations
+        variables.solve_time[index] = datum.solve_time
     end
     empty!(records)
     return nothing
