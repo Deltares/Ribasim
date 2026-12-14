@@ -43,7 +43,7 @@ the like at each saveat, because those are averaged over an intervention interva
     const allocation::A
     const allocation_flow::AF
     const allocation_control::AC
-    const allocation_stats::AS
+    const solver_stats_allocation::AS
     const mean_flows::MeanFlows
     const level_prev::Vector{Float64}
     const concentration_prev::Matrix{Float64}

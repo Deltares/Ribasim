@@ -66,6 +66,7 @@
         NCDataset(solver_stats_path) do ds
             @test haskey(ds, "time")
             @test haskey(ds, "computation_time")
+            @test haskey(ds, "allocation_time")
             @test haskey(ds, "rhs_calls")
             @test haskey(ds, "linear_solves")
             @test haskey(ds, "accepted_timesteps")

@@ -1,6 +1,7 @@
 const SolverStats = @NamedTuple{
     time::Float64,
     time_ns::UInt64,
+    allocation_time_ns::UInt64,
     rhs_calls::Int,
     linear_solves::Int,
     accepted_timesteps::Int,
@@ -323,9 +324,10 @@ end
 
 """
 The statistics of the allocation of one subnetwork over an intervention interval, or over an
-allocation timestep if `saveat` is 0, for `allocation_stats.nc`. The `computation_time` (ms) is that
-of the subnetwork, plus an equal share of the time of allocation that isn't of one subnetwork, such
-as the linearization of the flows. The `solve_time` (ms) is the part of it in HiGHS. The counts are those of `AllocationLPStatistics`.
+allocation timestep if `saveat` is 0, for `solver_stats_allocation.nc`. The `computation_time`
+(ms) is that of the subnetwork, plus an equal share of the time of allocation that isn't of one
+subnetwork, such as the linearization of the flows. The `solve_time` (ms) is the part of it in
+HiGHS. The counts are those of `AllocationLPStatistics`.
 """
 struct AllocationStatsRecordDatum
     time::Float64
@@ -418,8 +420,8 @@ record_flow: A record of all flows computed by allocation optimization, eventual
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
 record_stats: A record of the statistics of the allocation of each subnetwork, see
     `AllocationStatsRecordDatum`
-computation_time_ns: The wall time of all allocation so far (ns), which the computation time in
-    `solver_stats.nc` leaves out
+computation_time_ns: The wall time of all allocation so far (ns), for the `allocation_time` in
+    `solver_stats.nc`
 flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
 networks: The primary network and secondary networks of the allocation models, see `AllocationNetworks`
 """

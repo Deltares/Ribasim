@@ -504,7 +504,7 @@ end
 Counters of the solves of an allocation LP over the simulation, to compare scaling strategies and
 solver settings, see `optimize_allocation_lp!`. A fallback is counted per stage and per step of the
 fallback chain that the stage needed. The differences between two records are written to
-`allocation_stats.nc`, see `record_allocation_stats!`.
+`solver_stats_allocation.nc`, see `record_allocation_stats!`.
 """
 @kwdef mutable struct AllocationLPStatistics
     # The runs of HiGHS, including fallbacks and the demand collection of secondary networks
@@ -633,7 +633,7 @@ change after assembly.
     presolve::Base.RefValue{Bool} = Ref(true)
     # Counters of the solves over the simulation
     statistics::AllocationLPStatistics = AllocationLPStatistics()
-    # The counters at the latest record of `allocation_stats.nc`
+    # The counters at the latest record of `solver_stats_allocation.nc`
     statistics_recorded::Base.RefValue{AllocationLPStatistics} = Ref(AllocationLPStatistics())
 
     # The lexicographic optimization, see `optimize_allocation_lp!`
