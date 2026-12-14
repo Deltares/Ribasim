@@ -17,8 +17,9 @@ function scale_allocation_lp!(allocation_model::AllocationModel)::Nothing
     @. scaled_lp.col_cost = σ * col_scale * lp.col_cost
     @. scaled_lp.col_lower = lp.col_lower / col_scale
     @. scaled_lp.col_upper = lp.col_upper / col_scale
-    @. scaled_lp.row_lower = row_scale * lp.row_lower
-    @. scaled_lp.row_upper = row_scale * lp.row_upper
+    # Broadcasting over a CVector with more than 32 blocks isn't type stable, so over its data
+    getdata(scaled_lp.row_lower) .= getdata(row_scale) .* getdata(lp.row_lower)
+    getdata(scaled_lp.row_upper) .= getdata(row_scale) .* getdata(lp.row_upper)
     return nothing
 end
 
@@ -33,8 +34,9 @@ function unscale_allocation_lp_solution!(allocation_model::AllocationModel)::Not
     σ = cost_scale[]
     @. col_value *= col_scale
     @. col_dual /= σ * col_scale
-    @. row_value /= row_scale
-    @. row_dual *= row_scale / σ
+    # Over the data, see `scale_allocation_lp!`
+    getdata(row_value) ./= getdata(row_scale)
+    getdata(row_dual) .*= getdata(row_scale) ./ σ
     return nothing
 end
 
