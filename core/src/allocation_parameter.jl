@@ -19,13 +19,11 @@ mutable struct AllocationLPHighs
         # Unknown, also when the presolved problem was solved to optimality. For large problems
         # this happens much less often with max value scaling than with the default equilibration.
         set_allocation_lp_option!(highs, "simplex_scale_strategy", 4)
-        # On Windows HiGHS.jl sets the threads to half the logical processors, against a hang of
-        # HiGHS (ERGO-Code/HiGHS#1257). HiGHS fixes its thread scheduler at the first solve, and
-        # a later solve that asks for another number of threads fails, so the same value keeps
-        # another HiGHS in the same process working, like one used through JuMP.
-        if Sys.iswindows()
-            set_allocation_lp_option!(highs, "threads", max(1, div(length(Sys.cpu_info()), 2)))
-        end
+        # Each LP is solved serially. With the default of 0 threads, HiGHS counts the cores at
+        # every run, which on Linux reads /sys and costs about 0.1 ms per solve. One thread also
+        # avoids a hang of HiGHS on Windows (ERGO-Code/HiGHS#1257). HiGHS fixes its scheduler at
+        # the first solve in a process, so every instance must ask for the same number.
+        set_allocation_lp_option!(highs, "threads", 1)
         return highs
     end
 end
