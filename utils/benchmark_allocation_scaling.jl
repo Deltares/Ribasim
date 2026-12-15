@@ -1,6 +1,7 @@
 """
 Benchmark settings of HiGHS for the allocation LP: its scaling (`simplex_scale_strategy`, 0 off,
-2 equilibration, 3 forced equilibration, 4 max value) and presolve. Every model is run with every
+2 equilibration, 3 forced equilibration, 4 max value), presolve, the static reduction of the LP
+(see `AllocationLPReduction`) and warm starts from the previous basis. Every model is run with every
 combination, and per run
 this reports the counters of the allocation solves (see `AllocationLPStatistics`), the range in
 decades of the entries, bounds and costs of the LP at the end of the run, and how much the
@@ -8,11 +9,14 @@ allocations differ from those of the current setting, `BASELINE`, which is alway
 
     julia --project utils/benchmark_allocation_scaling.jl [options] [ribasim.toml ...]
 
-Options, each a comma separated list, by default HiGHS scaling 4 and 0, presolve on:
+Options, each a comma separated list, by default HiGHS scaling 4, presolve on, and the reduction
+and warm starts both off and on:
 
     --output=results.csv
     --highs-scale=4,0
     --presolve=on,off
+    --reduction=off,on
+    --warm-start=off,on
 
 Without models all test models with allocation are run, see `get_testmodels`.
 """
@@ -27,11 +31,11 @@ using Statistics: quantile
 
 include("utils.jl")
 
-"A setting: the `simplex_scale_strategy` of HiGHS, and presolve"
-const Setting = Tuple{Int, Bool}
+"A setting: the `simplex_scale_strategy` of HiGHS, presolve, the reduction and warm starts"
+const Setting = Tuple{Int, Bool, Bool, Bool}
 
 "The current setting, which the allocations of the other settings are compared with"
-const BASELINE = (4, true)
+const BASELINE = (4, true, false, false)
 
 "HiGHS treats matrix entries up to this magnitude as zero, see `AllocationLPHighs`"
 const SMALL_MATRIX_VALUE = 1.0e-12
@@ -47,13 +51,15 @@ function decades(magnitudes::Vector{Float64}; p::Float64 = 0.0)::Float64
 end
 
 "Run a model with a setting, and collect the statistics of allocation"
-function run_setting(toml_path::String, (highs_scale, presolve)::Setting)
+function run_setting(toml_path::String, (highs_scale, presolve, reduction, warm_start)::Setting)
     model = with_logger(NullLogger()) do
         Ribasim.Model(Ribasim.Config(toml_path; results_dir = mktempdir()))
     end
     allocation_models = model.integrator.p.p_independent.allocation.allocation_models
     for allocation_model in allocation_models
         allocation_model.presolve[] = presolve
+        allocation_model.reduction.enabled[] = reduction
+        allocation_model.warm_start[] = warm_start
         Ribasim.set_allocation_lp_option!(allocation_model.highs, "simplex_scale_strategy", highs_scale)
     end
 
@@ -87,6 +93,9 @@ function run_setting(toml_path::String, (highs_scale, presolve)::Setting)
         failed_stages = total(:failed_stages),
         rejected_timesteps = total(:rejected_timesteps),
         simplex_iterations = total(:simplex_iterations),
+        warm_starts = total(:warm_starts),
+        lp_rows = sum(m -> size(reduction ? m.reduction.A : m.lp.A, 1), allocation_models; init = 0),
+        lp_columns = sum(m -> size(reduction ? m.reduction.A : m.lp.A, 2), allocation_models; init = 0),
         matrix_dropped = sum(lp -> count(<=(SMALL_MATRIX_VALUE), magnitudes(nonzeros(lp.A))), lps; init = 0),
         matrix_decades = maximum(lp -> decades(kept(lp)), lps; init = 0.0),
         # Without the outliers: the range of the central 99.8%
@@ -117,15 +126,17 @@ function option(args::Vector{String}, name::String, default::Vector{String})::Ve
     return isnothing(i) ? default : split(args[i][(length(prefix) + 1):end], ',')
 end
 
-function parse_presolve(value::AbstractString)::Bool
-    value in ("on", "off") || error("Presolve is on or off, not $value.")
+function parse_on_off(value::AbstractString)::Bool
+    value in ("on", "off") || error("A setting is on or off, not $value.")
     return value == "on"
 end
 
 function (@main)(ARGS)::Cint
     output = only(option(ARGS, "output", ["allocation_scaling_benchmark.csv"]))
-    highs_scales = parse.(Int, option(ARGS, "highs-scale", ["4", "0"]))
-    presolves = parse_presolve.(option(ARGS, "presolve", ["on"]))
+    highs_scales = parse.(Int, option(ARGS, "highs-scale", ["4"]))
+    presolves = parse_on_off.(option(ARGS, "presolve", ["on"]))
+    reductions = parse_on_off.(option(ARGS, "reduction", ["off", "on"]))
+    warm_starts = parse_on_off.(option(ARGS, "warm-start", ["off", "on"]))
     toml_paths = [abspath(arg) for arg in ARGS if !startswith(arg, "--")]
     if isempty(toml_paths)
         toml_paths = filter(get_testmodels()) do toml_path
@@ -136,7 +147,8 @@ function (@main)(ARGS)::Cint
     end
 
     settings = Setting[
-        (highs_scale, presolve) for highs_scale in highs_scales for presolve in presolves
+        (highs_scale, presolve, reduction, warm_start) for highs_scale in highs_scales
+            for presolve in presolves for reduction in reductions for warm_start in warm_starts
     ]
     BASELINE in settings || pushfirst!(settings, BASELINE)
     # Compile first, so that the time of the first run is comparable
@@ -147,22 +159,24 @@ function (@main)(ARGS)::Cint
         results = Dict(setting => run_setting(toml_path, setting) for setting in settings)
         baseline = results[BASELINE].allocated
         for setting in settings
-            highs_scale, presolve = setting
+            highs_scale, presolve, reduction, warm_start = setting
             result = results[setting]
             row = (;
                 model = name,
                 highs_scale,
                 presolve,
+                reduction,
+                warm_start,
                 Base.structdiff(result, NamedTuple{(:allocated,)})...,
                 allocated_difference = relative_difference(result.allocated, baseline),
             )
             push!(rows, row)
             @printf(
-                "%-32s %d %-3s  solves %6d  fallbacks %4d  failed %2d  iterations %8d  HiGHS %7.2f s  matrix %4.1f (%4.1f)  bounds %4.1f (%4.1f)  costs %4.1f  difference %.1e %s\n",
-                name, highs_scale, presolve ? "on" : "off", row.lp_solves, row.fallbacks,
-                row.failed_stages, row.simplex_iterations, row.solve_time, row.matrix_decades,
-                row.matrix_decades_central, row.bound_decades, row.bound_decades_central,
-                row.cost_decades, row.allocated_difference, row.error,
+                "%-32s %d %-3s reduction %-3s warm %-3s  solves %6d (warm %6d)  fallbacks %4d  failed %2d  iterations %8d  HiGHS %7.2f s  allocation %7.2f s  LP %d x %d  difference %.1e %s\n",
+                name, highs_scale, presolve ? "on" : "off", reduction ? "on" : "off",
+                warm_start ? "on" : "off", row.lp_solves, row.warm_starts, row.fallbacks,
+                row.failed_stages, row.simplex_iterations, row.solve_time, row.allocation_time,
+                row.lp_rows, row.lp_columns, row.allocated_difference, row.error,
             )
             flush(stdout)
         end

@@ -590,6 +590,8 @@ fallback chain that the stage needed. The differences between two records are wr
     failed_stages::Int = 0
     # The simplex iterations, and the time of all runs of HiGHS (s)
     simplex_iterations::Int = 0
+    # The runs of HiGHS that started from the basis of the previous run
+    warm_starts::Int = 0
     solve_time::Float64 = 0.0
     # The time of setting up and optimizing the LP of this subnetwork (s)
     computation_time::Float64 = 0.0
@@ -702,6 +704,14 @@ change after assembly.
     feasibility_tolerance::Base.RefValue{Float64} = Ref(ALLOCATION_LP_FEASIBILITY_TOLERANCE)
     # Whether HiGHS may presolve, so that solver settings can be compared
     presolve::Base.RefValue{Bool} = Ref(true)
+    # Whether the latest optimal basis of HiGHS is reused for the next solve, see
+    # `solve_allocation_lp!`, and that basis, of the full or the reduced LP
+    warm_start::Base.RefValue{Bool} = Ref(false)
+    has_basis::Base.RefValue{Bool} = Ref(false)
+    col_basis::Vector{HiGHS.HighsInt} = zeros(HiGHS.HighsInt, length(lp.col_cost))
+    row_basis::Vector{HiGHS.HighsInt} = zeros(HiGHS.HighsInt, length(lp.row_lower))
+    reduced_col_basis::Vector{HiGHS.HighsInt} = zeros(HiGHS.HighsInt, length(reduction.col_cost))
+    reduced_row_basis::Vector{HiGHS.HighsInt} = zeros(HiGHS.HighsInt, length(reduction.row_lower))
     # Counters of the solves over the simulation
     statistics::AllocationLPStatistics = AllocationLPStatistics()
     # The counters at the latest record of `solver_stats_allocation.nc`

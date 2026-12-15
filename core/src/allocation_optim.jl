@@ -43,22 +43,30 @@ model status of HiGHS, see `allocation_lp_is_optimal`.
 HiGHS solves the reduced LP, see `AllocationLPReduction`, unless the reduction is disabled, and the
 solution is expanded to the full LP. HiGHS solves the LP with the costs multiplied by `cost_scale`,
 see `pass_allocation_lp!`, and the duals are divided by it again. The model is passed to HiGHS
-completely, which also drops the basis and the solution of a previous solve, so this is a cold
-start. The solution is only written if the solve found one.
+completely, which also drops the basis and the solution of a previous solve. With `warm_start`,
+the basis of the latest optimal solve is passed back, which the pattern of the LP allows since it
+never changes. HiGHS doesn't presolve then. A solve that doesn't reach the optimum drops the
+basis, so that a retry starts from scratch. The solution is only written if the solve found one.
 """
 function solve_allocation_lp!(
         allocation_model::AllocationModel;
         feasibility_tolerance::Float64 = ALLOCATION_LP_FEASIBILITY_TOLERANCE,
         presolve::Bool = true,
     )::Int32
-    (; highs, solution, statistics, reduction) = allocation_model
+    (; highs, solution, statistics, reduction, has_basis) = allocation_model
     reduced = reduction.enabled[]
+    col_basis = reduced ? allocation_model.reduced_col_basis : allocation_model.col_basis
+    row_basis = reduced ? allocation_model.reduced_row_basis : allocation_model.row_basis
     if reduced
         reduce_allocation_lp!(allocation_model)
         pass_reduced_allocation_lp!(allocation_model)
     else
         pass_allocation_lp!(allocation_model)
     end
+    warm = allocation_model.warm_start[] && has_basis[] &&
+        GC.@preserve(col_basis, row_basis, HiGHS.Highs_setBasis(highs.ptr, col_basis, row_basis)) ==
+        HiGHS.kHighsStatusOk
+    statistics.warm_starts += warm
 
     # The tolerances and presolve are set for every solve, since a retry can change them
     set_allocation_lp_option!(highs, "primal_feasibility_tolerance", feasibility_tolerance)
@@ -100,6 +108,10 @@ function solve_allocation_lp!(
             getdata(solution.row_dual) ./= σ
         end
     end
+    has_basis[] = allocation_model.warm_start[] &&
+        model_status == HiGHS.kHighsModelStatusOptimal &&
+        GC.@preserve(col_basis, row_basis, HiGHS.Highs_getBasis(highs.ptr, col_basis, row_basis)) ==
+        HiGHS.kHighsStatusOk
     return model_status
 end
 
