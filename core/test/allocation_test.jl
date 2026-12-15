@@ -264,6 +264,31 @@ end
     @test all(df.supplied .> 0.01)
 end
 
+@testitem "Secondary network demand per demand priority" setup = [ModelEdit] begin
+    import BasicModelInterface as BMI
+    using .ModelEdit: edited_model
+
+    # The secondary network has a LevelDemand at priority 1 and a UserDemand at priority 3, the
+    # primary network a UserDemand at priority 2. The LevelDemand alone takes the full capacity
+    # of the inlet, so nothing is left to demand at priority 3.
+    toml_path = edited_model(
+        "small_primary_secondary_network",
+        """UPDATE "UserDemand / static" SET demand_priority = 3, demand = 0.002 WHERE node_id = 6""",
+        """UPDATE "UserDemand / static" SET demand = 0.001 WHERE node_id = 3""",
+        """UPDATE "Basin / state" SET level = 0.45 WHERE node_id = 5""",
+    )
+    model = Ribasim.Model(toml_path)
+    BMI.update_until(model, 100.0)
+    secondary_model = only(
+        filter(m -> m.subnetwork_id == 2, model.integrator.p.p_independent.allocation.allocation_models),
+    )
+    demand = secondary_model.secondary_network_demand
+    # The demands of the priorities add up to the flow through the inlet, at most its capacity
+    @test demand[1, 1] ≈ 1.0
+    @test demand[1, 2] == 0.0
+    @test abs(demand[1, 3]) < 1.0e-9
+end
+
 @testitem "Low storage factor only prevents negative storage" begin
     import BasicModelInterface as BMI
 
@@ -426,6 +451,12 @@ end
         upstream_level - 0.05 * level_difference_threshold
     @test 0 < factor() < 1
     @test capacity() == (0.0, factor() * max_flow_rate)
+    # Also when what is left is below the absolute threshold, as the LP is in m³/s
+    outlet.max_flow_rate[outlet_id.idx].u .= 1.0e-4
+    @test factor() > Ribasim.MIN_CAPACITY_FRACTION
+    @test factor() * 1.0e-4 < Ribasim.MIN_CAPACITY
+    @test capacity() == (0.0, 0.0)
+    outlet.max_flow_rate[outlet_id.idx].u .= max_flow_rate
     outlet.min_upstream_level[outlet_id.idx].u .=
         upstream_level - 1.0e-4 * level_difference_threshold
     @test 0 < factor() < Ribasim.MIN_CAPACITY_FRACTION

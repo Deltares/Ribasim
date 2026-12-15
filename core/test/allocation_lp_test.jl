@@ -129,7 +129,7 @@ end
     @test only(allocation_model.solution.col_value) ≈ 1.0
 end
 
-@testitem "Allocation LP gives the same solution in physical units whatever its scaling" setup = [AllocationLPTestUtils] begin
+@testitem "Allocation LP gives the same solution whatever the factor of its costs" setup = [AllocationLPTestUtils] begin
     using Ribasim: set_allocation_lp_cost!, solve_allocation_lp!, allocation_lp_is_optimal, allocation_lp_objective_value
 
     # The senior user gets 6 and the junior user the 4 that is left, with nonzero duals
@@ -146,17 +146,15 @@ end
     @test unscaled[1][columns] ≈ [6.0, 4.0, 0.0]
     @test !all(iszero, unscaled[2])
 
-    allocation_model.scaling.col_scale[columns] .= (4.0, 0.25, 8.0)
-    allocation_model.scaling.row_scale .= 2.0
-    allocation_model.scaling.stage_cost_scale[1] = 0.5
+    allocation_model.stage_cost_scale[1] = 0.5
     scaled = solve()
-    @test allocation_model.scaling.cost_scale[] == 0.5
+    @test allocation_model.cost_scale[] == 0.5
     for (value_scaled, value_unscaled) in zip(scaled, unscaled)
         @test value_scaled ≈ value_unscaled atol = 1.0e-9
     end
-    # HiGHS got the scaled LP, the physical LP is unchanged
-    @test allocation_model.scaled_lp.col_upper[columns] ≈ [6.0 / 4.0, 8.0 / 0.25, Inf]
-    @test allocation_model.lp.col_upper[columns] ≈ [6.0, 8.0, Inf]
+    # HiGHS got the scaled costs, the costs of the LP are unchanged
+    @test allocation_model.scaled_col_cost[columns] ≈ [-1.0, -0.5, 0.0]
+    @test allocation_model.lp.col_cost[columns] ≈ [-2.0, -1.0, 0.0]
 end
 
 @testitem "Allocation LP stages are handed over by fixing columns" setup = [AllocationLPTestUtils] begin
@@ -317,16 +315,13 @@ end
     lines = split(message, '\n')[2:end]
     @test any(startswith("volume_conservation_Basin_#2_: "), lines)
     @test any(startswith("pump_constraint_Pump_#3_: "), lines)
-    @test "flow_(FlowBoundary_#1,_Basin_#2)_ = -1000.0 => 0.0" in lines
-    # The feasibility relaxation takes what is missing from the storage of Basin #2: the flow over
-    # the allocation timestep minus the storage there is
+    # The feasibility relaxation penalizes every violation equally in physical units, so it takes
+    # what is missing from the flow, which is in m³/s, rather than from the storage, which is in m³
     basin_id = NodeID(:Basin, 2, p_independent)
-    Δt = -Ribasim.get_allocation_lp_coefficient(
-        allocation_model, (Ribasim.AllocationLPRowBlock.volume_conservation, basin_id), (AllocationLPColumnBlock.flow, link)
-    )
     storage_now = -first(Ribasim.get_allocation_lp_bounds(allocation_model, (AllocationLPColumnBlock.basin_storage_change, basin_id)))
-    storage_line = only(filter(startswith("basin_storage_change_Basin_#2_ >= "), lines))
-    @test parse(Float64, last(split(storage_line, " => "))) ≈ 1.0e3 * Δt - storage_now rtol = 1.0e-3
+    @test "basin_storage_change_Basin_#2_ >= $(-storage_now) => 0.0" in lines
+    flow_line = only(filter(startswith("flow_(FlowBoundary_#1,_Basin_#2)_ = -1000.0 => "), lines))
+    @test parse(Float64, last(split(flow_line, " => "))) ≈ 1.0e3 rtol = 1.0e-3
 
     for name in (
             :allocation_infeasible_problem,
@@ -341,8 +336,8 @@ end
     # Water for the junior user makes the stage of the senior user worse by 1e-6 per unit. With a
     # demand of 0.1 that is within the tolerance of 1e-7 times the optimal value of 6, so the
     # junior user is not fixed and gets its demand. With a demand of 8 it is fixed.
-    # The same holds in other units of flow, since the tolerance is compared in the units of the
-    # scaled LP: with flows 1024 times larger and costs 1024 times smaller, scaled back by `unit`.
+    # The same holds with costs 1024 times smaller, since the tolerance is compared with the costs
+    # times the factor of their stage, see `set_allocation_lp_stage_cost_scales!`.
     for unit in (1.0, 1024.0), (junior_demand, junior_allocated) in ((0.1, 0.1), (8.0, 0.0))
         allocation_model, (senior, junior, unused) = AllocationLPTestUtils.senior_junior_lp(
             [
@@ -350,56 +345,15 @@ end
                 ([:junior => -1.0 / unit], true),
             ]
         )
-        (; lp, scaling) = allocation_model
-        lp.row_lower .*= unit
-        lp.row_upper .*= unit
-        lp.col_upper[senior] *= unit
-        lp.col_upper[junior] = junior_demand * unit
-        scaling.col_scale .= unit
-        scaling.row_scale .= 1 / unit
+        allocation_model.lp.col_upper[junior] = junior_demand
+        Ribasim.set_allocation_lp_stage_cost_scales!(allocation_model)
+        @test allocation_model.stage_cost_scale == [unit, unit]
 
         status, _ = Ribasim.optimize_allocation_lp!(allocation_model)
         @test Ribasim.allocation_lp_is_optimal(status)
-        @test allocation_model.solution.col_value[senior] ≈ 6 * unit
-        @test allocation_model.solution.col_value[junior] ≈ junior_allocated * unit atol = 1.0e-9 * unit
+        @test allocation_model.solution.col_value[senior] ≈ 6
+        @test allocation_model.solution.col_value[junior] ≈ junior_allocated atol = 1.0e-9
         @test any(fixed -> first(fixed) == junior, allocation_model.hand_over.bounds_before_fixing) ==
             iszero(junior_allocated)
-    end
-end
-
-@testitem "Allocation LP gives the same allocation with every scaling strategy" begin
-    import BasicModelInterface as BMI
-    using DataFrames: DataFrame
-    using Ribasim: AllocationLPScalingStrategy
-
-    # A primary network with secondary networks, and Basins of different sizes
-    for model_name in ("medium_primary_secondary_network", "allocation_training")
-        toml_path = normpath(@__DIR__, "../../generated_testmodels/$model_name/ribasim.toml")
-        models = map(instances(AllocationLPScalingStrategy.T)) do strategy
-            model = Ribasim.Model(toml_path)
-            for allocation_model in model.integrator.p.p_independent.allocation.allocation_models
-                allocation_model.scaling.strategy[] = strategy
-            end
-            BMI.update_until(model, 10 * 86400.0)
-            model
-        end
-        # A demand priority that a node doesn't have is allocated NaN
-        allocated = [DataFrame(Ribasim.allocation_data(model)).allocated for model in models]
-        for other in allocated[2:end]
-            @test isapprox(other, first(allocated); rtol = 1.0e-5, nans = true)
-        end
-
-        if model_name == "allocation_training"
-            # The natural scaling follows the storage of each Basin
-            natural = models[findfirst(==(AllocationLPScalingStrategy.natural), instances(AllocationLPScalingStrategy.T))]
-            storage_scales = reduce(
-                vcat,
-                [
-                    collect(allocation_model.scaling.col_scale.basin_storage_change) for
-                        allocation_model in natural.integrator.p.p_independent.allocation.allocation_models
-                ],
-            )
-            @test allunique(storage_scales)
-        end
     end
 end

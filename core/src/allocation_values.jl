@@ -6,8 +6,8 @@ doesn't change, see `AllocationModel`.
 In order, these are the flow bounds, the data of the simulation (`set_allocation_lp_simulation_data!`),
 the demands (`set_allocation_lp_demands!`), the flow bounds of the UserDemands, the normalization of
 the demands in flow units (`normalize_allocation_lp_flow_demand!`), which nodes are controlled by
-allocation (`set_allocation_lp_allocation_control!`), the stage costs, and last the scaling of the
-LP that HiGHS solves (`set_allocation_lp_scaling!`), which follows from all of these. The bounds,
+allocation (`set_allocation_lp_allocation_control!`), and last the stage costs with their factors
+(`set_allocation_lp_stage_cost_scales!`). The bounds,
 coefficients and costs that follow from the demands are derived from the demands directly, not
 read back from the LP. All values are in physical units.
 
@@ -33,7 +33,7 @@ function set_allocation_lp_values!(
     normalize_allocation_lp_flow_demand!(allocation_model)
     set_allocation_lp_allocation_control!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
-    set_allocation_lp_scaling!(allocation_model, p, t, Δt_allocation, t_known)
+    set_allocation_lp_stage_cost_scales!(allocation_model)
     return nothing
 end
 
@@ -171,6 +171,20 @@ function update_allocation_lp_stage_costs!(allocation_model::AllocationModel)::N
     return nothing
 end
 
+"""
+Set the factor of the costs of each stage: the power of two nearest to the inverse of its largest
+cost, so that its largest cost is about 1 and multiplying by it is exact. HiGHS compares the reduced
+costs with an absolute tolerance, and the costs of the stages differ by orders of magnitude.
+"""
+function set_allocation_lp_stage_cost_scales!(allocation_model::AllocationModel)::Nothing
+    (; stages, stage_cost_scale) = allocation_model
+    for (stage_idx, stage) in enumerate(stages)
+        largest_cost = maximum(abs, stage.coefficients; init = 0.0)
+        stage_cost_scale[stage_idx] = iszero(largest_cost) ? 1.0 : exp2(round(-log2(largest_cost)))
+    end
+    return nothing
+end
+
 # Setting and getting single values. These look up the position of the identifiers in a `Dict`,
 # which doesn't allocate and takes a small part of an allocation step compared to HiGHS.
 
@@ -182,7 +196,7 @@ function allocation_lp_slot(A::SparseMatrixCSC, row::Int, column::Int)::Int
     return i ≤ length(range) && rowvals(A)[range[i]] == row ? range[i] : 0
 end
 
-Base.@constprop :aggressive function allocation_lp_slot(
+function allocation_lp_slot(
         allocation_model::AllocationModel,
         (row_block, row_key),
         (column_block, column_key),
@@ -198,7 +212,7 @@ Base.@constprop :aggressive function allocation_lp_slot(
     return slot
 end
 
-Base.@constprop :aggressive function set_allocation_lp_coefficient!(
+function set_allocation_lp_coefficient!(
         allocation_model::AllocationModel,
         row,
         column,
@@ -208,7 +222,7 @@ Base.@constprop :aggressive function set_allocation_lp_coefficient!(
     return nothing
 end
 
-Base.@constprop :aggressive function get_allocation_lp_coefficient(
+function get_allocation_lp_coefficient(
         allocation_model::AllocationModel,
         row,
         column,
@@ -220,7 +234,7 @@ end
 Set the right hand side of a row: both bounds for an equality, and the finite bound for an
 inequality, see `ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`.
 """
-Base.@constprop :aggressive function set_allocation_lp_rhs!(
+function set_allocation_lp_rhs!(
         allocation_model::AllocationModel,
         (block, key),
         value::Float64,
@@ -231,7 +245,7 @@ Base.@constprop :aggressive function set_allocation_lp_rhs!(
     return nothing
 end
 
-Base.@constprop :aggressive function set_allocation_lp_bounds!(
+function set_allocation_lp_bounds!(
         allocation_model::AllocationModel,
         (block, key),
         lower::Float64,
@@ -243,7 +257,7 @@ Base.@constprop :aggressive function set_allocation_lp_bounds!(
     return nothing
 end
 
-Base.@constprop :aggressive function get_allocation_lp_bounds(
+function get_allocation_lp_bounds(
         allocation_model::AllocationModel,
         (block, key),
     )::Tuple{Float64, Float64}
@@ -443,8 +457,8 @@ function set_allocation_lp_simulation_data!(
         qh = interpolations[current_interpolation_index[node_id.idx](t_level)]
         factor = level_reduction_factor(tabulated_rating_curve, node_id, p, t_level)
         capacity = factor * qh(h_a)
-        # Treat what is left of the capacity as closed when it is negligible, see MIN_CAPACITY_FRACTION
-        closed = factor < MIN_CAPACITY_FRACTION
+        # Treat what is left of the capacity as closed when it is negligible
+        closed = is_negligible_capacity(factor, capacity)
         set_allocation_lp_rhs!(allocation_model, row, closed ? 0.0 : capacity)
         if inflow_id.type == NodeType.Basin
             set_allocation_lp_storage_derivative!(

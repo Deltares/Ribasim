@@ -531,7 +531,7 @@ ds = xr.open_dataset("../../generated_testmodels/allocation_control/results/allo
 ds
 ```
 
-## Allocation statistics - `allocation_stats.nc` {#sec-allocation-stats}
+## Allocation solver statistics - `solver_stats_allocation.nc` {#sec-solver-stats-allocation}
 
 This result file contains statistics about the allocation optimization of each subnetwork, which give insight into how hard allocation works and where it struggles, like `solver_stats.nc` does for the physical layer.
 It has a `subnetwork_id` dimension, and its times are those of `allocation.nc`: one per intervention interval, or one per allocation timestep if `saveat` is 0.
@@ -548,7 +548,9 @@ The file is only written if the model has allocation.
 | `fallback_relaxed` | objectives that were solved again with those constraints relaxed |
 | `fallback_no_presolve` | objectives that were solved again without presolve, after the problem was reported infeasible |
 | `fallback_loose_tolerance` | objectives that were solved again with a looser feasibility tolerance |
+| `failed_stages` | objectives that could not be solved, also not by the fallbacks, so that the allocation timestep was rejected |
 | `simplex_iterations` | simplex iterations of the solver HiGHS |
+| `solve_time` | wall time in milliseconds spent in HiGHS, part of `computation_time` |
 
 Each `fallback_*` variable counts the objectives that needed that step of the fallback chain; one objective can need several steps.
 An optimization that still fails after the fallbacks leads to a rejected timestep, or to an error if the timestep cannot be made smaller.
@@ -558,7 +560,7 @@ See [debugging slow models](/guide/debug.qmd#slow-models) for how to use these.
 
 ```{python}
 #| code-fold: true
-ds = xr.open_dataset("../../generated_testmodels/flow_demand/results/allocation_stats.nc")
+ds = xr.open_dataset("../../generated_testmodels/flow_demand/results/solver_stats_allocation.nc")
 ds
 ```
 
@@ -609,7 +611,8 @@ ds
 
 This result file contains statistics about the solver, which can give an insight into how well the solver is performing over time. The data is saved by `saveat` (see [configuration file](#configuration-file)). `water_balance` refers to the right-hand-side function of the system of differential equations solved by the Ribasim core.
 
-The `computation_time` is the wall time in milliseconds spent on the given period, without the time spent on allocation, which is in [`allocation_stats.nc`](#sec-allocation-stats).
+The `computation_time` is the wall time in milliseconds spent on the given period.
+The `allocation_time` is the part of it spent on allocation, which [`solver_stats_allocation.nc`](#sec-solver-stats-allocation) splits out per subnetwork.
 The first row tends to include compilation time as well.
 The `dt` is the average size (in seconds) of the calculation timesteps in the given period.
 

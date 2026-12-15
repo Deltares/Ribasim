@@ -19,13 +19,11 @@ mutable struct AllocationLPHighs
         # Unknown, also when the presolved problem was solved to optimality. For large problems
         # this happens much less often with max value scaling than with the default equilibration.
         set_allocation_lp_option!(highs, "simplex_scale_strategy", 4)
-        # On Windows HiGHS.jl sets the threads to half the logical processors, against a hang of
-        # HiGHS (ERGO-Code/HiGHS#1257). HiGHS fixes its thread scheduler at the first solve, and
-        # a later solve that asks for another number of threads fails, so the same value keeps
-        # another HiGHS in the same process working, like one used through JuMP.
-        if Sys.iswindows()
-            set_allocation_lp_option!(highs, "threads", max(1, div(length(Sys.cpu_info()), 2)))
-        end
+        # Each LP is solved serially. With the default of 0 threads, HiGHS counts the cores at
+        # every run, which on Linux reads /sys and costs about 0.1 ms per solve. One thread also
+        # avoids a hang of HiGHS on Windows (ERGO-Code/HiGHS#1257). HiGHS fixes its scheduler at
+        # the first solve in a process, so every instance must ask for the same number.
+        set_allocation_lp_option!(highs, "threads", 1)
         return highs
     end
 end
@@ -418,8 +416,8 @@ end
 The values of an allocation LP that can change after it is assembled: the matrix, and the costs and
 bounds of the columns and rows. HiGHS takes the lower and upper bounds as two vectors. The equalities
 have equal `row_lower` and `row_upper`, the inequalities an infinite bound on one side, see
-`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. An `AllocationModel` has these in physical
-units and scaled as HiGHS solves them, see `scale_allocation_lp!`.
+`ALLOCATION_LP_ROWS_GREATER` and `ALLOCATION_LP_ROWS_LESS`. These are in physical units; HiGHS
+scales the LP itself, see `AllocationLPHighs`.
 """
 @kwdef struct AllocationLPValues
     # The matrix, whose pattern doesn't change after it is assembled
@@ -441,42 +439,6 @@ of the columns, and the values and duals of the rows, see `solve_allocation_lp!`
     col_dual::AllocationLPColumnVector{Float64} = zero(col_value)
     row_value::AllocationLPRowVector{Float64}
     row_dual::AllocationLPRowVector{Float64} = zero(row_value)
-end
-
-"""
-How the column and row factors of the scaled LP are chosen, see `set_allocation_lp_scaling!`:
-
-- `subnetwork`: one flow scale and one storage scale per subnetwork, see
-  `allocation_lp_subnetwork_scales`, for all columns and rows in flow and storage units
-- `natural`: per column the magnitude of its variable, see `allocation_lp_natural_scale`, and per
-  row the largest of its entries times these magnitudes
-- `equilibration`: from the matrix alone, such that the largest entry of every row and column of
-  the scaled matrix is about 1, see `set_allocation_lp_equilibration_scaling!`
-- `none`: no scaling of the columns and rows, which leaves it to HiGHS
-"""
-@enumx AllocationLPScalingStrategy subnetwork natural equilibration none
-
-"The scaling strategy of the allocation LPs"
-const ALLOCATION_LP_SCALING_STRATEGY = AllocationLPScalingStrategy.subnetwork
-
-"""
-The scaling of the LP that HiGHS solves, see `scale_allocation_lp!`. HiGHS gets the column
-`x / col_scale`, the row `row_scale * aᵀx` and the costs times `cost_scale`. The factors are powers
-of two, so that scaling is exact.
-"""
-@kwdef struct AllocationLPScaling
-    strategy::Base.RefValue{AllocationLPScalingStrategy.T} = Ref(ALLOCATION_LP_SCALING_STRATEGY)
-    col_scale::AllocationLPColumnVector{Float64}
-    row_scale::AllocationLPRowVector{Float64}
-    # A buffer with the largest entry of each row, see `set_allocation_lp_equilibration_scaling!`
-    row_largest::AllocationLPRowVector{Float64} = zero(row_scale)
-    # The scale of the costs of each stage
-    stage_cost_scale::Vector{Float64}
-    # The scale of the costs of the stage that is optimized
-    cost_scale::Base.RefValue{Float64} = Ref(1.0)
-    # The flow scale (m³/s) of a subnetwork without Basins, which is kept when all its flows are
-    # zero, see `allocation_lp_subnetwork_scales`
-    subnetwork_flow::Base.RefValue{Float64} = Ref(1.0e3)
 end
 
 """
@@ -503,10 +465,10 @@ constrained so that the next stages can't make them worse.
 end
 
 """
-Counters of the solves of an allocation LP over the simulation, to compare scaling strategies and
-solver settings, see `optimize_allocation_lp!`. A fallback is counted per stage and per step of the
+Counters of the solves of an allocation LP over the simulation, to compare solver settings, see
+`optimize_allocation_lp!`. A fallback is counted per stage and per step of the
 fallback chain that the stage needed. The differences between two records are written to
-`allocation_stats.nc`, see `record_allocation_stats!`.
+`solver_stats_allocation.nc`, see `record_allocation_stats!`.
 """
 @kwdef mutable struct AllocationLPStatistics
     # The runs of HiGHS, including fallbacks and the demand collection of secondary networks
@@ -580,8 +542,6 @@ change after assembly.
     flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = builder.flow_links_subnetwork
 
     # Buffers which are filled per allocation timestep
-    # The flows that scale a subnetwork without a Basin, see `typical_boundary_flow`
-    boundary_flows::Vector{Float64} = []
     # Per demand priority, the sum of the current areas of the Basins with a LevelDemand
     level_demand_area_sum::Vector{Float64} = zeros(length(has_demand_priority))
     # Per demand priority, the number of Basins with a LevelDemand
@@ -614,8 +574,8 @@ change after assembly.
         row_lower = allocation_lp_static_row_lower(row_axes),
         row_upper = allocation_lp_static_row_upper(row_axes),
     )
-    # The same, scaled as HiGHS solves them
-    scaled_lp::AllocationLPValues = deepcopy(lp)
+    # The costs times `cost_scale`, as HiGHS gets them, see `pass_allocation_lp!`
+    scaled_col_cost::AllocationLPColumnVector{Float64} = zero(lp.col_cost)
     # The 0-based start of each column in `nonzeros(A)` and row index of each entry, for HiGHS
     a_start0::Vector{HiGHS.HighsInt} = lp.A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
     a_index0::Vector{HiGHS.HighsInt} = rowvals(lp.A) .- HiGHS.HighsInt(1)
@@ -635,7 +595,7 @@ change after assembly.
     presolve::Base.RefValue{Bool} = Ref(true)
     # Counters of the solves over the simulation
     statistics::AllocationLPStatistics = AllocationLPStatistics()
-    # The counters at the latest record of `allocation_stats.nc`
+    # The counters at the latest record of `solver_stats_allocation.nc`
     statistics_recorded::Base.RefValue{AllocationLPStatistics} = Ref(AllocationLPStatistics())
 
     # The lexicographic optimization, see `optimize_allocation_lp!`
@@ -643,12 +603,12 @@ change after assembly.
     stages::Vector{AllocationLPStage} = allocation_lp_stages(builder, lp.A)
     # The value of each stage in the latest solution
     stage_values::Vector{Float64} = zeros(length(stages))
-    # The scaling of the LP that HiGHS solves
-    scaling::AllocationLPScaling = AllocationLPScaling(;
-        col_scale = allocation_lp_vector(column_axes, 1.0),
-        row_scale = allocation_lp_vector(row_axes, 1.0),
-        stage_cost_scale = ones(length(stages)),
-    )
+    # Per stage the factor of its costs, a power of two that makes its largest cost about 1,
+    # since HiGHS compares the reduced costs with an absolute tolerance, see
+    # `set_allocation_lp_stage_cost_scales!`
+    stage_cost_scale::Vector{Float64} = ones(length(stages))
+    # The factor of the costs of the stage that is optimized
+    cost_scale::Base.RefValue{Float64} = Ref(1.0)
     # The hand-over between the stages
     hand_over::AllocationLPHandOver = AllocationLPHandOver()
 

@@ -623,13 +623,14 @@ function save_concentrations!(saved::SavedResults, p_independent::ParametersInde
     return nothing
 end
 
-"The cumulative solver stats at time t. The computation time leaves out the time of allocation."
+"The cumulative solver stats at time t."
 function get_solver_stats(t::Float64, integrator)::SolverStats
     (; stats) = integrator.sol
     (; step_stats, allocation) = integrator.p.p_independent
     return (;
         time = t,
-        time_ns = time_ns() - allocation.computation_time_ns[],
+        time_ns = time_ns(),
+        allocation_time_ns = allocation.computation_time_ns[],
         rhs_calls = stats.nf,
         linear_solves = stats.nsolve,
         accepted_timesteps = stats.naccept,
@@ -648,6 +649,7 @@ end
 zero_solver_stats()::SolverStats = (;
     time = 0.0,
     time_ns = UInt64(0),
+    allocation_time_ns = UInt64(0),
     rhs_calls = 0,
     linear_solves = 0,
     accepted_timesteps = 0,
@@ -669,6 +671,10 @@ function save_solver_stats!(saved::SavedResults, t::Float64, integrator)::Nothin
     push!(file.time, solver_stats_prev.time)
     # convert nanosecond to millisecond
     push!(variables.computation_time, (stats.time_ns - solver_stats_prev.time_ns) * 1.0e-6)
+    push!(
+        variables.allocation_time,
+        (stats.allocation_time_ns - solver_stats_prev.allocation_time_ns) * 1.0e-6,
+    )
     push!(variables.rhs_calls, stats.rhs_calls - solver_stats_prev.rhs_calls)
     push!(variables.linear_solves, stats.linear_solves - solver_stats_prev.linear_solves)
     push!(variables.accepted_timesteps, accepted_timesteps)
@@ -1132,7 +1138,7 @@ function save_allocation_records!(saved::SavedResults, p_independent::Parameters
     save_records!(saved.allocation, record_demand, demand_priorities_all)
     save_records!(saved.allocation_flow, record_flow)
     save_records!(saved.allocation_control, record_control)
-    save_records!(saved.allocation_stats, record_stats)
+    save_records!(saved.solver_stats_allocation, record_stats)
     return nothing
 end
 
@@ -1232,7 +1238,9 @@ function save_records!(file::SavedFile, records::Vector{AllocationStatsRecordDat
         variables.fallback_relaxed[index] = datum.fallback_relaxed
         variables.fallback_no_presolve[index] = datum.fallback_no_presolve
         variables.fallback_loose_tolerance[index] = datum.fallback_loose_tolerance
+        variables.failed_stages[index] = datum.failed_stages
         variables.simplex_iterations[index] = datum.simplex_iterations
+        variables.solve_time[index] = datum.solve_time
     end
     empty!(records)
     return nothing

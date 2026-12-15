@@ -363,7 +363,7 @@ end
         for filename in filenames
             NCDataset(results_path(model.config, filename)) do ds
                 for name in keys(ds)
-                    name == "computation_time" && continue
+                    name in ("computation_time", "allocation_time", "solve_time") && continue
                     results["$filename/$name"] = Array(ds[name])
                 end
             end
@@ -588,7 +588,7 @@ end
             (endswith(filename, ".nc") && isfile(path)) || continue
             NCDataset(path) do ds
                 for name in keys(ds)
-                    name == "computation_time" && continue
+                    name in ("computation_time", "allocation_time", "solve_time") && continue
                     results["$filename/$name"] = Array(ds[name])
                 end
             end
@@ -647,7 +647,8 @@ end
     expected = read_results(config_save)
     results = read_results(config)
     for (key, value) in expected
-        startswith(key, "allocation") || continue
+        # solver_stats_allocation.nc has the times of allocation.nc
+        (startswith(key, "allocation") || startswith(key, "solver_stats_allocation")) || continue
         @test isequal(results[key], value)
     end
 
@@ -809,9 +810,9 @@ end
         @test dimnames(ds["node_type"]) == ("node_id",)
     end
 
-    # Test allocation_stats NetCDF output, per subnetwork and aligned with allocation.nc
+    # Test solver_stats_allocation NetCDF output, per subnetwork and aligned with allocation.nc
     ntime_allocation = NCDataset(ds -> length(ds["time"]), results_path(config, RESULTS_FILENAME.allocation))
-    path = results_path(config, RESULTS_FILENAME.allocation_stats)
+    path = results_path(config, RESULTS_FILENAME.solver_stats_allocation)
     @test isfile(path)
     NCDataset(path) do ds
         (; allocation_models) = model.integrator.p.p_independent.allocation
@@ -822,6 +823,15 @@ end
         @test all(>(0), ds["accepted_timesteps"][:])
         @test all(>(0), ds["lp_solves"][:])
         @test all(>=(0), ds["computation_time"][:])
+        @test all(ds["solve_time"][:] .<= ds["computation_time"][:])
+        @test all(==(0), ds["failed_stages"][:])
+    end
+
+    # The computation time in solver_stats.nc includes the time of allocation
+    NCDataset(results_path(config, RESULTS_FILENAME.solver_stats)) do ds
+        @test ds["allocation_time"].attrib["units"] == "ms"
+        @test sum(ds["allocation_time"][:]) > 0
+        @test all(ds["allocation_time"][:] .<= ds["computation_time"][:])
     end
 end
 

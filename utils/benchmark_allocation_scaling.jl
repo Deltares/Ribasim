@@ -1,17 +1,16 @@
 """
-Benchmark the scaling strategies of the allocation LP (see `AllocationLPScalingStrategy`) together
-with settings of HiGHS: its own scaling (`simplex_scale_strategy`, 0 off, 2 equilibration, 3 forced
-equilibration, 4 max value) and presolve. Every model is run with every combination, and per run
+Benchmark settings of HiGHS for the allocation LP: its scaling (`simplex_scale_strategy`, 0 off,
+2 equilibration, 3 forced equilibration, 4 max value) and presolve. Every model is run with every
+combination, and per run
 this reports the counters of the allocation solves (see `AllocationLPStatistics`), the range in
-decades of the entries, bounds and costs of the scaled LP at the end of the run, and how much the
+decades of the entries, bounds and costs of the LP at the end of the run, and how much the
 allocations differ from those of the current setting, `BASELINE`, which is always run.
 
     julia --project utils/benchmark_allocation_scaling.jl [options] [ribasim.toml ...]
 
-Options, each a comma separated list, by default all strategies, HiGHS scaling 4 and 0, presolve on:
+Options, each a comma separated list, by default HiGHS scaling 4 and 0, presolve on:
 
     --output=results.csv
-    --strategies=subnetwork,natural,equilibration,none
     --highs-scale=4,0
     --presolve=on,off
 
@@ -28,11 +27,11 @@ using Statistics: quantile
 
 include("utils.jl")
 
-"A setting: the scaling strategy of the LP, the `simplex_scale_strategy` of HiGHS, and presolve"
-const Setting = Tuple{Ribasim.AllocationLPScalingStrategy.T, Int, Bool}
+"A setting: the `simplex_scale_strategy` of HiGHS, and presolve"
+const Setting = Tuple{Int, Bool}
 
 "The current setting, which the allocations of the other settings are compared with"
-const BASELINE = (Ribasim.AllocationLPScalingStrategy.subnetwork, 4, true)
+const BASELINE = (4, true)
 
 "HiGHS treats matrix entries up to this magnitude as zero, see `AllocationLPHighs`"
 const SMALL_MATRIX_VALUE = 1.0e-12
@@ -48,13 +47,12 @@ function decades(magnitudes::Vector{Float64}; p::Float64 = 0.0)::Float64
 end
 
 "Run a model with a setting, and collect the statistics of allocation"
-function run_setting(toml_path::String, (strategy, highs_scale, presolve)::Setting)
+function run_setting(toml_path::String, (highs_scale, presolve)::Setting)
     model = with_logger(NullLogger()) do
         Ribasim.Model(Ribasim.Config(toml_path; results_dir = mktempdir()))
     end
     allocation_models = model.integrator.p.p_independent.allocation.allocation_models
     for allocation_model in allocation_models
-        allocation_model.scaling.strategy[] = strategy
         allocation_model.presolve[] = presolve
         Ribasim.set_allocation_lp_option!(allocation_model.highs, "simplex_scale_strategy", highs_scale)
     end
@@ -70,7 +68,7 @@ function run_setting(toml_path::String, (strategy, highs_scale, presolve)::Setti
 
     statistics = [allocation_model.statistics for allocation_model in allocation_models]
     total(field) = sum(getfield(s, field) for s in statistics; init = 0)
-    scaled = [allocation_model.scaled_lp for allocation_model in allocation_models]
+    lps = [allocation_model.lp for allocation_model in allocation_models]
     # The entries that HiGHS keeps, of the subnetwork with the widest range
     kept(lp) = filter(>(SMALL_MATRIX_VALUE), magnitudes(nonzeros(lp.A)))
     bounds(lp) = magnitudes(Iterators.flatten((lp.col_lower, lp.col_upper, lp.row_lower, lp.row_upper)))
@@ -89,13 +87,13 @@ function run_setting(toml_path::String, (strategy, highs_scale, presolve)::Setti
         failed_stages = total(:failed_stages),
         rejected_timesteps = total(:rejected_timesteps),
         simplex_iterations = total(:simplex_iterations),
-        matrix_dropped = sum(lp -> count(<=(SMALL_MATRIX_VALUE), magnitudes(nonzeros(lp.A))), scaled; init = 0),
-        matrix_decades = maximum(lp -> decades(kept(lp)), scaled; init = 0.0),
+        matrix_dropped = sum(lp -> count(<=(SMALL_MATRIX_VALUE), magnitudes(nonzeros(lp.A))), lps; init = 0),
+        matrix_decades = maximum(lp -> decades(kept(lp)), lps; init = 0.0),
         # Without the outliers: the range of the central 99.8%
-        matrix_decades_central = maximum(lp -> decades(kept(lp); p = 0.001), scaled; init = 0.0),
-        bound_decades = maximum(lp -> decades(bounds(lp)), scaled; init = 0.0),
-        bound_decades_central = maximum(lp -> decades(bounds(lp); p = 0.001), scaled; init = 0.0),
-        cost_decades = maximum(lp -> decades(magnitudes(lp.col_cost)), scaled; init = 0.0),
+        matrix_decades_central = maximum(lp -> decades(kept(lp); p = 0.001), lps; init = 0.0),
+        bound_decades = maximum(lp -> decades(bounds(lp)), lps; init = 0.0),
+        bound_decades_central = maximum(lp -> decades(bounds(lp); p = 0.001), lps; init = 0.0),
+        cost_decades = maximum(lp -> decades(magnitudes(lp.col_cost)), lps; init = 0.0),
         allocated = isempty(message) ? DataFrame(Ribasim.allocation_data(model)).allocated : Float64[],
         error = message,
     )
@@ -119,13 +117,6 @@ function option(args::Vector{String}, name::String, default::Vector{String})::Ve
     return isnothing(i) ? default : split(args[i][(length(prefix) + 1):end], ',')
 end
 
-function parse_strategy(name::AbstractString)::Ribasim.AllocationLPScalingStrategy.T
-    for strategy in instances(Ribasim.AllocationLPScalingStrategy.T)
-        string(strategy) == name && return strategy
-    end
-    error("Unknown scaling strategy $name.")
-end
-
 function parse_presolve(value::AbstractString)::Bool
     value in ("on", "off") || error("Presolve is on or off, not $value.")
     return value == "on"
@@ -133,7 +124,6 @@ end
 
 function (@main)(ARGS)::Cint
     output = only(option(ARGS, "output", ["allocation_scaling_benchmark.csv"]))
-    strategies = parse_strategy.(option(ARGS, "strategies", collect(string.(instances(Ribasim.AllocationLPScalingStrategy.T)))))
     highs_scales = parse.(Int, option(ARGS, "highs-scale", ["4", "0"]))
     presolves = parse_presolve.(option(ARGS, "presolve", ["on"]))
     toml_paths = [abspath(arg) for arg in ARGS if !startswith(arg, "--")]
@@ -146,8 +136,7 @@ function (@main)(ARGS)::Cint
     end
 
     settings = Setting[
-        (strategy, highs_scale, presolve) for strategy in strategies for highs_scale in highs_scales
-            for presolve in presolves
+        (highs_scale, presolve) for highs_scale in highs_scales for presolve in presolves
     ]
     BASELINE in settings || pushfirst!(settings, BASELINE)
     # Compile first, so that the time of the first run is comparable
@@ -158,11 +147,10 @@ function (@main)(ARGS)::Cint
         results = Dict(setting => run_setting(toml_path, setting) for setting in settings)
         baseline = results[BASELINE].allocated
         for setting in settings
-            strategy, highs_scale, presolve = setting
+            highs_scale, presolve = setting
             result = results[setting]
             row = (;
                 model = name,
-                strategy = string(strategy),
                 highs_scale,
                 presolve,
                 Base.structdiff(result, NamedTuple{(:allocated,)})...,
@@ -170,8 +158,8 @@ function (@main)(ARGS)::Cint
             )
             push!(rows, row)
             @printf(
-                "%-32s %-13s %d %-3s  solves %6d  fallbacks %4d  failed %2d  iterations %8d  HiGHS %7.2f s  matrix %4.1f (%4.1f)  bounds %4.1f (%4.1f)  costs %4.1f  difference %.1e %s\n",
-                name, strategy, highs_scale, presolve ? "on" : "off", row.lp_solves, row.fallbacks,
+                "%-32s %d %-3s  solves %6d  fallbacks %4d  failed %2d  iterations %8d  HiGHS %7.2f s  matrix %4.1f (%4.1f)  bounds %4.1f (%4.1f)  costs %4.1f  difference %.1e %s\n",
+                name, highs_scale, presolve ? "on" : "off", row.lp_solves, row.fallbacks,
                 row.failed_stages, row.simplex_iterations, row.solve_time, row.matrix_decades,
                 row.matrix_decades_central, row.bound_decades, row.bound_decades_central,
                 row.cost_decades, row.allocated_difference, row.error,

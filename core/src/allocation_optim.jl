@@ -1,53 +1,14 @@
 """
-Fill the scaled LP that HiGHS solves from the LP in physical units, with the column factors `C`,
-the row factors `R` and the cost factor `σ` of the stage that is optimized:
-
-    Â = R A C,  ĉ = σ C c,  col bounds / C,  row bounds R
-
-so that HiGHS solves for `x̂ = x ./ C`. See `unscale_allocation_lp_solution!` for the way back.
-"""
-function scale_allocation_lp!(allocation_model::AllocationModel)::Nothing
-    (; lp, scaled_lp, scaling) = allocation_model
-    (; col_scale, row_scale) = scaling
-    σ = scaling.cost_scale[]
-    # The matrices share their pattern, so only the entries are scaled
-    copyto!(nonzeros(scaled_lp.A), nonzeros(lp.A))
-    lmul!(Diagonal(getdata(row_scale)), scaled_lp.A)
-    rmul!(scaled_lp.A, Diagonal(getdata(col_scale)))
-    @. scaled_lp.col_cost = σ * col_scale * lp.col_cost
-    @. scaled_lp.col_lower = lp.col_lower / col_scale
-    @. scaled_lp.col_upper = lp.col_upper / col_scale
-    @. scaled_lp.row_lower = row_scale * lp.row_lower
-    @. scaled_lp.row_upper = row_scale * lp.row_upper
-    return nothing
-end
-
-"""
-Bring the solution of the scaled LP that HiGHS wrote to the solution back to physical units, see
-`scale_allocation_lp!`. The duals follow from the reduced costs `σ C (c - Aᵀy)` of the scaled LP
-with the duals `y = R ŷ / σ` of the physical rows.
-"""
-function unscale_allocation_lp_solution!(allocation_model::AllocationModel)::Nothing
-    (; col_value, col_dual, row_value, row_dual) = allocation_model.solution
-    (; col_scale, row_scale, cost_scale) = allocation_model.scaling
-    σ = cost_scale[]
-    @. col_value *= col_scale
-    @. col_dual /= σ * col_scale
-    @. row_value /= row_scale
-    @. row_dual *= row_scale / σ
-    return nothing
-end
-
-"""
 Pass the allocation LP to its HiGHS instance, which replaces the model there and drops the basis
-and the solution of a previous solve. This is the scaled LP for a solve, see `scale_allocation_lp!`,
-or the LP in physical units for diagnostics and files if `scaled` is false.
+and the solution of a previous solve. For a solve the costs are multiplied by `cost_scale`, the
+factor of the stage that is optimized, see `set_allocation_lp_stage_cost_scales!`. For diagnostics
+and files, if `scaled` is false, they are passed as they are.
 """
 function pass_allocation_lp!(allocation_model::AllocationModel; scaled::Bool = true)::Nothing
-    (; highs) = allocation_model
-    scaled && scale_allocation_lp!(allocation_model)
-    (; A, col_cost, col_lower, col_upper, row_lower, row_upper) =
-        scaled ? allocation_model.scaled_lp : allocation_model.lp
+    (; highs, lp, scaled_col_cost) = allocation_model
+    (; A, col_lower, col_upper, row_lower, row_upper) = lp
+    σ = scaled ? allocation_model.cost_scale[] : 1.0
+    @. scaled_col_cost = σ * lp.col_cost
     n_row, n_column = size(A)
 
     # Only the plain vectors are passed on, which hold the whole of the CVectors
@@ -59,7 +20,7 @@ function pass_allocation_lp!(allocation_model::AllocationModel; scaled::Bool = t
         HiGHS.kHighsMatrixFormatColwise,
         HiGHS.kHighsObjSenseMinimize,
         0.0,
-        getdata(col_cost),
+        getdata(scaled_col_cost),
         getdata(col_lower),
         getdata(col_upper),
         getdata(row_lower),
@@ -79,9 +40,10 @@ Solve the allocation LP from scratch, for the cost vector `allocation_model.lp.c
 the solution to `allocation_model.solution`. The column duals are the reduced costs. Returns the
 model status of HiGHS, see `allocation_lp_is_optimal`.
 
-HiGHS solves the scaled LP, see `scale_allocation_lp!`, and the solution is written in physical
-units. The model is passed to HiGHS completely, which also drops the basis and the solution of a
-previous solve, so this is a cold start. The solution is only written if the solve found one.
+HiGHS solves the LP with the costs multiplied by `cost_scale`, see `pass_allocation_lp!`, and the
+duals are divided by it again. The model is passed to HiGHS completely, which also drops the basis
+and the solution of a previous solve, so this is a cold start. The solution is only written if the
+solve found one.
 """
 function solve_allocation_lp!(
         allocation_model::AllocationModel;
@@ -117,7 +79,9 @@ function solve_allocation_lp!(
             getdata(solution.row_dual),
         )
         status == HiGHS.kHighsStatusOk || error("Could not read the solution of HiGHS.")
-        unscale_allocation_lp_solution!(allocation_model)
+        σ = allocation_model.cost_scale[]
+        getdata(solution.col_dual) ./= σ
+        getdata(solution.row_dual) ./= σ
     end
     return model_status
 end
@@ -127,8 +91,7 @@ allocation_lp_is_optimal(model_status::Integer)::Bool =
 
 "The objective value of the latest solve, for the cost vector `allocation_model.lp.col_cost`"
 allocation_lp_objective_value(allocation_model::AllocationModel)::Float64 =
-    HiGHS.Highs_getObjectiveValue(allocation_model.highs.ptr) /
-    allocation_model.scaling.cost_scale[]
+    HiGHS.Highs_getObjectiveValue(allocation_model.highs.ptr) / allocation_model.cost_scale[]
 
 """
 Optimize the stages of the allocation LP in order, each within the optimal solutions of the
@@ -158,6 +121,8 @@ function optimize_allocation_lp!(
     optimized = false
     # Whether the latest solve was of a retained stage, to hand over to the next one
     hand_over = false
+    # A demand priority without a stage to optimize has no demand from the primary network
+    isempty(primary_network_connections) || fill!(allocation_model.secondary_network_demand, 0.0)
 
     for stage_idx in stage_indices
         stage = stages[stage_idx]
@@ -173,6 +138,7 @@ function optimize_allocation_lp!(
             status = solve_allocation_lp!(allocation_model)
             statistics.optimized_stages += 1
             optimized = true
+            retried_without_presolve = false
 
             if !allocation_lp_is_optimal(status) &&
                     !(isempty(bounds_before_fixing) && isempty(row_bounds_before_fixing))
@@ -190,17 +156,25 @@ function optimize_allocation_lp!(
                 relax_allocation_lp_stages!(allocation_model)
                 status = solve_allocation_lp!(allocation_model)
             end
-            if status == HiGHS.kHighsModelStatusInfeasible
+            if status == HiGHS.kHighsModelStatusInfeasible ||
+                    status == HiGHS.kHighsModelStatusUnboundedOrInfeasible
                 # Presolve can report a feasible problem as infeasible, when a row has a
-                # coefficient that is small compared to the feasibility tolerance
+                # coefficient that is small compared to the feasibility tolerance. When presolve
+                # can't tell infeasible from unbounded it reports the latter status.
                 statistics.fallback_no_presolve += 1
+                retried_without_presolve = true
                 status = solve_allocation_lp!(allocation_model; presolve = false)
             end
             if !allocation_lp_is_optimal(status)
-                # A solution can just violate the tolerance after unscaling. This is the last
-                # resort, since it gives a less accurate solution.
+                # A solution can just violate the tolerance after HiGHS unscales it. This is the
+                # last resort, since it gives a less accurate solution. Presolve stays off if the
+                # previous retry turned it off, since presolve can report the problem infeasible.
                 statistics.fallback_loose_tolerance += 1
-                status = solve_allocation_lp!(allocation_model; feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE)
+                status = solve_allocation_lp!(
+                    allocation_model;
+                    feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE,
+                    presolve = !retried_without_presolve,
+                )
             end
             if !allocation_lp_is_optimal(status)
                 statistics.failed_stages += 1
@@ -217,7 +191,8 @@ function optimize_allocation_lp!(
             end
         end
 
-        stage.last_of_objective &&
+        # Before the first solve of this timestep the solution is that of the previous one
+        stage.last_of_objective && optimized &&
             collect_allocation_lp_secondary_network_demand!(
             allocation_model, stage, primary_network_connections
         )
@@ -227,7 +202,7 @@ function optimize_allocation_lp!(
         # All costs are zero, for instance when all demands are zero in a subnetwork without
         # Basins. Solve for a feasible point so there are results to read.
         allocation_model.lp.col_cost .= 0.0
-        allocation_model.scaling.cost_scale[] = 1.0
+        allocation_model.cost_scale[] = 1.0
         status = solve_allocation_lp!(allocation_model)
         allocation_lp_is_optimal(status) || return status, 0
     end
@@ -236,7 +211,7 @@ end
 
 function set_allocation_lp_cost!(allocation_model::AllocationModel, stage_idx::Int)::Nothing
     (; col_cost) = allocation_model.lp
-    (; cost_scale, stage_cost_scale) = allocation_model.scaling
+    (; cost_scale, stage_cost_scale) = allocation_model
     stage = allocation_model.stages[stage_idx]
     col_cost .= 0.0
     col_cost[stage.columns] .= stage.coefficients
@@ -265,30 +240,26 @@ Therefore the columns and rows that can change the cost least, by |d_j| (u_j - l
 as long as together they can make it worse by at most the tolerance relative to the optimal value.
 An inequality row has an infinite range, so it is fixed whenever its dual is nonzero.
 
-The duals, values and costs are compared with the tolerance in the units of the scaled LP that
-HiGHS solves, see `scale_allocation_lp!`, since that is where the tolerance holds.
+The duals and costs are compared with the tolerance as HiGHS solves the LP, with the costs
+multiplied by `cost_scale`, since that is where the tolerance holds.
 """
 function select_allocation_lp_bounds_to_fix!(allocation_model::AllocationModel)::Nothing
     (; col_lower, col_upper, row_lower, row_upper) = allocation_model.lp
     (; col_value, col_dual, row_value, row_dual) = allocation_model.solution
-    (; col_scale, row_scale, cost_scale) = allocation_model.scaling
     (; columns_to_fix, rows_to_fix, cost_changes, cost_change_order, sort_scratch, fix_bound) =
         allocation_model.hand_over
     empty!(columns_to_fix)
     empty!(rows_to_fix)
     empty!(cost_changes)
     tolerance = allocation_model.feasibility_tolerance[]
-    σ = cost_scale[]
+    σ = allocation_model.cost_scale[]
 
-    # The columns come first in `cost_changes`, then the rows. A unit of the scaled LP is
-    # `col_scale` of a column, and `1 / row_scale` of a row.
+    # The columns come first in `cost_changes`, then the rows
     add_allocation_lp_bounds_to_fix!(
-        columns_to_fix, cost_changes, col_lower, col_upper, col_value, col_dual,
-        col_scale, false, σ, tolerance,
+        columns_to_fix, cost_changes, col_lower, col_upper, col_value, col_dual, σ, tolerance,
     )
     add_allocation_lp_bounds_to_fix!(
-        rows_to_fix, cost_changes, row_lower, row_upper, row_value, row_dual,
-        row_scale, true, σ, tolerance,
+        rows_to_fix, cost_changes, row_lower, row_upper, row_value, row_dual, σ, tolerance,
     )
 
     # Leave the columns and rows which change the cost least free, within the tolerance
@@ -315,9 +286,7 @@ end
 Add the columns or rows with a nonzero dual which are at the bound that the sign of their dual
 points to, with how much they can change the cost between their bounds.
 
-The values and duals are in physical units, and are compared with the tolerance in the units of
-the scaled LP: a unit of the scaled LP is `scales[i]` physical units, or `1 / scales[i]` if
-`inverse_scales`, and the costs are scaled by `σ`.
+The duals are compared with the tolerance with the costs multiplied by `σ`, as HiGHS solves the LP.
 """
 function add_allocation_lp_bounds_to_fix!(
         to_fix::Vector{Tuple{Int, Float64}},
@@ -326,22 +295,19 @@ function add_allocation_lp_bounds_to_fix!(
         upper_bounds::CVector,
         values::CVector,
         duals::CVector,
-        scales::CVector,
-        inverse_scales::Bool,
         σ::Float64,
         tolerance::Float64,
     )::Nothing
     for i in eachindex(duals)
         dual = duals[i]
-        unit = inverse_scales ? inv(scales[i]) : scales[i]
-        σ * unit * abs(dual) > tolerance || continue
+        σ * abs(dual) > tolerance || continue
         lower, upper = lower_bounds[i], upper_bounds[i]
         # Equal bounds fix it already
         lower < upper || continue
         bound = dual > 0 ? lower : upper
         value = values[i]
         # Only fix it where it is, so that x* stays feasible for the next stage
-        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(unit, abs(bound))
+        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
             push!(to_fix, (i, bound))
             push!(cost_changes, σ * abs(dual) * (upper - lower))
         end
@@ -414,16 +380,16 @@ end
 
 """
 Relax the rows `objective_constraint` of the constrained stages by `LEXICOGRAPHIC_SLACK`, relative
-in the units of the scaled LP, see `scale_allocation_lp!`.
+to their bound, or to the inverse of the cost factor of their stage if that is larger, which is a
+cost of about 1 as HiGHS solves the stage, see `set_allocation_lp_stage_cost_scales!`.
 """
 function relax_allocation_lp_stages!(allocation_model::AllocationModel)::Nothing
-    (; stages) = allocation_model
+    (; stages, stage_cost_scale) = allocation_model
     (; constrained_stages) = allocation_model.hand_over
     (; row_upper) = allocation_model.lp
-    (; row_scale) = allocation_model.scaling
     for stage_idx in constrained_stages
         row = stages[stage_idx].row
-        row_upper[row] += LEXICOGRAPHIC_SLACK * max(inv(row_scale[row]), abs(row_upper[row]))
+        row_upper[row] += LEXICOGRAPHIC_SLACK * max(inv(stage_cost_scale[stage_idx]), abs(row_upper[row]))
     end
     return nothing
 end
@@ -462,10 +428,14 @@ function collect_allocation_lp_secondary_network_demand!(
         return nothing
     (; secondary_network_demand) = allocation_model
     for (i, link) in enumerate(primary_network_connections)
-        demand_of_previous_priority =
-            demand_priority_idx > 1 ? secondary_network_demand[i, demand_priority_idx - 1] : 0.0
+        # The flow is that of this and all previous demand priorities together, so subtract the
+        # demands of all previous priorities, of which those without a stage are zero
         flow = allocation_model.solution.col_value[allocation_lp_column(allocation_model, AllocationLPColumnBlock.flow, link)]
-        secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priority
+        demand_of_previous_priorities = 0.0
+        for previous_idx in 1:(demand_priority_idx - 1)
+            demand_of_previous_priorities += secondary_network_demand[i, previous_idx]
+        end
+        secondary_network_demand[i, demand_priority_idx] = flow - demand_of_previous_priorities
     end
     return nothing
 end
@@ -779,11 +749,23 @@ end
 """
 The fraction of its capacity that the level limits leave to a Pump, Outlet or allocation controlled
 TabulatedRatingCurve, below which it is treated as closed. A level that rests at its limit leaves a
-tiny capacity. Scaled by the capacity, as in the scaled LP, that is below the feasibility tolerance
-of the solver (`ALLOCATION_LP_FEASIBILITY_TOLERANCE`), and next to a demand this makes the allocation
-problem infeasible.
+tiny capacity, and next to a demand a capacity below the feasibility tolerance of the solver
+(`ALLOCATION_LP_FEASIBILITY_TOLERANCE`) makes the allocation problem infeasible, see
+`is_negligible_capacity`.
 """
 const MIN_CAPACITY_FRACTION = 1.0e-6
+
+"The capacity (m³/s) that the level limits leave, below which it is treated as closed, see `is_negligible_capacity`"
+const MIN_CAPACITY = 1.0e-6
+
+"""
+Whether what the level limits leave of a capacity is negligible: the reduction `factor` is below
+`MIN_CAPACITY_FRACTION`, or it reduces the capacity to a `reduced_capacity` below `MIN_CAPACITY`.
+The LP is not scaled by the capacities, so the feasibility tolerance holds in m³/s. A capacity that
+is small without a reduction is kept, since that of a TabulatedRatingCurve grows with the level.
+"""
+is_negligible_capacity(factor::Float64, reduced_capacity::Float64)::Bool =
+    factor < MIN_CAPACITY_FRACTION || (factor < 1 && reduced_capacity < MIN_CAPACITY)
 
 """
 Flow capacity imposed on a link by one of the nodes it connects.
@@ -841,7 +823,7 @@ function connector_flow_capacity_bounds(
     # timestep, while Basin levels are those at its start.
     factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
     # Treat what is left of the capacity as closed when it is negligible
-    factor < MIN_CAPACITY_FRACTION && return (0.0, 0.0)
+    is_negligible_capacity(factor, factor * upper) && return (0.0, 0.0)
     return (factor * lower, factor * upper)
 end
 

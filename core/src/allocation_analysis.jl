@@ -38,14 +38,13 @@ allocation_lp_violation(value::Float64, lower::Float64, upper::Float64)::Float64
 An irreducible infeasible subsystem (IIS) of an infeasible allocation LP: a set of rows and column
 bounds that contradict each other, which no longer do without any one of them. Each line is a row
 with its terms or a column, with its bounds and how much it is violated in the solution of the feasibility relaxation of HiGHS,
-which minimizes the sum of the violations in the units of the scaled LP, see `scale_allocation_lp!`.
+which minimizes the sum of the violations in physical units.
 Without an IIS the list is empty.
 """
 function allocation_lp_iis(allocation_model::AllocationModel)::Vector{String}
     (; highs) = allocation_model
     (; A) = allocation_model.lp
     n_row, n_column = size(A)
-    # In physical units, so that the violations are too
     pass_allocation_lp!(allocation_model; scaled = false)
 
     # The default strategy only finds rows that are infeasible by themselves
@@ -69,15 +68,10 @@ function allocation_lp_iis(allocation_model::AllocationModel)::Vector{String}
     )
     status == HiGHS.kHighsStatusError && return String[]
 
-    # The solution of the feasibility relaxation, which penalizes every violation in the units of
-    # the scaled LP, since in physical units violations of a flow and of a storage don't compare
+    # The solution of the feasibility relaxation, which penalizes every violation equally
     column_value = zeros(n_column)
     row_value = zeros(n_row)
-    column_penalty = inv.(getdata(allocation_model.scaling.col_scale))
-    row_penalty = copy(getdata(allocation_model.scaling.row_scale))
-    HiGHS.Highs_feasibilityRelaxation(
-        highs.ptr, 1.0, 1.0, 1.0, column_penalty, column_penalty, row_penalty
-    )
+    HiGHS.Highs_feasibilityRelaxation(highs.ptr, 1.0, 1.0, 1.0, C_NULL, C_NULL, C_NULL)
     HiGHS.Highs_getSolution(highs.ptr, column_value, zeros(n_column), row_value, zeros(n_row))
 
     column_names, row_names = allocation_lp_names(allocation_model)
