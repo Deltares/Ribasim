@@ -2,9 +2,9 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths: ["core/**", "docs/**", "python/**", "pixi.toml", "pixi.lock", "lychee.toml"]
+    paths: ["core/**", "docs/**", "python/**", "utils/**", "pixi.toml", "pixi.lock", "lychee.toml"]
   pull_request:
-    paths: ["core/**", "docs/**", "python/**", "pixi.toml", "pixi.lock", "lychee.toml"]
+    paths: ["core/**", "docs/**", "python/**", "utils/**", "pixi.toml", "pixi.lock", "lychee.toml"]
   merge_group:
   workflow_dispatch:
 concurrency:

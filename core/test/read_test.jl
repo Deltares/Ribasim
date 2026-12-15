@@ -555,6 +555,18 @@ end
                 "Errors encountered when parsing LevelDemand data.",
                 "The minimum and maximum levels for subsequent LevelDemand demand priorities do not define nested windows",
             ),
+            (
+                "manning_resistance_level_boundary",
+                """UPDATE "LevelBoundary / time" SET bottom = NULL""",
+                "Errors encountered when parsing ManningResistance data.",
+                "LevelBoundary #1 is connected to ManningResistance #2, so it needs a bottom.",
+            ),
+            (
+                "manning_resistance_level_boundary",
+                """UPDATE "LevelBoundary / time" SET bottom = 0.0 WHERE level = 0.5""",
+                "Errors encountered when parsing LevelBoundary data.",
+                "LevelBoundary #1 has multiple different values over time for 'bottom'",
+            ),
         )
         messages = error_messages(edited_model(model_name, statement), error_message)
         @test any(occursin(message, m) for m in messages)

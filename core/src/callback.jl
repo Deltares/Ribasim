@@ -141,9 +141,20 @@ function update_cumulative_flows!(u, t, integrator)::Nothing
     end
 
     for allocation_model in allocation.allocation_models
-        (; cumulative_supplied_volume) = allocation_model
-        for link in keys(cumulative_supplied_volume)
-            cumulative_supplied_volume[link] += get_flow(cumulative_flow_dt, link, p_independent)
+        (;
+            node_ids_in_subnetwork,
+            user_demand_supplied_volume,
+            flow_demand_inflow_links,
+            flow_demand_supplied_volume,
+        ) = allocation_model
+        for (i, node_id) in enumerate(node_ids_in_subnetwork.user_demand_ids_subnetwork)
+            for (j, link_metadata) in enumerate(user_demand.inflow_links[node_id.idx])
+                user_demand_supplied_volume[i][j] +=
+                    get_flow(cumulative_flow_dt, link_metadata.link, p_independent)
+            end
+        end
+        for (i, link) in enumerate(flow_demand_inflow_links)
+            flow_demand_supplied_volume[i] += get_flow(cumulative_flow_dt, link, p_independent)
         end
     end
     return nothing
@@ -615,10 +626,11 @@ end
 "The cumulative solver stats at time t."
 function get_solver_stats(t::Float64, integrator)::SolverStats
     (; stats) = integrator.sol
-    (; step_stats) = integrator.p.p_independent
+    (; step_stats, allocation) = integrator.p.p_independent
     return (;
         time = t,
         time_ns = time_ns(),
+        allocation_time_ns = allocation.computation_time_ns[],
         rhs_calls = stats.nf,
         linear_solves = stats.nsolve,
         accepted_timesteps = stats.naccept,
@@ -637,6 +649,7 @@ end
 zero_solver_stats()::SolverStats = (;
     time = 0.0,
     time_ns = UInt64(0),
+    allocation_time_ns = UInt64(0),
     rhs_calls = 0,
     linear_solves = 0,
     accepted_timesteps = 0,
@@ -658,6 +671,10 @@ function save_solver_stats!(saved::SavedResults, t::Float64, integrator)::Nothin
     push!(file.time, solver_stats_prev.time)
     # convert nanosecond to millisecond
     push!(variables.computation_time, (stats.time_ns - solver_stats_prev.time_ns) * 1.0e-6)
+    push!(
+        variables.allocation_time,
+        (stats.allocation_time_ns - solver_stats_prev.allocation_time_ns) * 1.0e-6,
+    )
     push!(variables.rhs_calls, stats.rhs_calls - solver_stats_prev.rhs_calls)
     push!(variables.linear_solves, stats.linear_solves - solver_stats_prev.linear_solves)
     push!(variables.accepted_timesteps, accepted_timesteps)
@@ -1125,10 +1142,12 @@ Move the allocation records to the allocation results. The records are the same 
 so the coordinates can be set from the first ones.
 """
 function save_allocation_records!(saved::SavedResults, p_independent::ParametersIndependent)::Nothing
-    (; record_demand, record_flow, record_control, demand_priorities_all) = p_independent.allocation
+    (; record_demand, record_flow, record_control, record_stats, demand_priorities_all) =
+        p_independent.allocation
     save_records!(saved.allocation, record_demand, demand_priorities_all)
     save_records!(saved.allocation_flow, record_flow)
     save_records!(saved.allocation_control, record_control)
+    save_records!(saved.solver_stats_allocation, record_stats)
     return nothing
 end
 
@@ -1207,6 +1226,30 @@ function save_records!(file::SavedFile, records::Vector{AllocationControlRecordD
         is_new_time(file, datum.time) && add_time_step!(file, datum.time)
         index = (length(file.time) - 1) * nvalue + searchsortedfirst(node_id, datum.node_id)
         flow_rate[index] = datum.flow_rate
+    end
+    empty!(records)
+    return nothing
+end
+
+function save_records!(file::SavedFile, records::Vector{AllocationStatsRecordDatum})::Nothing
+    (; subnetwork_id) = file.coordinates
+    (; variables) = file
+    nvalue = prod(file.size)
+    for datum in records
+        is_new_time(file, datum.time) && add_time_step!(file, datum.time)
+        index = (length(file.time) - 1) * nvalue + searchsortedfirst(subnetwork_id, datum.subnetwork_id)
+        variables.computation_time[index] = datum.computation_time
+        variables.accepted_timesteps[index] = datum.accepted_timesteps
+        variables.rejected_timesteps[index] = datum.rejected_timesteps
+        variables.dt[index] = datum.dt
+        variables.lp_solves[index] = datum.lp_solves
+        variables.fallback_constrained[index] = datum.fallback_constrained
+        variables.fallback_relaxed[index] = datum.fallback_relaxed
+        variables.fallback_no_presolve[index] = datum.fallback_no_presolve
+        variables.fallback_loose_tolerance[index] = datum.fallback_loose_tolerance
+        variables.failed_stages[index] = datum.failed_stages
+        variables.simplex_iterations[index] = datum.simplex_iterations
+        variables.solve_time[index] = datum.solve_time
     end
     empty!(records)
     return nothing

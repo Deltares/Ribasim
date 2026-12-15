@@ -7,6 +7,7 @@ LevelBoundary is a node whose water level is determined by the input.
 It can be used as a boundary condition like the level of the sea or a lake.
 Since the water level is unaffected by flow, it acts like an infinitely large Basin.
 Connect the LevelBoundary to a node that will look at the level to calculate the flow, like a LinearResistance.
+A LevelBoundary connected to a ManningResistance needs a `bottom`, the bottom of the reach at the LevelBoundary end.
 
 # Allowed connectivity
 
@@ -26,21 +27,27 @@ plot_node_connectivity("LevelBoundary")
 ```{julia}
 # | code-fold: true
 include("../../../utils/gen_docs_table.jl")
-table_from_schema(Ribasim.Schema.LevelBoundary.Static)
+table_from_schema(
+    Ribasim.Schema.LevelBoundary.Static;
+    restrictions = Dict(:bottom => "required when connected to a ManningResistance"),
+)
 ```
 
 ## Time
 
 This table is the transient form of the `LevelBoundary` table.
 The only difference is that a time column is added.
-With this the levels can be updated over time. In between the given times the
+With this the levels can be updated over time, but not the `bottom`: all rows of a node must have the same `bottom`. In between the given times the
 level is block interpolated (forward fill), and outside the level is constant given by the
 nearest time value.
 Note that a `node_id` can be either in this table or in the static one, but not both.
 
 ```{julia}
 # | code-fold: true
-table_from_schema(Ribasim.Schema.LevelBoundary.Time)
+table_from_schema(
+    Ribasim.Schema.LevelBoundary.Time;
+    restrictions = Dict(:bottom => "required when connected to a ManningResistance, constant per node"),
+)
 ```
 
 ## Concentration {#sec-level-boundary-conc}
@@ -61,6 +68,8 @@ table_from_schema(
 
 A LevelBoundary can be connected to a Basin via a LinearResistance.
 This boundary node will then exchange water with the Basin based on the difference in water level between the two.
+Via a [ManningResistance](/reference/node/manning-resistance.qmd) the LevelBoundary acts like a Basin with its `bottom` as bottom.
+The water depth at the LevelBoundary end is then the level above the `bottom`, and no water flows from the LevelBoundary once its level drops to the sill, the higher of the two bottoms.
 
 # Behavior in allocation
 

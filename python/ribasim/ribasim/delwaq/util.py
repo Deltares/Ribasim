@@ -139,8 +139,7 @@ def ugrid(G, crs=None) -> "xugrid_types.UgridDataset":
     # Original Ribasim node_id, to map Delwaq segments back when parsing
     node_df["ribasim_node_id"] = [i[1] for i in G.nodes(data="id")]
     node_df = node_df[node_df.node_id > 0].reset_index(drop=True)
-    node_df.set_index("node_id", drop=False, inplace=True)
-    node_df.sort_index(inplace=True)
+    node_df = node_df.set_index("node_id", drop=False).sort_index()
     link_df = link_df[
         link_df.from_node_id.isin(node_df.node_id)
         & link_df.to_node_id.isin(node_df.node_id)

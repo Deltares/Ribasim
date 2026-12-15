@@ -39,18 +39,16 @@ function (@main)(ARGS)::Cint
                         BMI.update_until(model, 86400.0)
                     end
 
+                    isempty(allocation_models) && continue
                     for allocation_model in allocation_models
-                        (; problem, subnetwork_id) = allocation_model
-                        # Like in the test that compares with these files
-                        Ribasim.release_objectives!(allocation_model)
-
-                        Ribasim.write_problem_to_file(
-                            problem,
-                            config;
-                            info = false,
-                            path = normpath(
+                        # Like in the test that compares with these files: the LP without the
+                        # hand-over between stages, whose fixed columns depend on the duals
+                        Ribasim.release_allocation_lp_stages!(allocation_model)
+                        Ribasim.write_allocation_lp(
+                            allocation_model,
+                            normpath(
                                 model_dir,
-                                "allocation_problem_$subnetwork_id.lp",
+                                "allocation_problem_$(allocation_model.subnetwork_id).lp",
                             ),
                         )
                     end

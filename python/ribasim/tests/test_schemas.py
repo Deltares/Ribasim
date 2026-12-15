@@ -54,10 +54,12 @@ def test_geometry_validation():
 
 def test_column_rename():
     df = pd.DataFrame({"edge_type": [1], "link_type": [2]})
-    _rename_column(df, "edge_type", "link_type")
-    assert_frame_equal(df, pd.DataFrame({"link_type": [1]}))
+    assert_frame_equal(
+        _rename_column(df, "edge_type", "link_type"), pd.DataFrame({"link_type": [1]})
+    )
     df = pd.DataFrame({"edge_type": [1]})
-    _rename_column(df, "edge_type", "link_type")
-    assert_frame_equal(df, pd.DataFrame({"link_type": [1]}))
+    assert_frame_equal(
+        _rename_column(df, "edge_type", "link_type"), pd.DataFrame({"link_type": [1]})
+    )
     df = pd.DataFrame({"link_type": [2]})
     assert_frame_equal(df, _rename_column(df, "edge_type", "link_type"))

@@ -250,6 +250,61 @@ def manning_resistance_deep_basin_model() -> Model:
     return model
 
 
+def manning_resistance_level_boundary_model() -> Model:
+    """Set up a Basin between two LevelBoundary nodes, connected by ManningResistance nodes.
+
+    The upstream LevelBoundary drops below its bottom after 10 days, after which no water
+    flows over the sill in either direction, and the Basin drains to the downstream level.
+    """
+    model = Model(
+        starttime=datetime(2020, 1, 1),
+        endtime=datetime(2020, 1, 21),
+        crs="EPSG:28992",
+    )
+
+    model.level_boundary.add(
+        Node(1, Point(0, 0)),
+        [
+            level_boundary.Time(
+                time=["2020-01-01", "2020-01-11"], level=[2.0, 0.5], bottom=1.0
+            )
+        ],
+    )
+    model.manning_resistance.add(
+        Node(2, Point(1, 0)),
+        [
+            manning_resistance.Static(
+                manning_n=[0.04], profile_width=5.0, profile_slope=1.0, length=1000.0
+            )
+        ],
+    )
+    model.basin.add(
+        Node(3, Point(2, 0)),
+        [
+            basin.Profile(area=[1000.0, 1000.0], level=[0.0, 3.0]),
+            basin.State(level=[1.0]),
+        ],
+    )
+    model.manning_resistance.add(
+        Node(4, Point(3, 0)),
+        [
+            manning_resistance.Static(
+                manning_n=[0.04], profile_width=5.0, profile_slope=1.0, length=1000.0
+            )
+        ],
+    )
+    model.level_boundary.add(
+        Node(5, Point(4, 0)), [level_boundary.Static(level=[0.5], bottom=0.0)]
+    )
+
+    model.link.add(model.level_boundary[1], model.manning_resistance[2])
+    model.link.add(model.manning_resistance[2], model.basin[3])
+    model.link.add(model.basin[3], model.manning_resistance[4])
+    model.link.add(model.manning_resistance[4], model.level_boundary[5])
+
+    return model
+
+
 def misc_nodes_model() -> Model:
     """Set up a minimal model using flow_boundary and pump nodes."""
     model = Model(

@@ -44,7 +44,7 @@ end
     @test step_stats.order_sum > 0
     @test fields(step_stats) == fields(solved.integrator.p.p_independent.step_stats)
     without_computation_time(model) =
-        Base.structdiff(Ribasim.solver_stats_data(model), (; computation_time = 0))
+        Base.structdiff(Ribasim.solver_stats_data(model), (; computation_time = 0, allocation_time = 0))
     @test isequal(without_computation_time(stepped), without_computation_time(solved))
     @test stepped.integrator.u == solved.integrator.u
 end

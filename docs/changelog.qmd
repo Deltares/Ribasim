@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- ManningResistance: Allow connections to a LevelBoundary, which then needs the new optional `bottom` column in its static or time table. [#3568](https://github.com/Deltares/Ribasim/pull/3568)
+- Allocation: Write statistics of the optimization of each subnetwork over time to `results/solver_stats_allocation.nc`: the computation time, the accepted and rejected allocation timesteps, the number of solves and fallbacks, and the simplex iterations. [#3570](https://github.com/Deltares/Ribasim/pull/3570)
+- Write the time spent on allocation to `results/solver_stats.nc` as `allocation_time`, which is part of the `computation_time`. [#3572](https://github.com/Deltares/Ribasim/pull/3572)
+
+### Changed
+- Allocation: Set up the optimization problem of each subnetwork once at the start of a simulation, and solve it directly with HiGHS instead of through JuMP. An infeasible problem is now explained by the constraints and bounds that contradict each other, each with its violation, in the main log and in `results/allocation_analysis_infeasibility.log`. [#3555](https://github.com/Deltares/Ribasim/pull/3555)
+- Allocation: Write the inequalities of the optimization problem as constraints with a bound on one side, instead of as equalities with slack variables. The problem is smaller, and the problem that is written when allocation fails shows them as `>=` and `<=` constraints. [#3564](https://github.com/Deltares/Ribasim/pull/3564)
+- Allocation: Leave the scaling of the optimization problem to HiGHS, which solves large models faster and with fewer retries. A Pump, Outlet or TabulatedRatingCurve whose level limits leave less than 1e-6 m³/s of its capacity is treated as closed. [#3572](https://github.com/Deltares/Ribasim/pull/3572)
+
+### Fixed
+- Allocation: The demand of a secondary network on the primary network at its third or later demand priority, or at a demand priority after one it doesn't have, no longer counts the demand of earlier priorities again. [#3572](https://github.com/Deltares/Ribasim/pull/3572)
+- Python: Avoid the `Pandas4Warning`s of pandas 3.1, for calls that pandas 4 removes. [#3563](https://github.com/Deltares/Ribasim/pull/3563)
+
 ## [v2026.2.0] - 2026-12-04
 
 Most of the major improvements since v2026.1.2 were introduced in [v2026.2.0-rc1](#v2026.2.0-rc1---2026-11-11), including flow division at Junctions, multithreaded and faster large-model simulations, the `NordsieckBDF` solver, incremental and compressed NetCDF output, implicit tracer transport, and `allocation.intervention_interval`, so be sure to read those release notes as well when upgrading from v2026.1.

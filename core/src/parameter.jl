@@ -1,6 +1,7 @@
 const SolverStats = @NamedTuple{
     time::Float64,
     time_ns::UInt64,
+    allocation_time_ns::UInt64,
     rhs_calls::Int,
     linear_solves::Int,
     accepted_timesteps::Int,
@@ -251,60 +252,28 @@ const IndexLookup = ConstantInterpolation{
 @enumx AllocationObjectiveType demand_flow demand_storage low_storage_factor route_priorities flow_change none
 
 """
-The data associated with a single objective. Only demand objectives have demand priorities.
-Some objectives have multiple expressions which are optimized for successively in goal programming fashion,
-like for demands where the first expression optimizes for the total allocated volume and the second optimizes
-for an equal distribution.
-"""
-@kwdef struct AllocationObjective
-    type::AllocationObjectiveType.T
-    demand_priority::Int32 = 0
-    demand_priority_idx::Int = 0
-    expressions::Vector{JuMP.AffExpr} = JuMP.AffExpr[]
-    # Whether each expression is retained as a constraint for later objectives.
-    # A secondary-network connection-flow tie-break is deliberately not retained:
-    # lower-priority demand may require additional flow through that connection.
-    retain_expressions::Vector{Bool} = fill(true, length(expressions))
-end
-
-function Base.show(io::IO, objective::AllocationObjective)::Nothing
-    (; type, demand_priority) = objective
-    print(io, "AllocationObjective of type $type")
-    if startswith(string(type), "demand")
-        print(io, " with demand priority $demand_priority")
-    end
-    return nothing
-end
-
-"""
-Factors with which the variables in the allocation optimization problem are scaled.
-This doesn't change the results, it just makes the problem easier for the optimizer.
-"""
-@kwdef mutable struct ScalingFactors
-    flow::Float64 = 1.0e3  # Typical storage value (m³)
-    storage::Float64 = 1.0e6  # Typical flow rate (m³/s)
-    mean_half_storage::Float64 = 0.0  # Initialization-time reference storage (m³)
-end
-
-"""
 Node ids per relevant node type in a subnetwork, as well as
-connector nodes with a flow demand and Basins with a level demand
+connector nodes with a flow demand and Basins with a level demand. All are sorted.
+The fields of the node types come first, named after the node type, see
+`NodeIDsInSubnetwork(p_independent, subnetwork_id)`.
 """
-struct NodeIDsInSubnetwork
-    basin_ids_subnetwork::Vector{NodeID}
-    user_demand_ids_subnetwork::Vector{NodeID}
-    flow_demand_ids_subnetwork::Vector{NodeID}
-    level_demand_ids_subnetwork::Vector{NodeID}
-    flow_boundary_ids_subnetwork::Vector{NodeID}
-    level_boundary_ids_subnetwork::Vector{NodeID}
-    tabulated_rating_curve_ids_subnetwork::Vector{NodeID}
-    linear_resistance_ids_subnetwork::Vector{NodeID}
-    manning_resistance_ids_subnetwork::Vector{NodeID}
-    pump_ids_subnetwork::Vector{NodeID}
-    outlet_ids_subnetwork::Vector{NodeID}
-    junction_ids_subnetwork::Vector{NodeID}
-    basin_ids_subnetwork_with_level_demand::Vector{NodeID}
-    node_ids_subnetwork_with_flow_demand::Vector{NodeID}
+@kwdef struct NodeIDsInSubnetwork
+    basin_ids_subnetwork::Vector{NodeID} = []
+    user_demand_ids_subnetwork::Vector{NodeID} = []
+    flow_demand_ids_subnetwork::Vector{NodeID} = []
+    level_demand_ids_subnetwork::Vector{NodeID} = []
+    flow_boundary_ids_subnetwork::Vector{NodeID} = []
+    level_boundary_ids_subnetwork::Vector{NodeID} = []
+    tabulated_rating_curve_ids_subnetwork::Vector{NodeID} = []
+    linear_resistance_ids_subnetwork::Vector{NodeID} = []
+    manning_resistance_ids_subnetwork::Vector{NodeID} = []
+    pump_ids_subnetwork::Vector{NodeID} = []
+    outlet_ids_subnetwork::Vector{NodeID} = []
+    junction_ids_subnetwork::Vector{NodeID} = []
+    # The Basins with a LevelDemand
+    basin_ids_subnetwork_with_level_demand::Vector{NodeID} = []
+    # The connector nodes with a FlowDemand
+    node_ids_subnetwork_with_flow_demand::Vector{NodeID} = []
 end
 
 """
@@ -320,64 +289,6 @@ be of `ForwardDiff.Dual` type. This second version of the cache is created by Di
     current_level::Vector{Float64} = zeros(n)
     current_area::Vector{Float64} = zeros(n)
     current_low_storage_factor::Vector{Float64} = zeros(n)
-end
-
-"""
-Store information for a subnetwork used for allocation.
-
-subnetwork_id: The ID of this subnetwork
-node_ids_in_subnetwork: Per node type a vector of the nodes of that type in the subnetwork
-problem: The JuMP.jl model for solving the allocation problem
-has_demand_priority: Per demand priority in the whole model whether a demand of this priority is present in this
-    subnetwork
-objectives: The objectives (goals) in the order in which they will be optimized for
-explicit_positive_forcing_volume: The computable cumulative forcing over the coming allocation timestep
-implicit_negative_forcing_volume: The predicted cumulative forcing over the coming allocation timestep (assuming no reduction)
-cumulative_supplied_volume: The net volume of flow supplied to a demand node since the latest intervention
-sources: The nodes in the subnetwork which can act as sources, sorted by route priority
-secondary_network_demand: The total demand of the secondary network from the primary network per inlet per demand priority (irrelevant for the primary network)
-flow_links_subnetwork: The physical layer flow links from which at least one node has this allocation model's subnetwork ID
-scaling: The flow and storage scaling factors to make the optimization problem more numerically stable
-level_demand_area_sum: The sum of current Basin areas per active LevelDemand priority
-level_demand_count: The number of Basins per active LevelDemand priority
-level_demand_area_scale: The mean current Basin area per active LevelDemand priority
-variables_to_fix: The variables and the bound to fix them at before the next objective is optimized, so that it
-    doesn't make the last one worse, see `select_variables_to_fix!`
-bounds_before_fixing: The bounds that the fixed variables had before they were fixed
-retained_objectives: The optimized objectives that next objectives may not make worse, with their values in the
-    latest solution
-objective_constraints: Constraints on the retained objectives, only used if the problem can't be solved with
-    variables fixed, see `constrain_objectives!`
-allocation_controlled_flows: The flow variable through each allocation controlled node, set in `add_flow_change!`
-allocation_controlled: The allocation_controlled flags of the Pumps, Outlets and TabulatedRatingCurves in the
-    subnetwork that the control constraints were built for, see update_control_states!
-"""
-@kwdef struct AllocationModel
-    subnetwork_id::Int32
-    node_ids_in_subnetwork::NodeIDsInSubnetwork
-    problem::JuMP.Model
-    has_demand_priority::Vector{Bool}
-    objectives::Vector{AllocationObjective} = AllocationObjective[]
-    explicit_positive_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    implicit_negative_forcing_volume::OrderedDict{NodeID, Float64} = OrderedDict()
-    cumulative_supplied_volume::OrderedDict{Tuple{NodeID, NodeID}, Float64} = OrderedDict()
-    sources::OrderedDict{Int32, NodeID} = OrderedDict()
-    secondary_network_demand::OrderedDict{Tuple{NodeID, NodeID}, Vector{Float64}} =
-        OrderedDict()
-    flow_links_subnetwork::Vector{Tuple{NodeID, NodeID}} = Vector{Tuple{NodeID, NodeID}}()
-    scaling::ScalingFactors = ScalingFactors()
-    level_demand_area_sum::OrderedDict{Int32, Float64} = OrderedDict()
-    level_demand_count::OrderedDict{Int32, Int} = OrderedDict()
-    level_demand_area_scale::OrderedDict{Int32, Float64} = OrderedDict()
-    variables_to_fix::Vector{Tuple{JuMP.VariableRef, Float64}} =
-        Tuple{JuMP.VariableRef, Float64}[]
-    bounds_before_fixing::OrderedDict{JuMP.VariableRef, Tuple{Float64, Float64}} =
-        OrderedDict()
-    retained_objectives::Vector{Tuple{JuMP.AffExpr, Float64}} =
-        Tuple{JuMP.AffExpr, Float64}[]
-    objective_constraints::Vector{JuMP.ConstraintRef} = JuMP.ConstraintRef[]
-    allocation_controlled_flows::OrderedDict{NodeID, JuMP.VariableRef} = OrderedDict()
-    allocation_controlled::Vector{Bool} = Bool[]
 end
 
 struct DemandRecordDatum
@@ -409,6 +320,30 @@ struct AllocationControlRecordDatum
     node_id::Int32
     node_type::String
     flow_rate::Float64
+end
+
+"""
+The statistics of the allocation of one subnetwork over an intervention interval, or over an
+allocation timestep if `saveat` is 0, for `solver_stats_allocation.nc`. The `computation_time`
+(ms) is that of the subnetwork, plus an equal share of the time of allocation that isn't of one
+subnetwork, such as the linearization of the flows. The `solve_time` (ms) is the part of it in
+HiGHS. The counts are those of `AllocationLPStatistics`.
+"""
+struct AllocationStatsRecordDatum
+    time::Float64
+    subnetwork_id::Int32
+    computation_time::Float64
+    accepted_timesteps::Int
+    rejected_timesteps::Int
+    dt::Float64
+    lp_solves::Int
+    fallback_constrained::Int
+    fallback_relaxed::Int
+    fallback_no_presolve::Int
+    fallback_loose_tolerance::Int
+    failed_stages::Int
+    simplex_iterations::Int
+    solve_time::Float64
 end
 
 """Tag of the dual numbers with which `linearize_flows!` differentiates the flows"""
@@ -466,6 +401,8 @@ Data for the allocation timestepping
     t_intervention_end::Float64 = 0.0
 end
 
+include("allocation_parameter.jl")
+
 """
 Object for all information about allocation
 subnetwork_ids: The unique sorted allocation network IDs
@@ -481,7 +418,12 @@ record_demand: A record of demands and allocated flows for nodes that have these
 record_flow: A record of all flows computed by allocation optimization, eventually saved to
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
+record_stats: A record of the statistics of the allocation of each subnetwork, see
+    `AllocationStatsRecordDatum`
+computation_time_ns: The wall time of all allocation so far (ns), for the `allocation_time` in
+    `solver_stats.nc`
 flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
+networks: The primary network and secondary networks of the allocation models, see `AllocationNetworks`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -496,8 +438,12 @@ flow_linearization: Memory for the linearization of the flows, see `linearize_fl
     record_demand::Vector{DemandRecordDatum} = []
     record_flow::Vector{FlowRecordDatum} = []
     record_control::Vector{AllocationControlRecordDatum} = []
+    record_stats::Vector{AllocationStatsRecordDatum} = []
+    computation_time_ns::Base.RefValue{UInt64} = Ref(UInt64(0))
     # Set when allocation is initialized, since its size follows from the model
     flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
+    # The LPs of the subnetworks, set when allocation is initialized, after the allocation models
+    networks::Base.RefValue{AllocationNetworks} = Ref{AllocationNetworks}()
 end
 
 """
@@ -926,6 +872,8 @@ outflow_link: outgoing flow link metadata
     The ID of the source node is always the ID of the ManningResistance node
 length: reach length
 manning_n: roughness; Manning's n in (SI units).
+upstream_bottom, downstream_bottom: the bottom of the reach at either end of the link: the bottom of the
+    Basin or LevelBoundary there
 
 The profile is described by a trapezoid:
 
@@ -946,8 +894,8 @@ A rectangular profile requires a slope of 0.0.
 
 Requirements:
 
-* from: must be (Basin,) node
-* to: must be (Basin,) node
+* from: must be (Basin, LevelBoundary) node
+* to: must be (Basin, LevelBoundary) node
 * length > 0
 * manning_n > 0
 * profile_width >= 0
@@ -973,12 +921,14 @@ end
 """
 node_id: node ID of the LevelBoundary node
 level: the fixed level of this 'infinitely big Basin'
+bottom: the bottom of a ManningResistance reach that connects to it, NaN if not given
 concentration_itp: matrix with timeseries interpolations of concentrations per LevelBoundary per substance
 """
 @kwdef struct LevelBoundary <: AbstractParameterNode
     node_id::Vector{NodeID}
     level::Vector{ScalarConstantInterpolation} =
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
+    bottom::Vector{Float64} = fill(NaN, length(node_id))
     concentration_itp::Vector{Vector{ScalarConstantInterpolation}}
 end
 

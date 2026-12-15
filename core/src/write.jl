@@ -58,6 +58,7 @@ function write_saved_files(saved::SavedResults, config::Config; nkeep::NamedTupl
     write_file!(saved.allocation, :allocation, chunk_time)
     write_file!(saved.allocation_flow, :allocation_flow, chunk_time)
     write_file!(saved.allocation_control, :allocation_control, chunk_time)
+    write_file!(saved.solver_stats_allocation, :solver_stats_allocation, chunk_time)
     isempty(failed) && return nothing
     error(
         "Cannot write these result NetCDF files, are they open in another application?\n" *
@@ -76,7 +77,9 @@ intervention interval that is not finished at the last save, and of those after 
 """
 function ntime_after_save(
         saved::SavedResults,
-    )::@NamedTuple{control::Int, allocation::Int, allocation_flow::Int, allocation_control::Int}
+    )::@NamedTuple{
+        control::Int, allocation::Int, allocation_flow::Int, allocation_control::Int, solver_stats_allocation::Int,
+    }
     (; t_prev, t_allocation_unfinished) = saved
     ntime_from(file::SavedFile) = length(file.time) - searchsortedfirst(file.time, t_allocation_unfinished) + 1
     return (;
@@ -84,6 +87,7 @@ function ntime_after_save(
         allocation = ntime_from(saved.allocation),
         allocation_flow = ntime_from(saved.allocation_flow),
         allocation_control = ntime_from(saved.allocation_control),
+        solver_stats_allocation = ntime_from(saved.solver_stats_allocation),
     )
 end
 
@@ -124,6 +128,7 @@ function write_chunk!(saved::SavedResults, config::Config)::Nothing
     remove_written!(saved.allocation; nkeep = nkeep.allocation)
     remove_written!(saved.allocation_flow; nkeep = nkeep.allocation_flow)
     remove_written!(saved.allocation_control; nkeep = nkeep.allocation_control)
+    remove_written!(saved.solver_stats_allocation; nkeep = nkeep.solver_stats_allocation)
     return nothing
 end
 
@@ -154,6 +159,7 @@ const RESULTS_FILENAME = (
     allocation = "allocation.nc",
     allocation_flow = "allocation_flow.nc",
     allocation_control = "allocation_control.nc",
+    solver_stats_allocation = "solver_stats_allocation.nc",
     subgrid_level = "subgrid_level.nc",
     solver_stats = "solver_stats.nc",
     allocation_analysis_infeasibility = "allocation_analysis_infeasibility.log",
@@ -248,6 +254,8 @@ function nc_dims(file_name::String, var_name::String)::Vector{String}
         ["node_id"]
     elseif file_name == "allocation_flow" && var_name == "subnetwork_id"
         ["link_id"]
+    elseif file_name == "solver_stats_allocation" && var_name == "subnetwork_id"
+        ["subnetwork_id"]
         # data variables have the same dimensions in a file
     elseif file_name == "basin"
         ["node_id", "time"]
@@ -265,6 +273,8 @@ function nc_dims(file_name::String, var_name::String)::Vector{String}
         ["link_id", "time"]
     elseif file_name == "allocation_control"
         ["node_id", "time"]
+    elseif file_name == "solver_stats_allocation"
+        ["subnetwork_id", "time"]
     elseif file_name == "subgrid_level"
         ["subgrid_id", "time"]
     elseif file_name == "solver_stats"
@@ -359,6 +369,8 @@ const CF = OrderedDict{String, OrderedDict{String, String}}(
     ),
     "computation_time" =>
         OrderedDict("units" => "ms", "long_name" => "computation time"),
+    "allocation_time" =>
+        OrderedDict("units" => "ms", "long_name" => "computation time of allocation"),
     "rhs_calls" => OrderedDict(
         "units" => "1",
         "long_name" => "number of right-hand side function calls",
@@ -386,6 +398,30 @@ const CF = OrderedDict{String, OrderedDict{String, String}}(
         "long_name" => "average order of the accepted timesteps",
     ),
     "dt" => OrderedDict("units" => "s", "long_name" => "average timestep size"),
+    "lp_solves" => OrderedDict("units" => "1", "long_name" => "number of LP solves"),
+    "fallback_constrained" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with the previous objectives as constraints",
+    ),
+    "fallback_relaxed" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with relaxed constraints on the previous objectives",
+    ),
+    "fallback_no_presolve" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again without presolve",
+    ),
+    "fallback_loose_tolerance" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages solved again with a looser feasibility tolerance",
+    ),
+    "failed_stages" => OrderedDict(
+        "units" => "1",
+        "long_name" => "number of stages that could not be solved, also not by the fallbacks",
+    ),
+    "simplex_iterations" =>
+        OrderedDict("units" => "1", "long_name" => "number of simplex iterations"),
+    "solve_time" => OrderedDict("units" => "ms", "long_name" => "wall time in the LP solver"),
     "from_node_id" => OrderedDict("long_name" => "source node identifier"),
     "to_node_id" => OrderedDict("long_name" => "destination node identifier"),
     "substance" =>
@@ -446,6 +482,7 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
     substance = String.(basin.concentration_data.substances)
     subgrid_id = sort(vcat(subgrid.subgrid_id_static, subgrid.subgrid_id_time))
     allocation_control_id = allocation_control_node_ids(p_independent)
+    stats_subnetwork_id = sort!([model.subnetwork_id for model in p_independent.allocation.allocation_models])
     chunk_time = result_chunk_time(p_independent, config, saveat)
 
     saved = SavedResults(;
@@ -488,6 +525,7 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
             coordinates = (;),
             variables = (;
                 computation_time = Float64[],
+                allocation_time = Float64[],
                 rhs_calls = Int[],
                 linear_solves = Int[],
                 accepted_timesteps = Int[],
@@ -541,6 +579,24 @@ function SavedResults(p_independent::ParametersIndependent, config::Config, save
             ),
             variables = (; flow_rate = Float64[]),
             size = (length(allocation_control_id),),
+        ),
+        solver_stats_allocation = SavedFile(;
+            coordinates = (; subnetwork_id = stats_subnetwork_id),
+            variables = (;
+                computation_time = Float64[],
+                accepted_timesteps = Int[],
+                rejected_timesteps = Int[],
+                dt = Float64[],
+                lp_solves = Int[],
+                fallback_constrained = Int[],
+                fallback_relaxed = Int[],
+                fallback_no_presolve = Int[],
+                fallback_loose_tolerance = Int[],
+                failed_stages = Int[],
+                simplex_iterations = Int[],
+                solve_time = Float64[],
+            ),
+            size = (length(stats_subnetwork_id),),
         ),
         mean_flows = MeanFlows(;
             flow = similar(cumulative_flow_dt),
@@ -680,7 +736,7 @@ function finish_allocation_results!(model::Model)::Nothing
     (; integrator, saved) = model
     (; p_independent, current_basin_properties) = integrator.p
     (; current_storage) = current_basin_properties
-    (; allocation, user_demand, flow_demand, level_demand) = p_independent
+    (; allocation, level_demand) = p_independent
     (; allocation_models) = allocation
     save_allocation_records!(saved, p_independent)
 
@@ -694,7 +750,8 @@ function finish_allocation_results!(model::Model)::Nothing
     Δt = integrator.t - allocation.time.t_intervention
 
     for allocation_model in allocation_models
-        (; cumulative_supplied_volume, node_ids_in_subnetwork) = allocation_model
+        (; user_demand_supplied_volume, flow_demand_supplied_volume, node_ids_in_subnetwork) =
+            allocation_model
         (;
             user_demand_ids_subnetwork,
             node_ids_subnetwork_with_flow_demand,
@@ -702,23 +759,16 @@ function finish_allocation_results!(model::Model)::Nothing
         ) = node_ids_in_subnetwork
 
         # UserDemand: sum supplied volumes across all inflow links for each node
-        for id in user_demand_ids_subnetwork
+        for (i, id) in enumerate(user_demand_ids_subnetwork)
             j = searchsortedfirst(node_id, id)
-            total_supplied = sum(
-                cumulative_supplied_volume[lm.link] for
-                    lm in user_demand.inflow_links[id.idx]
-            )
+            total_supplied = sum(user_demand_supplied_volume[i])
             supplied[view(has_priority, :, j), j] .= total_supplied / Δt
         end
 
         # FlowDemand
-        for id in node_ids_subnetwork_with_flow_demand
+        for (i, id) in enumerate(node_ids_subnetwork_with_flow_demand)
             j = searchsortedfirst(node_id, id)
-            # The node can also have other control inneighbors, such as a DiscreteControl
-            flow_demand_id = get_external_demand_id(p_independent, id)
-            supplied[view(has_priority, :, j), j] .=
-                cumulative_supplied_volume[flow_demand.inflow_link[flow_demand_id.idx].link] /
-                Δt
+            supplied[view(has_priority, :, j), j] .= flow_demand_supplied_volume[i] / Δt
         end
 
         # LevelDemand
@@ -750,6 +800,11 @@ end
 function allocation_control_data(model::Model; table::Bool = true)
     finish_allocation_results!(model)
     return saved_data(model.saved.allocation_control, "allocation_control", model; table)
+end
+
+function solver_stats_allocation_data(model::Model; table::Bool = true)
+    finish_allocation_results!(model)
+    return saved_data(model.saved.solver_stats_allocation, "solver_stats_allocation", model; table)
 end
 
 subgrid_level_data(model::Model; table::Bool = true) =
@@ -849,7 +904,7 @@ function nc_chunksizes(
         chunk_time::Union{Int, Nothing} = nothing,
     )::Union{Vector{Int}, Nothing}
     i_time = findfirst(==("time"), var_dims)
-    i_location = findfirst(in(("node_id", "link_id", "subgrid_id")), var_dims)
+    i_location = findfirst(in(("node_id", "link_id", "subgrid_id", "subnetwork_id")), var_dims)
     isnothing(i_time) && return nothing
     if isnothing(i_location)
         # All chunks are complete after a write, like those of the variables with a location

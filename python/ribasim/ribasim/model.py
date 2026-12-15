@@ -602,17 +602,10 @@ class Model(FileModel, ParentModel):
         df_link = self.link.df
         df_node = self.node.df
 
-        df_graph = df_link
-        # Join df_link with df_node to get to_node_type
-        df_graph = df_graph.join(
-            df_node[["node_type"]], on="from_node_id", how="left", rsuffix="_from"
+        df_graph = df_link.assign(
+            from_node_type=df_link["from_node_id"].map(df_node["node_type"]),
+            to_node_type=df_link["to_node_id"].map(df_node["node_type"]),
         )
-        df_graph = df_graph.rename(columns={"node_type": "from_node_type"})
-
-        df_graph = df_graph.join(
-            df_node[["node_type"]], on="to_node_id", how="left", rsuffix="_to"
-        )
-        df_graph = df_graph.rename(columns={"node_type": "to_node_type"})
 
         for link_type, bounds in link_neighbor_amount.items():
             if not self._has_valid_neighbor_amount(
@@ -1093,7 +1086,7 @@ class Model(FileModel, ParentModel):
         uds[flow_da.name] = flow_da
 
         # add basin results to the UgridDataset
-        basin_df.drop(columns=["node_id"], inplace=True)
+        basin_df = basin_df.drop(columns=["node_id"])
         basin_ds = basin_df.set_index(["time", node_dim]).to_xarray()
 
         for var_name, da in basin_ds.data_vars.items():

@@ -22,7 +22,7 @@ def link() -> LinkTable:
         data={"link_id": [0, 1], "from_node_id": [1, 1], "to_node_id": [2, 3]},
         geometry=geometry,
     )
-    df.set_index("link_id", inplace=True)
+    df = df.set_index("link_id")
     link = LinkTable(df=df)
     return link
 
@@ -39,7 +39,7 @@ def test_validation(link):
             },  # None is coerced to 0 without errors
             geometry=[None, None],
         )
-        df.set_index("link_id", inplace=True)
+        df = df.set_index("link_id")
         LinkTable(df=df)
 
 

@@ -3,7 +3,7 @@ title: "Allocation"
 ---
 
 # Introduction
-In water resources management, allocation deals with distributing limited water resources among competing demands in a fair and efficient manner. This is particularly important in situations where water demands exceed available supply, requiring a systematic approach to prioritize and optimize water distribution across the entire network. In Ribasim we formulate this with linear programming using [JuMP](https://jump.dev/JuMP.jl/stable/) and solve the problem using the [HiGHS solver](https://highs.dev/).
+In water resources management, allocation deals with distributing limited water resources among competing demands in a fair and efficient manner. This is particularly important in situations where water demands exceed available supply, requiring a systematic approach to prioritize and optimize water distribution across the entire network. In Ribasim we formulate this as a linear program, which is solved with the [HiGHS solver](https://highs.dev/).
 
 :::{.callout-note}
 ## Developer Documentation
@@ -23,7 +23,7 @@ sequenceDiagram
 ## Allocation Networks
 Allocation is the process of assigning an optimized allocated flow rate to demand nodes in the physical layer of the model based on information about sources and their route priorities, the different demand nodes over various demand priorities, constraints introduced by nodes, local water availability and graph topology. It solves a linearized version of the problem formulated for the [physical layer](/concept/modelconcept.qmd#physical-layer) a period of time ahead of the physical layer, while simultaneously optimizing allocated flows and steering certain structures to get the water from (preferred) source to demand. The physics is implemented using a semi-implicit, linearized discretization: nonlinear flow-level relationships are linearized using derivative information from the start of the allocation timestep, while the storage and level unknowns being solved for are the values predicted at its end. This is a cheaper approximation of a fully implicit method, not an exact (nonlinear) implicit solve.
 
-The allocation problem is solved per subnetwork of the Ribasim model. A subnetwork is defined by all nodes that have the same subnetwork ID in the [Node table](/reference/usage.qmd#node). By default, all nodes get a subnetwork ID of 1. Each subnetwork is used to formulate a linear optimization problem with the [JuMP](https://jump.dev/JuMP.jl/stable/) package, which is solved using the [HiGHS solver](https://highs.dev/). For more in-depth information see also the example of solving the maximum flow problem with `JuMP.jl` [here](https://jump.dev/JuMP.jl/stable/tutorials/linear/network_flows/#The-max-flow-problem).
+The allocation problem is solved per subnetwork of the Ribasim model. A subnetwork is defined by all nodes that have the same subnetwork ID in the [Node table](/reference/usage.qmd#node). By default, all nodes get a subnetwork ID of 1. Each subnetwork is used to formulate a linear optimization problem, which is solved using the [HiGHS solver](https://highs.dev/). Its structure is set up once at the start of a simulation, and only its values change between allocation timesteps.
 
 When we build a Ribasim model in which we want to utilize allocation, it can be computationally efficient and stable to divide a large allocation network into a primary network which connects to multiple secondary networks. The primary network should be the main water system and treats each connected secondary network as a single demand node.
 
@@ -173,7 +173,7 @@ The flow rate of a FlowBoundary is given as a timeseries, but allocation does no
 
 # Objectives (goals)
 
-The allocation algorithm optimizes for a sequence of objectives in succession. Before optimizing the next goal, it adds an inequality constraint that retains the preceding result in the direction of improvement. For a minimization objective with optimal value $z^*$, this is $z \le z^*$. This approach is known as [goal programming](https://en.wikipedia.org/wiki/Goal_programming).
+The allocation algorithm optimizes for a sequence of objectives in succession, without making a preceding result worse. This approach is known as lexicographic [goal programming](https://en.wikipedia.org/wiki/Goal_programming). After an objective is optimized, every variable with a nonzero reduced cost is fixed at its bound, and every inequality constraint with a nonzero dual is fixed at its active bound. These are exactly the variables and constraints that would make the objective worse if they moved, so the next objectives can only choose between the solutions that are optimal for it. Only if the problem with these fixed can't be solved, as can happen through the tolerances of the solver on large networks, is the preceding result kept by an inequality constraint instead: for a minimization objective with optimal value $z^*$, this is $z \le z^*$. See the [developer documentation](/dev/allocation.qmd#lexicographic-optimization) for the details.
 
 The first objective maximizes the sum of the low storage factors of the Basins, which reduce the outflows of a Basin to prevent negative storage, like the low storage factor in the physical layer. Because this objective comes first, these factors are only lowered when a Basin would otherwise run empty, and the demand objectives cannot lower them to hold back water. Then come the demand objectives below, then the route priority objective, and finally the objective to stay close to the previous timestep.
 
@@ -241,19 +241,19 @@ $$
 	d_v^p \cdot E_v^p \ge d_v^p - F_v^p, \quad \forall v \in (UD \cup FD),\\; p \in P_v.
 $$
 
-With these relative error terms we formulate an objective per demand priority for which any of these nodes have a demand ($P^\text{flow} = \bigcup_{v \in UD \cup FD} P_v$):
+With these relative error terms we formulate an objective per demand priority for which any of these nodes have a demand ($P^\text{flow} = \bigcup_{v \in UD \cup FD} P_v$), with the demands $V_p$ of priority $p$:
 
 $$
-	\min \sum_{v,p} d_v^p \cdot E_v^p, \quad \forall p \in P^\text{flow}.
+	\min \sum_{v \in V_p} w_v^p E_v^p, \qquad w_v^p = \frac{d_v^p}{\sum_{u \in V_p} d_u^p}, \quad \forall p \in P^\text{flow}.
 $$
 
-Note the multiplication by the demand here, which makes this effectively a minimization in the absolute error. There is a reason we formulate relative in stead of absolute errors: to optimize for a fair distribution of water. To that end we can formulate per demand priority a global relative allocation error:
+The weight $w_v^p$ is the demand divided by the total demand of the priority, which makes this effectively a minimization of the absolute error: it is the sum of the absolute errors $d_v^p E_v^p$, divided by a positive constant. The division keeps the objective near 1 whatever the size of the demands, which helps the solver when the demands are small compared to the flows in the subnetwork. If the total demand of a priority is 0, the weights are the demands themselves, which are all 0. There is a reason we formulate relative in stead of absolute errors: to optimize for a fair distribution of water. To that end we formulate per demand priority a global relative allocation error, the demand-weighted mean of the relative errors:
 
 $$
-	G^p = \frac{\sum_{v,p} d_v^p \cdot E_v^p}{\sum_{v,p} d^p_v}, \quad \forall p \in P^\text{flow},
+	G^p = \sum_{v \in V_p} w_v^p E_v^p, \quad \forall p \in P^\text{flow},
 $$
 
-where in practice we multiply both sides by the denominator to prevent division by zero problems. Also note that the enumerator is precisely the expression for the aforementioned objective.
+which is precisely the expression for the aforementioned objective.
 Now in a subsequent objective, we want to penalize relative errors being larger than $G^p$. So we define new errors
 
 $$
@@ -425,15 +425,11 @@ On this page we assume that the priorities are given by all integers from $1$ to
 
 ### Flow demands
 
-The subnetwork contains a subset of nodes $FD_S \subset S$ which have a demand of a single priority $p_{\text{fd}}$ for the flow through that node. With this we define
+The subnetwork contains a subset of nodes $FD_S \subset S$ with a flow demand: a demand for the flow through that node, which can be given for several priorities $p$,
 $$
-    d^p_i(t) =
-    \begin{cases}
-        0 \text{ if } p \ne p_{\text{fd}} \\
-        d^{p_{\text{df}}} \text{ if } p = p_{\text{fd}}
-    \end{cases}
+    d^p_i(t), \quad i \in FD_S.
 $$
-for all $i \in FD_S$. Here $d^{p_{\text{df}}}$ is given by the original flow demand minus the flows through node $i$ at all priorities $p < p_{\text{fd}}$.
+Unlike a UserDemand, a node with a flow demand doesn't consume the water, and the flow through it can be larger than its demands, see [UserDemand and FlowDemand](#userdemand-and-flowdemand).
 
 ## Simulation (physical layer) input
 

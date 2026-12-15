@@ -250,6 +250,7 @@ class LevelBoundaryStaticSchema(_BaseSchema):
     fid: Index[np.int32] = pa.Field(default=1, check_name=True, coerce=True)
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     level: float = pa.Field(nullable=False)
+    bottom: float = pa.Field(nullable=True)
 
 
 class LevelBoundaryTimeSchema(_BaseSchema):
@@ -258,6 +259,7 @@ class LevelBoundaryTimeSchema(_BaseSchema):
     node_id: np.int32 = pa.Field(nullable=False, default=0)
     time: pd.Timestamp = pa.Field(nullable=False)
     level: float = pa.Field(nullable=False)
+    bottom: float = pa.Field(nullable=True)
 
 
 class LevelDemandStaticSchema(_BaseSchema):
