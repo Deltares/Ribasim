@@ -466,6 +466,9 @@ Data for the allocation timestepping
     t_intervention_end::Float64 = 0.0
 end
 
+include("allocation_lp_highs.jl")
+include("allocation_lp_types.jl")
+
 """
 Object for all information about allocation
 subnetwork_ids: The unique sorted allocation network IDs
@@ -482,6 +485,7 @@ record_flow: A record of all flows computed by allocation optimization, eventual
     output file
 record_control: A record of all flow rates assigned to pumps and outlets by allocation
 flow_linearization: Memory for the linearization of the flows, see `linearize_flows!`
+lps: The allocation LPs of the subnetworks, see `AllocationLPs`
 """
 @kwdef struct Allocation
     subnetwork_ids::Vector{Int32} = Int32[]
@@ -498,6 +502,8 @@ flow_linearization: Memory for the linearization of the flows, see `linearize_fl
     record_control::Vector{AllocationControlRecordDatum} = []
     # Set when allocation is initialized, since its size follows from the model
     flow_linearization::Base.RefValue{FlowLinearization} = Ref{FlowLinearization}()
+    # The LPs of the subnetworks, set when allocation is initialized, after the allocation models
+    lps::Base.RefValue{AllocationLPs} = Ref{AllocationLPs}()
 end
 
 """

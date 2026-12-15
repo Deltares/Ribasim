@@ -101,9 +101,9 @@ end
     @test storage[stage_5] ≈ u_stage_5.(t[stage_5]) rtol = 1.0e-10
 
     # Isolated LevelDemand + Basin pair to test optional min_level
-    (; problem) = allocation.allocation_models[2]
+    lp = allocation.lps[].lps[2]
     basin_id = NodeID(:Basin, 7, p_independent)
-    @test iszero(JuMP.value(only(problem[:basin_storage_change][basin_id])))
+    @test iszero(Ribasim.allocation_lp_value(lp, Ribasim.AllocationLPColumn.basin_storage_change, basin_id))
 
     # Supplied level demand
     allocation_table = Ribasim.allocation_data(model) |> DataFrame
@@ -293,12 +293,11 @@ end
     (; current_storage) = allocation.current_basin_properties
 
     # A low storage factor below 1 is only needed when the Basin runs empty
-    for allocation_model in allocation.allocation_models
-        low_storage_factor = allocation_model.problem[:low_storage_factor]
-        for basin_id in only(axes(low_storage_factor))
-            @test JuMP.value(low_storage_factor[basin_id]) ≈ 1 ||
-                current_storage[basin_id.idx] ≤ basin.low_storage_threshold[basin_id.idx]
-        end
+    block = Ribasim.AllocationLPColumn.low_storage_factor
+    for lp in allocation.lps[].lps, key in Ribasim.allocation_lp_keys(lp, block)
+        basin_id = key.node
+        @test Ribasim.allocation_lp_value(lp, block, key) ≈ 1 ||
+            current_storage[basin_id.idx] ≤ basin.low_storage_threshold[basin_id.idx]
     end
 end
 
@@ -385,7 +384,7 @@ end
 @testitem "Flow capacity bounds" begin
     import JuMP
     import BasicModelInterface as BMI
-    using Ribasim: NodeID
+    using Ribasim: NodeID, AllocationLPColumn
 
     # UserDemand flows are bounded by the total demand of the UserDemand node,
     # for each of its inflow links as well as for its return flow link
@@ -400,28 +399,30 @@ end
     (; p_independent) = model.integrator.p
     (; allocation, user_demand, outlet) = p_independent
     allocation_model = only(allocation.allocation_models)
-    # Look at the bounds from the allocation data, not those fixed by the objectives
-    Ribasim.release_fixed_variables!(allocation_model)
-    (; problem, scaling) = allocation_model
-    flow = problem[:flow]
+    lp = only(allocation.lps[].lps)
+    # The bounds from the allocation data, not those fixed by the hand-over between stages
+    Ribasim.release_allocation_lp_fixed_columns!(lp)
+    (; scaling) = allocation_model
+    flow_bounds(link) = Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, link))
 
     user_demand_id = NodeID(:UserDemand, 5, p_independent)
     total_demand = sum(
-        JuMP.upper_bound(problem[:user_demand_allocated][user_demand_id, demand_priority]) for demand_priority in Ribasim.DemandPriorityIterator(user_demand_id, p_independent)
+        last(Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.user_demand_allocated, (user_demand_id, demand_priority)))) for demand_priority in Ribasim.DemandPriorityIterator(user_demand_id, p_independent)
     )
     for link_metadata in user_demand.inflow_links[user_demand_id.idx]
-        @test JuMP.lower_bound(flow[link_metadata.link]) == 0
-        @test JuMP.upper_bound(flow[link_metadata.link]) ≈ total_demand
+        lower, upper = flow_bounds(link_metadata.link)
+        @test lower == 0
+        @test upper ≈ total_demand
     end
     return_link = user_demand.outflow_link[user_demand_id.idx].link
-    @test JuMP.lower_bound(flow[return_link]) == 0
-    @test JuMP.upper_bound(flow[return_link]) ≈ total_demand
+    @test first(flow_bounds(return_link)) == 0
+    @test last(flow_bounds(return_link)) ≈ total_demand
 
     # Outlet flows are bounded by the Outlet max_flow_rate
     outlet_id = NodeID(:Outlet, 7, p_independent)
     outlet_link = outlet.inflow_link[outlet_id.idx].link
-    @test JuMP.lower_bound(flow[outlet_link]) == 0
-    @test JuMP.upper_bound(flow[outlet_link]) * scaling.flow ≈
+    @test first(flow_bounds(outlet_link)) == 0
+    @test last(flow_bounds(outlet_link)) * scaling.flow ≈
         outlet.max_flow_rate[outlet_id.idx](0.0)
 
     # Without allocation control the Outlet flow follows from its linearized flow-level
@@ -441,19 +442,20 @@ end
 
     (; p_independent) = model.integrator.p
     (; allocation, manning_resistance) = p_independent
-    allocation_model = only(allocation.allocation_models)
-    Ribasim.release_fixed_variables!(allocation_model)
-    (; problem, scaling) = allocation_model
-    flow = problem[:flow]
+    (; scaling) = only(allocation.allocation_models)
+    lp = only(allocation.lps[].lps)
+    Ribasim.release_allocation_lp_fixed_columns!(lp)
 
     manning_id = NodeID(:ManningResistance, 2, p_independent)
     manning_link = manning_resistance.inflow_link[manning_id.idx].link
-    @test !JuMP.has_lower_bound(flow[manning_link])
-    @test !JuMP.has_upper_bound(flow[manning_link])
+    @test Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, manning_link)) ==
+        (-Inf, Inf)
 
-    for storage_change in problem[:basin_storage_change]
-        @test JuMP.has_lower_bound(storage_change)
-        @test !JuMP.has_upper_bound(storage_change)
+    for key in Ribasim.allocation_lp_keys(lp, AllocationLPColumn.basin_storage_change)
+        lower, upper =
+            Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.basin_storage_change, key))
+        @test isfinite(lower)
+        @test upper == Inf
     end
 
     # The level based reduction factors of the physical layer also limit the capacity of
@@ -575,6 +577,8 @@ end
     include("../../utils/utils.jl")
     toml_paths = get_testmodels()
     failure_reasons = Dict{String, String}()
+    # HiGHS writes the line endings of the platform, git checks out the reference files with LF
+    read_lp(path) = replace(read(path, String), "\r\n" => "\n")
 
     for toml_path in toml_paths
         model_name = basename(dirname(toml_path))
@@ -607,7 +611,7 @@ end
                         "Missing reference allocation problem: $written_problem_path"
                     break
                 end
-                written_problem = read(written_problem_path, String)
+                written_problem = read_lp(written_problem_path)
 
                 current_problem_path = normpath(
                     dirname(toml_path),
@@ -615,15 +619,12 @@ end
                 )
 
                 for model in models
-                    allocation_model =
-                        model.integrator.p.p_independent.allocation.allocation_models[i]
-                    # Which variables the objectives fixed depends on the duals, which are not
-                    # unique, so compare the problems without the fixing
-                    Ribasim.release_objectives!(allocation_model)
-                    (; problem, subnetwork_id) = allocation_model
-
-                    JuMP.write_to_file(problem, current_problem_path)
-                    current_problem = read(current_problem_path, String)
+                    lp = model.integrator.p.p_independent.allocation.lps[].lps[i]
+                    # Which columns the hand-over between stages fixed depends on the duals,
+                    # which are not unique, so compare the LPs without the hand-over
+                    Ribasim.release_allocation_lp_stages!(lp)
+                    Ribasim.write_allocation_lp(lp, current_problem_path)
+                    current_problem = read_lp(current_problem_path)
                     if current_problem != written_problem
                         failure_reasons[model_name] =
                             "Allocation problem differs for subnetwork $subnetwork_id"
@@ -924,14 +925,20 @@ end
     model = Ribasim.Model(toml_path)
     BMI.update(model)
 
-    (; problem) = only(model.integrator.p.p_independent.allocation.allocation_models)
-    # Start values would make HiGHS construct a basis, and then it skips presolve
-    @test all(isnothing, JuMP.start_value.(JuMP.all_variables(problem)))
-
-    objective_value = JuMP.objective_value(problem)
-    Ribasim.optimize_cold!(problem)
-    @test JuMP.termination_status(problem) == JuMP.OPTIMAL
-    @test JuMP.objective_value(problem) ≈ objective_value
+    # Every solve passes the whole LP to HiGHS, which drops the basis of the previous solve, so
+    # solving again takes the same path to the same optimum
+    lp = only(model.integrator.p.p_independent.allocation.lps[].lps)
+    function lp_iterations()
+        count = Ref{Ribasim.HiGHS.HighsInt}(0)
+        Ribasim.HiGHS.Highs_getIntInfoValue(lp.highs.ptr, "simplex_iteration_count", count)
+        return count[]
+    end
+    @test Ribasim.allocation_lp_is_optimal(Ribasim.solve_allocation_lp!(lp))
+    objective_value = Ribasim.allocation_lp_objective_value(lp)
+    lp_iterations_first = lp_iterations()
+    @test Ribasim.allocation_lp_is_optimal(Ribasim.solve_allocation_lp!(lp))
+    @test Ribasim.allocation_lp_objective_value(lp) ≈ objective_value
+    @test lp_iterations() == lp_iterations_first
 
     # A problem presolve doesn't solve by itself: from the basis of the previous solve
     # no iterations are needed, unless the solver is cleared
@@ -1150,8 +1157,10 @@ end
 
     # A failing optimization is retried with halved timesteps, and errors at dtmin
     time.dt = dtmax
-    (; problem) = first(allocation_models)
-    JuMP.@constraint(problem, first(problem[:low_storage_factor]) ≥ 2)
+    # A low storage factor of at least 2 makes every allocation LP infeasible. Its bounds are
+    # those by definition, which are not set again per allocation timestep.
+    lp = first(allocation.lps[].lps)
+    lp.col_lower.low_storage_factor[1] = 2.0
     @test_throws ErrorException update_allocation_until!(integrator, 86400.0)
     @test time.dt == dtmin
 end
