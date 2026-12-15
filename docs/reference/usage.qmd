@@ -531,6 +531,37 @@ ds = xr.open_dataset("../../generated_testmodels/allocation_control/results/allo
 ds
 ```
 
+## Allocation statistics - `allocation_stats.nc` {#sec-allocation-stats}
+
+This result file contains statistics about the allocation optimization of each subnetwork, which give insight into how hard allocation works and where it struggles, like `solver_stats.nc` does for the physical layer.
+It has a `subnetwork_id` dimension, and its times are those of `allocation.nc`: one per intervention interval, or one per allocation timestep if `saveat` is 0.
+The file is only written if the model has allocation.
+
+| variable | meaning |
+| --- | --- |
+| `computation_time` | wall time in milliseconds of the allocation of the subnetwork. The time of the allocation steps that are shared by all subnetworks, like the linearization of the flows, is divided equally over the subnetworks. |
+| `accepted_timesteps` | allocation timesteps that were kept |
+| `rejected_timesteps` | allocation timesteps that failed and were retried with half the timestep. Since an allocation timestep is shared by all subnetworks, a rejection counts for the subnetwork whose optimization failed. |
+| `dt` | average allocation timestep size in seconds |
+| `lp_solves` | number of times the optimization problem was solved, including the collection of the demands of secondary networks |
+| `fallback_constrained` | objectives that were solved again with the previous objectives as constraints, instead of as fixed variable bounds |
+| `fallback_relaxed` | objectives that were solved again with those constraints relaxed |
+| `fallback_no_presolve` | objectives that were solved again without presolve, after the problem was reported infeasible |
+| `fallback_loose_tolerance` | objectives that were solved again with a looser feasibility tolerance |
+| `simplex_iterations` | simplex iterations of the solver HiGHS |
+
+Each `fallback_*` variable counts the objectives that needed that step of the fallback chain; one objective can need several steps.
+An optimization that still fails after the fallbacks leads to a rejected timestep, or to an error if the timestep cannot be made smaller.
+See [debugging slow models](/guide/debug.qmd#slow-models) for how to use these.
+
+**NetCDF structure:**
+
+```{python}
+#| code-fold: true
+ds = xr.open_dataset("../../generated_testmodels/flow_demand/results/allocation_stats.nc")
+ds
+```
+
 ## Allocation infeasibility analysis - `allocation_analysis_infeasibility.log`
 
 When an allocation optimization problem turns out to be infeasible, the solver HiGHS searches for an irreducible infeasible subsystem: a set of constraints and variable bounds that contradict each other, and that no longer do without any one of them. These are written to this file and to the main log. Each line ends with how much the constraint or bound is violated in the solution that violates all of them the least in total, which points to where the problem is. The problem itself is written to `allocation_infeasible_problem.lp`.
@@ -578,7 +609,7 @@ ds
 
 This result file contains statistics about the solver, which can give an insight into how well the solver is performing over time. The data is saved by `saveat` (see [configuration file](#configuration-file)). `water_balance` refers to the right-hand-side function of the system of differential equations solved by the Ribasim core.
 
-The `computation_time` is the wall time in milliseconds spent on the given period.
+The `computation_time` is the wall time in milliseconds spent on the given period, without the time spent on allocation, which is in [`allocation_stats.nc`](#sec-allocation-stats).
 The first row tends to include compilation time as well.
 The `dt` is the average size (in seconds) of the calculation timesteps in the given period.
 
