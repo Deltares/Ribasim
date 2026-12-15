@@ -399,6 +399,9 @@ function formulate_flow!(
         link_alloc = user_demand.inflow_link_allocated[node_idx]
         n_links = length(inflow_links)
         equal_split = n_links == 0 ? 0.0 : q_total_demand / n_links
+        # The allocated flow rates are averages over the intervention interval, so they can
+        # exceed a max_flow_rate that changes within it
+        f_capacity = user_demand_capacity_factor(user_demand, node_idx, equal_split, p, t)
 
         q_total_actual = 0.0
         for (inflow_idx, link_meta) in enumerate(inflow_links)
@@ -411,7 +414,7 @@ function formulate_flow!(
                 level_difference_threshold,
             )
             q_k_target = isinf(link_alloc[inflow_idx]) ? equal_split : link_alloc[inflow_idx]
-            q_k = q_k_target * f_low_storage * f_reduction
+            q_k = q_k_target * f_capacity * f_low_storage * f_reduction
             # Apply each inflow link's abstraction to the source basin
             q_total_actual += q_k
             flow.horizontal.user_demand_inflow[link_offset + inflow_idx] = q_k
@@ -1180,9 +1183,10 @@ function formulate_junction_user_demand_flow!(
     junction_id = only(user_demand.inflow_links[user_demand_idx]).link[1]
     inflow = routed_flow(junction.inflow_weights[junction_id.idx], flow, boundary_flow)
 
-    # Flow is minimum of Junction flow and effective demand
+    # Flow is minimum of Junction flow, effective demand and capacity
     q_total_demand = get_effective_user_demand(p_independent, user_demand_idx, t)
-    abstraction = min(q_total_demand, inflow)
+    max_flow_rate = get_max_flow_rate(user_demand, user_demand_idx, p, t)
+    abstraction = min(q_total_demand, max_flow_rate, inflow)
     inflow_idx = user_demand.inflow_link_offsets[user_demand_idx] + 1
     flow.horizontal.user_demand_inflow[inflow_idx] = abstraction
     flow.horizontal.user_demand_outflow[user_demand_idx] = abstraction * eval_time_interpolation(

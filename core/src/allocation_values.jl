@@ -29,7 +29,7 @@ function set_allocation_lp_values!(
         allocation_model, p, t, Δt_allocation, linearization, t_known
     )
     set_allocation_lp_demands!(allocation_model, p, t, Δt_allocation, secondary_networks)
-    update_allocation_lp_user_demand_flow_bounds!(allocation_model, p, t)
+    update_allocation_lp_user_demand_flow_bounds!(allocation_model, p, t, Δt_allocation)
     normalize_allocation_lp_flow_demand!(allocation_model)
     set_allocation_lp_allocation_control!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
@@ -579,6 +579,7 @@ function set_allocation_lp_demands!(
         ALLOCATION_LP_FLOW_DEMAND_BLOCKS[1],
         p,
         t,
+        Δt_allocation,
     )
     set_allocation_lp_demands!(
         allocation_model,
@@ -587,6 +588,7 @@ function set_allocation_lp_demands!(
         ALLOCATION_LP_FLOW_DEMAND_BLOCKS[2],
         p,
         t,
+        Δt_allocation,
     )
     set_allocation_lp_demands!(allocation_model, level_demand, p, t, Δt_allocation)
 
@@ -606,6 +608,7 @@ function set_allocation_lp_demands!(
         blocks::NamedTuple,
         p::Parameters,
         t::Float64,
+        Δt_allocation::Float64,
     )::Nothing
     (; demand_priorities_all) = p.p_independent.allocation
     (; has_demand_priority, demand, demand_interpolation) = node
@@ -643,6 +646,7 @@ function set_allocation_lp_demands!(
 
             # Demand is upper bound of what is allocated
             lower = 0.0
+            upper = d
             if is_flow_demand &&
                     demand_priority_idx == findfirst(view(has_demand_priority, node_id.idx, :))
                 # Flow through a node with a flow demand can still be negative, so allow the
@@ -658,7 +662,14 @@ function set_allocation_lp_demands!(
                     isfinite(flow_upper) ? max(0.0, flow_upper) : Inf,
                 )
             end
-            set_allocation_lp_bounds!(allocation_model, (allocated_block, key), lower, d)
+            if !is_flow_demand
+                # The demand priorities fill the capacity of the UserDemand in their order,
+                # what does not fit is a shortage. Σ Q_in = Σ allocated, so this caps the
+                # total inflow, also over multiple inflow links.
+                capacity = user_demand_max_flow_rate(node, node_id, t, Δt_allocation)
+                upper = clamp(capacity - user_demand_total[i], 0.0, d)
+            end
+            set_allocation_lp_bounds!(allocation_model, (allocated_block, key), lower, upper)
 
             # d * error + allocated ≥ d, so the error is at least the fraction of the
             # demand which is not allocated
@@ -826,10 +837,25 @@ function update_allocation_lp_flow_bounds!(
     return nothing
 end
 
+"""
+The max_flow_rate of a UserDemand over an allocation timestep. Like for Pump and Outlet this is
+the smallest over the timestep, since allocation assigns a single flow rate for the whole step.
+"""
+function user_demand_max_flow_rate(
+        user_demand::UserDemand,
+        node_id::NodeID,
+        t::Float64,
+        Δt_allocation::Float64,
+    )::Float64
+    max_flow_rate = user_demand.max_flow_rate[node_id.idx]
+    return min(max_flow_rate(t), max_flow_rate(t + Δt_allocation))
+end
+
 function update_allocation_lp_user_demand_flow_bounds!(
         allocation_model::AllocationModel,
         p::Parameters,
         t::Float64,
+        Δt_allocation::Float64,
     )::Nothing
     (; node_ids_in_subnetwork, user_demand_total) = allocation_model
     (; user_demand_ids_subnetwork) = node_ids_in_subnetwork
@@ -837,7 +863,7 @@ function update_allocation_lp_user_demand_flow_bounds!(
     (; user_demand, level_difference_threshold) = p_independent
 
     for (i, node_id) in enumerate(user_demand_ids_subnetwork)
-        total_demand = user_demand_total[i]
+        capacity = min(user_demand_total[i], user_demand_max_flow_rate(user_demand, node_id, t, Δt_allocation))
         min_level = user_demand.min_level[node_id.idx]
         for link_metadata in user_demand.inflow_links[node_id.idx]
             # The physical layer reduces the abstraction from a Basin in the
@@ -861,11 +887,11 @@ function update_allocation_lp_user_demand_flow_bounds!(
                 )
             end
             set_allocation_lp_bounds!(
-                allocation_model, (AllocationLPColumnBlock.flow, link_metadata.link), 0.0, total_demand * f_reduction
+                allocation_model, (AllocationLPColumnBlock.flow, link_metadata.link), 0.0, capacity * f_reduction
             )
         end
         outflow_link = user_demand.outflow_link[node_id.idx].link
-        set_allocation_lp_bounds!(allocation_model, (AllocationLPColumnBlock.flow, outflow_link), 0.0, total_demand)
+        set_allocation_lp_bounds!(allocation_model, (AllocationLPColumnBlock.flow, outflow_link), 0.0, capacity)
     end
     return nothing
 end

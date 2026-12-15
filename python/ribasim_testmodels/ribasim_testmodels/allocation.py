@@ -2228,3 +2228,53 @@ def user_demand_min_level_model() -> Model:
         model.link.add(user, terminal5)
 
     return model
+
+
+def user_demand_max_flow_rate_model() -> Model:
+    """Two UserDemands whose demands at two priorities exceed their max_flow_rate, with plenty of water.
+
+    The max_flow_rate of UserDemand #2 is static, that of UserDemand #3 drops on 2020-01-06.
+    """
+    model = Model(
+        starttime="2020-01-01",
+        endtime="2020-01-11",
+        crs="EPSG:28992",
+        allocation=Allocation(),
+        experimental=Experimental(allocation=True),
+    )
+
+    bsn = model.basin.add(
+        Node(1, Point(0, 0), subnetwork_id=2),
+        [basin.Profile(area=1e6, level=[0.0, 10.0]), basin.State(level=[9.0])],
+    )
+    ud_static = model.user_demand.add(
+        Node(2, Point(1, 1), subnetwork_id=2),
+        [
+            user_demand.Static(
+                demand_priority=[1, 2],
+                demand=[1.0, 1.0],
+                return_factor=0.0,
+                max_flow_rate=1.5,
+            )
+        ],
+    )
+    ud_time = model.user_demand.add(
+        Node(3, Point(1, -1), subnetwork_id=2),
+        [
+            user_demand.Time(
+                time=["2020-01-01", "2020-01-06", "2020-01-01", "2020-01-06"],
+                demand_priority=[1, 1, 2, 2],
+                demand=1.0,
+                return_factor=0.0,
+                max_flow_rate=[1.5, 0.5, 1.5, 0.5],
+            )
+        ],
+    )
+    trm = model.terminal.add(Node(4, Point(2, 0), subnetwork_id=2))
+
+    model.link.add(bsn, ud_static)
+    model.link.add(bsn, ud_time)
+    model.link.add(ud_static, trm)
+    model.link.add(ud_time, trm)
+
+    return model

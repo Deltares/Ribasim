@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - ManningResistance: Allow connections to a LevelBoundary, which then needs the new optional `bottom` column in its static or time table. [#3568](https://github.com/Deltares/Ribasim/pull/3568)
 - Allocation: Write statistics of the optimization of each subnetwork over time to `results/solver_stats_allocation.nc`: the computation time, the accepted and rejected allocation timesteps, the number of solves and fallbacks, and the simplex iterations. [#3570](https://github.com/Deltares/Ribasim/pull/3570)
 - Write the time spent on allocation to `results/solver_stats.nc` as `allocation_time`, which is part of the `computation_time`. [#3572](https://github.com/Deltares/Ribasim/pull/3572)
+- UserDemand: Add an optional `max_flow_rate` to the static and time tables, the capacity of the intake. Allocation fills it in the order of the demand priorities, and the demand above it is a shortage. [#3574](https://github.com/Deltares/Ribasim/pull/3574)
 
 ### Changed
 - Allocation: Set up the optimization problem of each subnetwork once at the start of a simulation, and solve it directly with HiGHS instead of through JuMP. An infeasible problem is now explained by the constraints and bounds that contradict each other, each with its violation, in the main log and in `results/allocation_analysis_infeasibility.log`. [#3555](https://github.com/Deltares/Ribasim/pull/3555)
