@@ -12,10 +12,10 @@ st
  junction_outflow_(Junction_#4,_Basin_#9)_: -0.30000000000000004 flow_(Pump_#2,_Junction_#4)_ -0.30000000000000004 flow_(FlowBoundary_#3,_Junction_#4)_ +0.30000000000000004 flow_(Junction_#4,_UserDemand_#5)_ +1 flow_(Junction_#4,_Basin_#9)_ = +0
  junction_outflow_(Junction_#10,_Basin_#11)_: -1 flow_(UserDemand_#5,_Junction_#10)_ +1 flow_(Junction_#10,_Basin_#11)_ = +0
  user_demand_allocated_sum_constraint_UserDemand_#5_: +1 flow_(Junction_#4,_UserDemand_#5)_ -1 user_demand_allocated_(UserDemand_#5,_priority_1)_ = +0
- user_demand_relative_error_constraint_(UserDemand_#5,_priority_1)_: +1 user_demand_allocated_(UserDemand_#5,_priority_1)_ +9.7351989272126277e-05 user_demand_error_first_(UserDemand_#5,_priority_1)_ -1 user_demand_relative_error_slack_(UserDemand_#5,_priority_1)_ = +9.7351989272126277e-05
+ user_demand_relative_error_constraint_(UserDemand_#5,_priority_1)_: +1 user_demand_allocated_(UserDemand_#5,_priority_1)_ +9.7351989272126277e-05 user_demand_error_first_(UserDemand_#5,_priority_1)_ >= +9.7351989272126277e-05
  user_demand_return_flow_junction_(UserDemand_#5,_Junction_#10)_: -0.5 flow_(Junction_#4,_UserDemand_#5)_ +1 flow_(UserDemand_#5,_Junction_#10)_ = +0
  average_flow_unit_error_constraint_priority_1_: -1 user_demand_error_first_(UserDemand_#5,_priority_1)_ +1 average_flow_unit_error_priority_1_ = +0
- user_demand_fairness_error_constraint_(UserDemand_#5,_priority_1)_: -1 user_demand_error_first_(UserDemand_#5,_priority_1)_ +1 user_demand_error_second_(UserDemand_#5,_priority_1)_ -1 user_demand_fairness_error_slack_(UserDemand_#5,_priority_1)_ +1 average_flow_unit_error_priority_1_ = +0
+ user_demand_fairness_error_constraint_(UserDemand_#5,_priority_1)_: -1 user_demand_error_first_(UserDemand_#5,_priority_1)_ +1 user_demand_error_second_(UserDemand_#5,_priority_1)_ +1 average_flow_unit_error_priority_1_ >= +0
 bounds
  -0.3755458150358213 <= basin_storage_change_Basin_#1_
  -0.03755863783646847 <= basin_storage_change_Basin_#8_
@@ -34,6 +34,4 @@ bounds
  user_demand_error_second_(UserDemand_#5,_priority_1)_ <= 1
  average_flow_unit_error_priority_1_ <= 1
  flow_change_Pump_#2_ = 0
- flow_change_slack_negative_Pump_#2_ = 0
- flow_change_slack_positive_Pump_#2_ = 0
 end

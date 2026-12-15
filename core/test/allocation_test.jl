@@ -345,7 +345,7 @@ end
     allocation_model = only(allocation.allocation_models)
     lp = only(allocation.allocation_models)
     # The bounds from the allocation data, not those fixed by the hand-over between stages
-    Ribasim.release_allocation_lp_fixed_columns!(lp)
+    Ribasim.release_allocation_lp_fixed_bounds!(lp)
     (; scaling) = allocation_model
     flow_bounds(link) = Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, link))
 
@@ -388,7 +388,7 @@ end
     (; allocation, manning_resistance) = p_independent
     (; scaling) = only(allocation.allocation_models)
     lp = only(allocation.allocation_models)
-    Ribasim.release_allocation_lp_fixed_columns!(lp)
+    Ribasim.release_allocation_lp_fixed_bounds!(lp)
 
     manning_id = NodeID(:ManningResistance, 2, p_independent)
     manning_link = manning_resistance.inflow_link[manning_id.idx].link

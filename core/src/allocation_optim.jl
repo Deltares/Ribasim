@@ -82,11 +82,11 @@ allocation_lp_objective_value(allocation_model::AllocationModel)::Float64 =
 Optimize the stages of the allocation LP in order, each within the optimal solutions of the
 previous retained stages.
 
-The previous stages are handed over by fixing the columns with a nonzero reduced cost at their
-bounds, see `select_allocation_lp_columns_to_fix!`. If a stage can't be solved like that, the
-columns are released and the rows `objective_constraint` of the retained stages are switched on
-instead, for this and all next stages. What was fixed and switched on stays until
-`release_allocation_lp_stages!`.
+The previous stages are handed over by fixing the columns with a nonzero reduced cost and the
+inequality rows with a nonzero dual at their bounds, see `select_allocation_lp_bounds_to_fix!`.
+If a stage can't be solved like that, they are released and the rows `objective_constraint` of the
+retained stages are switched on instead, for this and all next stages. What was fixed and switched
+on stays until `release_allocation_lp_stages!`.
 
 During the demand collection of a secondary network, `primary_network_connections` holds its
 inlets, and the flow through them per demand priority is written to
@@ -99,7 +99,7 @@ function optimize_allocation_lp!(
         stage_indices = eachindex(allocation_model.stages);
         primary_network_connections = (),
     )::Tuple{Int32, Int}
-    (; stages, bounds_before_fixing, constrained_stages, retained_stages, stage_values) = allocation_model
+    (; stages, bounds_before_fixing, row_bounds_before_fixing, constrained_stages, retained_stages, stage_values) = allocation_model
     status = HiGHS.kHighsModelStatusNotset
     optimized = false
     # Whether the latest solve was of a retained stage, to hand over to the next one
@@ -109,8 +109,8 @@ function optimize_allocation_lp!(
         stage = stages[stage_idx]
         if !all(iszero, stage.coefficients)
             if isempty(constrained_stages)
-                hand_over && select_allocation_lp_columns_to_fix!(allocation_model)
-                fix_allocation_lp_columns!(allocation_model)
+                hand_over && select_allocation_lp_bounds_to_fix!(allocation_model)
+                fix_allocation_lp_bounds!(allocation_model)
             else
                 constrain_allocation_lp_stages!(allocation_model)
             end
@@ -119,10 +119,11 @@ function optimize_allocation_lp!(
             status = solve_allocation_lp!(allocation_model)
             optimized = true
 
-            if !allocation_lp_is_optimal(status) && !isempty(bounds_before_fixing)
+            if !allocation_lp_is_optimal(status) &&
+                    !(isempty(bounds_before_fixing) && isempty(row_bounds_before_fixing))
                 @info "Allocation failed with the previous objectives handed over by fixing variables, constraining them instead." stage.type subnetwork_id =
                     allocation_model.subnetwork_id status
-                release_allocation_lp_fixed_columns!(allocation_model)
+                release_allocation_lp_fixed_bounds!(allocation_model)
                 constrain_allocation_lp_stages!(allocation_model)
                 status = solve_allocation_lp!(allocation_model)
             end
@@ -188,52 +189,52 @@ function allocation_lp_stage_value(allocation_model::AllocationModel, stage::All
 end
 
 """
-Select the columns to fix at a bound, so that the next stages can't make the stage that was just
-optimized worse. With the reduced costs d of the optimal solution x*, the cost of a feasible x
-which satisfies the rows exactly, like x*, is larger than the optimal value by d'(x - x*). None of
-the terms is negative, so x is optimal if and only if every column with a nonzero reduced cost is
-at the same bound as in x*. The rows only hold up to the feasibility tolerance, so with large duals
-the cost can still become somewhat worse.
+Select the columns and rows to fix at a bound, so that the next stages can't make the stage that
+was just optimized worse. With the duals y of the rows and the reduced costs d = c - Aᵀy of the
+columns of the optimal solution x*, the cost of a feasible x is larger than the optimal value by
+d'(x - x*) + y'(Ax - Ax*). None of the terms is negative, so x is optimal if and only if every
+column with a nonzero reduced cost is at the same bound as in x*, and every inequality row with a
+nonzero dual too. The rows only hold up to the feasibility tolerance, so with large duals the cost
+can still become somewhat worse.
 
-A reduced cost within the dual feasibility tolerance counts as zero. A column with a small reduced
-cost and a small range between its bounds can change the cost by less than the tolerance, so fixing
+A dual within the dual feasibility tolerance counts as zero. A column or row with a small dual
+and a small range between its bounds can change the cost by less than the tolerance, so fixing
 it would let the next stages make no use of it for a gain below the accuracy of the solver.
-Therefore the columns that can change the cost least, by |d_j| (u_j - l_j), are not fixed, as long as
-together they can make it worse by at most the tolerance relative to the optimal value.
+Therefore the columns and rows that can change the cost least, by |d_j| (u_j - l_j), are not fixed,
+as long as together they can make it worse by at most the tolerance relative to the optimal value.
+An inequality row has an infinite range, so it is fixed whenever its dual is nonzero.
 """
-function select_allocation_lp_columns_to_fix!(allocation_model::AllocationModel)::Nothing
+function select_allocation_lp_bounds_to_fix!(allocation_model::AllocationModel)::Nothing
     (;
         columns_to_fix,
+        rows_to_fix,
         col_lower,
         col_upper,
         col_value,
         col_dual,
+        row_lower,
+        row_upper,
+        row_value,
+        row_dual,
         cost_changes,
         cost_change_order,
         sort_scratch,
-        fix_column,
+        fix_bound,
     ) = allocation_model
     empty!(columns_to_fix)
+    empty!(rows_to_fix)
+    empty!(cost_changes)
     tolerance = allocation_model.feasibility_tolerance[]
 
-    # How much each selected column can change the cost between its bounds
-    empty!(cost_changes)
-    for column in eachindex(col_dual)
-        reduced_cost = col_dual[column]
-        abs(reduced_cost) > tolerance || continue
-        lower, upper = col_lower[column], col_upper[column]
-        # Equal bounds fix the column already
-        lower < upper || continue
-        bound = reduced_cost > 0 ? lower : upper
-        value = col_value[column]
-        # Only fix a column where it is, so that x* stays feasible for the next stage
-        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
-            push!(columns_to_fix, (column, bound))
-            push!(cost_changes, abs(reduced_cost) * (upper - lower))
-        end
-    end
+    # The columns come first in `cost_changes`, then the rows
+    add_allocation_lp_bounds_to_fix!(
+        columns_to_fix, cost_changes, col_lower, col_upper, col_value, col_dual, tolerance
+    )
+    add_allocation_lp_bounds_to_fix!(
+        rows_to_fix, cost_changes, row_lower, row_upper, row_value, row_dual, tolerance
+    )
 
-    # Leave the columns which change the cost least free, within the tolerance
+    # Leave the columns and rows which change the cost least free, within the tolerance
     order = resize!(cost_change_order, length(cost_changes))
     sortperm!(order, cost_changes; scratch = sort_scratch)
     budget = tolerance * max(1.0, abs(allocation_lp_objective_value(allocation_model)))
@@ -243,42 +244,104 @@ function select_allocation_lp_columns_to_fix!(allocation_model::AllocationModel)
         budget < 0 && break
         n_free += 1
     end
-    fix = fill!(resize!(fix_column, length(columns_to_fix)), true)
+    fix = fill!(resize!(fix_bound, length(cost_changes)), true)
     for i in view(order, 1:n_free)
         fix[i] = false
     end
-    keepat!(columns_to_fix, fix)
+    n_columns = length(columns_to_fix)
+    keepat!(columns_to_fix, view(fix, 1:n_columns))
+    keepat!(rows_to_fix, view(fix, (n_columns + 1):length(fix)))
     return nothing
 end
 
-"Fix the columns selected by `select_allocation_lp_columns_to_fix!`"
-function fix_allocation_lp_columns!(allocation_model::AllocationModel)::Nothing
-    (; columns_to_fix, bounds_before_fixing, col_lower, col_upper) = allocation_model
+"""
+Add the columns or rows with a nonzero dual which are at the bound that the sign of their dual
+points to, with how much they can change the cost between their bounds.
+"""
+function add_allocation_lp_bounds_to_fix!(
+        to_fix::Vector{Tuple{Int, Float64}},
+        cost_changes::Vector{Float64},
+        lower_bounds::CVector,
+        upper_bounds::CVector,
+        values::CVector,
+        duals::CVector,
+        tolerance::Float64,
+    )::Nothing
+    for i in eachindex(duals)
+        dual = duals[i]
+        abs(dual) > tolerance || continue
+        lower, upper = lower_bounds[i], upper_bounds[i]
+        # Equal bounds fix it already
+        lower < upper || continue
+        bound = dual > 0 ? lower : upper
+        value = values[i]
+        # Only fix it where it is, so that x* stays feasible for the next stage
+        if isfinite(bound) && abs(value - bound) ≤ tolerance * max(1.0, abs(bound))
+            push!(to_fix, (i, bound))
+            push!(cost_changes, abs(dual) * (upper - lower))
+        end
+    end
+    return nothing
+end
+
+"Fix the columns and rows selected by `select_allocation_lp_bounds_to_fix!`"
+function fix_allocation_lp_bounds!(allocation_model::AllocationModel)::Nothing
+    (;
+        columns_to_fix,
+        rows_to_fix,
+        bounds_before_fixing,
+        row_bounds_before_fixing,
+        col_lower,
+        col_upper,
+        row_lower,
+        row_upper,
+    ) = allocation_model
     for (column, bound) in columns_to_fix
         push!(bounds_before_fixing, (column, col_lower[column], col_upper[column]))
         col_lower[column] = bound
         col_upper[column] = bound
     end
+    for (row, bound) in rows_to_fix
+        push!(row_bounds_before_fixing, (row, row_lower[row], row_upper[row]))
+        row_lower[row] = bound
+        row_upper[row] = bound
+    end
     empty!(columns_to_fix)
+    empty!(rows_to_fix)
     return nothing
 end
 
-function release_allocation_lp_fixed_columns!(allocation_model::AllocationModel)::Nothing
-    (; bounds_before_fixing, columns_to_fix, col_lower, col_upper) = allocation_model
-    # In reverse, so that a column which was fixed twice gets its original bounds back
+function release_allocation_lp_fixed_bounds!(allocation_model::AllocationModel)::Nothing
+    (;
+        bounds_before_fixing,
+        row_bounds_before_fixing,
+        columns_to_fix,
+        rows_to_fix,
+        col_lower,
+        col_upper,
+        row_lower,
+        row_upper,
+    ) = allocation_model
+    # In reverse, so that a column or row which was fixed twice gets its original bounds back
     for (column, lower, upper) in Iterators.reverse(bounds_before_fixing)
         col_lower[column] = lower
         col_upper[column] = upper
     end
+    for (row, lower, upper) in Iterators.reverse(row_bounds_before_fixing)
+        row_lower[row] = lower
+        row_upper[row] = upper
+    end
     empty!(bounds_before_fixing)
+    empty!(row_bounds_before_fixing)
     empty!(columns_to_fix)
+    empty!(rows_to_fix)
     return nothing
 end
 
 """
 Switch on the rows `objective_constraint` of the retained stages which are not switched on yet,
 with their values in the latest solution as bound. This is the fallback for when a stage can't be
-solved with the columns fixed. Using the latest solution keeps that one feasible, up to the
+solved with the columns and rows fixed. Using the latest solution keeps that one feasible, up to the
 feasibility tolerance.
 """
 function constrain_allocation_lp_stages!(allocation_model::AllocationModel)::Nothing
@@ -307,11 +370,11 @@ end
 
 """
 Undo the whole hand-over between the stages of `optimize_allocation_lp!`, to optimize the LP
-again: release the fixed columns and switch off the rows `objective_constraint`.
+again: release the fixed columns and rows and switch off the rows `objective_constraint`.
 """
 function release_allocation_lp_stages!(allocation_model::AllocationModel)::Nothing
     (; stages, constrained_stages, retained_stages, row_lower, row_upper) = allocation_model
-    release_allocation_lp_fixed_columns!(allocation_model)
+    release_allocation_lp_fixed_bounds!(allocation_model)
     for stage_idx in constrained_stages
         row = stages[stage_idx].row
         row_lower[row] = -Inf
@@ -454,7 +517,7 @@ function set_allocation_lp_secondary_network_demands!(
             # Demand is upper bound of what is allocated
             set_allocation_lp_bounds!(primary_model, (blocks.allocated, key), 0.0, d)
 
-            # d * error - slack + allocated = d
+            # d * error + allocated ≥ d
             row = (blocks.relative_error_constraint, key)
             set_allocation_lp_coefficient!(primary_model, row, (blocks.error_first, key), d)
             set_allocation_lp_rhs!(primary_model, row, d)

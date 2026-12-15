@@ -2,8 +2,8 @@
 Read the results of the allocation LPs of one allocation timestep: the allocations to the demands,
 the flows for the output, and the flow rates of the nodes that are controlled by allocation.
 
-The columns fixed by the hand-over between stages are released first, so that the bounds which
-are hit are those of the allocation data. The solution doesn't change by that.
+The columns and rows fixed by the hand-over between stages are released first, so that the bounds
+which are hit are those of the allocation data. The solution doesn't change by that.
 """
 function read_allocation_lp_results!(
         networks::AllocationNetworks,
@@ -14,7 +14,7 @@ function read_allocation_lp_results!(
     )::Nothing
     (; pump, outlet, tabulated_rating_curve) = p.p_independent
     for allocation_model in networks.allocation_models
-        release_allocation_lp_fixed_columns!(allocation_model)
+        release_allocation_lp_fixed_bounds!(allocation_model)
         parse_allocation_lp_allocations!(p, t, allocation_model, Δt_allocation, Δt_supplied)
         save_allocation_lp_flows!(p, t, allocation_model, Δt_allocation)
         apply_control_from_allocation_lp!(pump, allocation_model, p, t)
@@ -408,6 +408,7 @@ function allocation_lp_failure(
         $analysis
         The LP is written to $lp_path, and the ranges of its coefficients to $scaling_path.
         Fixed columns of previous stages: $(length(allocation_model.bounds_before_fixing))
+        Fixed rows of previous stages:    $(length(allocation_model.row_bounds_before_fixing))
         Constrained previous stages:      $(length(allocation_model.constrained_stages))
         """,
     )
