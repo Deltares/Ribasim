@@ -268,7 +268,8 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#read-the-convergence-bottlenecks-in-the-log" id="toc-read-the-convergence-bottlenecks-in-the-log" class="nav-link" data-scroll-target="#read-the-convergence-bottlenecks-in-the-log"><span class="header-section-number">2.1</span> 1. Read the convergence bottlenecks in the log</a></li>
   <li><a href="#find-out-when-and-where-using-the-results" id="toc-find-out-when-and-where-using-the-results" class="nav-link" data-scroll-target="#find-out-when-and-where-using-the-results"><span class="header-section-number">2.2</span> 2. Find out when and where, using the results</a></li>
   <li><a href="#find-out-why-using-the-solver-statistics" id="toc-find-out-why-using-the-solver-statistics" class="nav-link" data-scroll-target="#find-out-why-using-the-solver-statistics"><span class="header-section-number">2.3</span> 3. Find out why, using the solver statistics</a></li>
-  <li><a href="#what-to-change" id="toc-what-to-change" class="nav-link" data-scroll-target="#what-to-change"><span class="header-section-number">2.4</span> What to change</a></li>
+  <li><a href="#check-allocation-using-the-allocation-statistics" id="toc-check-allocation-using-the-allocation-statistics" class="nav-link" data-scroll-target="#check-allocation-using-the-allocation-statistics"><span class="header-section-number">2.4</span> 4. Check allocation, using the allocation statistics</a></li>
+  <li><a href="#what-to-change" id="toc-what-to-change" class="nav-link" data-scroll-target="#what-to-change"><span class="header-section-number">2.5</span> What to change</a></li>
   </ul></li>
   <li><a href="#unstable-models" id="toc-unstable-models" class="nav-link" data-scroll-target="#unstable-models"><span class="header-section-number">3</span> Unstable models</a></li>
   </ul>
@@ -391,14 +392,27 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <td><code>computation_time</code></td>
 <td>wall time in milliseconds spent on the interval</td>
 </tr>
+<tr class="even">
+<td><code>allocation_time</code></td>
+<td>the part of <code>computation_time</code> spent on allocation</td>
+</tr>
 </tbody>
 </table>
 <p>A high <code>rejected_local_error</code> means the model is <em>stiff</em>: some node reacts far faster than the timestep you would like to take. Combine it with the convergence bottlenecks above to find which node, then look at its parametrization.</p>
 <p>A high <code>rejected_nonlinear_solve</code> or <code>rejected_out_of_domain</code> instead points at a Basin that is (nearly) empty, or at a discontinuity such as a control switch.</p>
 <p>A <code>mean_order</code> that is stuck around 1 or 2 while the solver can go up to 5 is a second sign of stiffness or of a discontinuity that keeps resetting the solver.</p>
 </section>
-<section id="what-to-change" class="level3" data-number="2.4">
-<h3 data-number="2.4" class="anchored" data-anchor-id="what-to-change"><span class="header-section-number">2.4</span> What to change</h3>
+<section id="check-allocation-using-the-allocation-statistics" class="level3" data-number="2.4">
+<h3 data-number="2.4" class="anchored" data-anchor-id="check-allocation-using-the-allocation-statistics"><span class="header-section-number">2.4</span> 4. Check allocation, using the allocation statistics</h3>
+<p>With allocation, compare the <code>allocation_time</code> with the <code>computation_time</code> in <code>solver_stats.nc</code> to see whether allocation or the physical layer takes the time. <a href="../reference/usage.html#sec-solver-stats-allocation"><code>solver_stats_allocation.nc</code></a> splits the allocation time out per subnetwork and intervention interval, to see which subnetwork takes it. Then the other variables tell you why:</p>
+<ul>
+<li>A high <code>rejected_timesteps</code> means the optimization of the subnetwork failed and was retried with a smaller allocation timestep, which makes allocation take more timesteps (a smaller <code>dt</code>).</li>
+<li>The <code>fallback_*</code> variables count the objectives that could not be solved at first and were solved again with other settings, which costs extra solves (<code>lp_solves</code>). A fallback often points at a demand that cannot be met within the limits of the network, for instance a demand next to a node whose capacity is limited by a level.</li>
+<li>Many <code>simplex_iterations</code> per <code>lp_solves</code> mean that the optimization problems themselves are hard, which grows with the size of the subnetwork.</li>
+</ul>
+</section>
+<section id="what-to-change" class="level3" data-number="2.5">
+<h3 data-number="2.5" class="anchored" data-anchor-id="what-to-change"><span class="header-section-number">2.5</span> What to change</h3>
 <p>Once you know the node, the usual causes are:</p>
 <ul>
 <li><strong>Unphysical parameter values</strong>, often placeholders such as <code>9999</code> for <code>flow_rate</code>. These are not harmless: the flow rate multiplies the slope of the flow-versus-level relation, and that slope is what sets the timestep.</li>
