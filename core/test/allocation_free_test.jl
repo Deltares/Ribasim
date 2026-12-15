@@ -91,3 +91,41 @@
         @test bytes == 0
     end
 end
+
+@testitem "Heap allocations in the allocation step" setup = [Teamcity] begin
+    import BasicModelInterface as BMI
+    using Logging: NullLogger, with_logger
+
+    models = [
+        # A subnetwork without a Basin, scaled by its boundary flows
+        "junction_no_basin_allocation",
+        # Secondary networks that report their demands to the primary network
+        "medium_primary_secondary_network",
+        "flow_demand",
+        "level_demand",
+        "allocation_control",
+        "fair_distribution",
+    ]
+
+    @testset Teamcity.TeamcityTestSet "$name" for name in models
+        toml_path = normpath(@__DIR__, "../../generated_testmodels/$name/ribasim.toml")
+        @test ispath(toml_path)
+        model = with_logger(NullLogger()) do
+            model = Ribasim.Model(toml_path)
+            # Get past the start of the simulation and the first allocation
+            BMI.update_until(model, 3 * 86400.0)
+            model
+        end
+        (; u, p, t) = model.integrator
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+        Δt = 86400.0
+
+        # Measured on the second call to exclude compilation. Writing the results allocates,
+        # so this is the computation of an allocation timestep only.
+        optimize() = Ribasim.optimize_allocation!(p, t, Δt, u, du, t)
+        status, _, _ = optimize()
+        @test Ribasim.allocation_lp_is_optimal(status)
+        @test (@allocated optimize()) == 0
+    end
+end

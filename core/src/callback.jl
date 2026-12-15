@@ -141,9 +141,20 @@ function update_cumulative_flows!(u, t, integrator)::Nothing
     end
 
     for allocation_model in allocation.allocation_models
-        (; cumulative_supplied_volume) = allocation_model
-        for link in keys(cumulative_supplied_volume)
-            cumulative_supplied_volume[link] += get_flow(cumulative_flow_dt, link, p_independent)
+        (;
+            node_ids_in_subnetwork,
+            user_demand_supplied_volume,
+            flow_demand_inflow_links,
+            flow_demand_supplied_volume,
+        ) = allocation_model
+        for (i, node_id) in enumerate(node_ids_in_subnetwork.user_demand_ids_subnetwork)
+            for (j, link_metadata) in enumerate(user_demand.inflow_links[node_id.idx])
+                user_demand_supplied_volume[i][j] +=
+                    get_flow(cumulative_flow_dt, link_metadata.link, p_independent)
+            end
+        end
+        for (i, link) in enumerate(flow_demand_inflow_links)
+            flow_demand_supplied_volume[i] += get_flow(cumulative_flow_dt, link, p_independent)
         end
     end
     return nothing

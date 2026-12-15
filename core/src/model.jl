@@ -352,9 +352,8 @@ function update_allocation_until!(integrator, t_intervention_end::Float64)::Noth
             continue
         end
         add_allocation_results!(result_sum, p.p_independent, τ_next - τ)
-        (; lps) = allocation.lps[]
-        for (lp, allocation_model) in zip(lps, allocation_models)
-            update_allocation_lp_storage!(current_storage, lp, allocation_model)
+        for allocation_model in allocation_models
+            update_allocation_lp_storage!(current_storage, allocation_model)
         end
         set_basin_properties!(p_allocation)
         time.adaptive && (time.dt = min(2 * time.dt, dtmax))
