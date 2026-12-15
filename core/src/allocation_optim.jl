@@ -750,9 +750,22 @@ end
 The fraction of its capacity that the level limits leave to a Pump, Outlet or allocation controlled
 TabulatedRatingCurve, below which it is treated as closed. A level that rests at its limit leaves a
 tiny capacity, and next to a demand a capacity below the feasibility tolerance of the solver
-(`ALLOCATION_LP_FEASIBILITY_TOLERANCE`) makes the allocation problem infeasible.
+(`ALLOCATION_LP_FEASIBILITY_TOLERANCE`) makes the allocation problem infeasible, see
+`is_negligible_capacity`.
 """
 const MIN_CAPACITY_FRACTION = 1.0e-6
+
+"The capacity (m³/s) that the level limits leave, below which it is treated as closed, see `is_negligible_capacity`"
+const MIN_CAPACITY = 1.0e-6
+
+"""
+Whether what the level limits leave of a capacity is negligible: the reduction `factor` is below
+`MIN_CAPACITY_FRACTION`, or it reduces the capacity to a `reduced_capacity` below `MIN_CAPACITY`.
+The LP is not scaled by the capacities, so the feasibility tolerance holds in m³/s. A capacity that
+is small without a reduction is kept, since that of a TabulatedRatingCurve grows with the level.
+"""
+is_negligible_capacity(factor::Float64, reduced_capacity::Float64)::Bool =
+    factor < MIN_CAPACITY_FRACTION || (factor < 1 && reduced_capacity < MIN_CAPACITY)
 
 """
 Flow capacity imposed on a link by one of the nodes it connects.
@@ -810,7 +823,7 @@ function connector_flow_capacity_bounds(
     # timestep, while Basin levels are those at its start.
     factor = level_reduction_factor(node, node_id, p, t + Δt_allocation)
     # Treat what is left of the capacity as closed when it is negligible
-    factor < MIN_CAPACITY_FRACTION && return (0.0, 0.0)
+    is_negligible_capacity(factor, factor * upper) && return (0.0, 0.0)
     return (factor * lower, factor * upper)
 end
 

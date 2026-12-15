@@ -457,8 +457,8 @@ function set_allocation_lp_simulation_data!(
         qh = interpolations[current_interpolation_index[node_id.idx](t_level)]
         factor = level_reduction_factor(tabulated_rating_curve, node_id, p, t_level)
         capacity = factor * qh(h_a)
-        # Treat what is left of the capacity as closed when it is negligible, see MIN_CAPACITY_FRACTION
-        closed = factor < MIN_CAPACITY_FRACTION
+        # Treat what is left of the capacity as closed when it is negligible
+        closed = is_negligible_capacity(factor, capacity)
         set_allocation_lp_rhs!(allocation_model, row, closed ? 0.0 : capacity)
         if inflow_id.type == NodeType.Basin
             set_allocation_lp_storage_derivative!(

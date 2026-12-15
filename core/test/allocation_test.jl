@@ -451,6 +451,12 @@ end
         upstream_level - 0.05 * level_difference_threshold
     @test 0 < factor() < 1
     @test capacity() == (0.0, factor() * max_flow_rate)
+    # Also when what is left is below the absolute threshold, as the LP is in m³/s
+    outlet.max_flow_rate[outlet_id.idx].u .= 1.0e-4
+    @test factor() > Ribasim.MIN_CAPACITY_FRACTION
+    @test factor() * 1.0e-4 < Ribasim.MIN_CAPACITY
+    @test capacity() == (0.0, 0.0)
+    outlet.max_flow_rate[outlet_id.idx].u .= max_flow_rate
     outlet.min_upstream_level[outlet_id.idx].u .=
         upstream_level - 1.0e-4 * level_difference_threshold
     @test 0 < factor() < Ribasim.MIN_CAPACITY_FRACTION

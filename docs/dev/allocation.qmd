@@ -609,9 +609,9 @@ print_source(
 )
 ```
 
-- **Pump and Outlet controlled by allocation**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end. If this leaves less than the fraction `MIN_CAPACITY_FRACTION` of its capacity, the node is treated as closed: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
+- **Pump and Outlet controlled by allocation**: the tightest `min_flow_rate` and `max_flow_rate` over $[t, t + \Delta t]$, since allocation assigns a single flow rate for the whole timestep. Both are multiplied by `level_reduction_factor`: the product of the level based reduction factors of the physical layer (`min_upstream_level`, `max_downstream_level` and for an Outlet the level difference), with the Basin levels at the start of the allocation timestep and the LevelBoundary levels at its end. If this leaves less than the fraction `MIN_CAPACITY_FRACTION` of its capacity, or less than `MIN_CAPACITY` (m³/s), the node is treated as closed, see `is_negligible_capacity`: a level that rests at its limit leaves a capacity too small for the solver tolerances, which makes the problem infeasible next to a FlowDemand;
 - **Pump and Outlet not controlled by allocation, LinearResistance, ManningResistance and TabulatedRatingCurve not controlled by allocation**: no bound, since the flow follows from the linearized flow-level relation, whose reduction factors can bring it below `min_flow_rate`;
-- **TabulatedRatingCurve controlled by allocation**: $[0, \infty)$, with the upper bound set by the row `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below the fraction `MIN_CAPACITY_FRACTION` of its capacity the rating curve is treated as closed, see `set_allocation_lp_simulation_data!` for the TabulatedRatingCurves;
+- **TabulatedRatingCurve controlled by allocation**: $[0, \infty)$, with the upper bound set by the row `tabulated_rating_curve_capacity_constraint`: $Q(h_a)$ linearized around the current upstream level, with the right-hand side and level coefficient multiplied by `level_reduction_factor` (level difference and `max_downstream_level`), with the same levels as for a Pump or Outlet. Below the fraction `MIN_CAPACITY_FRACTION` of its capacity, or below `MIN_CAPACITY` when the level limits reduce it, the rating curve is treated as closed, see `set_allocation_lp_simulation_data!` for the TabulatedRatingCurves;
 - **UserDemand**: $[0, \infty)$, tightened afterwards by `update_allocation_lp_user_demand_flow_bounds!`;
 - **Junction in `Junction / static`**: $[0, \infty)$, since the flows into and out of a Junction that divides the flow are never negative;
 - **anything else**: $(-\infty, \infty)$, i.e. no bound from this node.
@@ -756,7 +756,7 @@ print_source(Ribasim.set_allocation_lp_stage_cost_scales!)
 
 **Key concepts:**
 
-- Since the LP isn't scaled per column, the feasibility tolerance is absolute: $10^{-7}$ m³/s for a flow and $10^{-7}$ m³ for a storage
+- Since the LP isn't scaled per column, the feasibility tolerance is absolute: $10^{-7}$ m³/s for a flow and $10^{-7}$ m³ for a storage. A level limit that leaves less than `MIN_CAPACITY` of the capacity of a Pump, Outlet or TabulatedRatingCurve closes it, see `is_negligible_capacity`
 - Per-priority flow-demand objectives are normalized independently, so that a small active demand isn't numerically insignificant next to large ones
 - The cost factors are powers of two, so multiplying by them is exact
 
