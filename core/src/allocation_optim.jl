@@ -138,6 +138,7 @@ function optimize_allocation_lp!(
             status = solve_allocation_lp!(allocation_model)
             statistics.optimized_stages += 1
             optimized = true
+            retried_without_presolve = false
 
             if !allocation_lp_is_optimal(status) &&
                     !(isempty(bounds_before_fixing) && isempty(row_bounds_before_fixing))
@@ -161,13 +162,19 @@ function optimize_allocation_lp!(
                 # coefficient that is small compared to the feasibility tolerance. When presolve
                 # can't tell infeasible from unbounded it reports the latter status.
                 statistics.fallback_no_presolve += 1
+                retried_without_presolve = true
                 status = solve_allocation_lp!(allocation_model; presolve = false)
             end
             if !allocation_lp_is_optimal(status)
                 # A solution can just violate the tolerance after HiGHS unscales it. This is the
-                # last resort, since it gives a less accurate solution.
+                # last resort, since it gives a less accurate solution. Presolve stays off if the
+                # previous retry turned it off, since presolve can report the problem infeasible.
                 statistics.fallback_loose_tolerance += 1
-                status = solve_allocation_lp!(allocation_model; feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE)
+                status = solve_allocation_lp!(
+                    allocation_model;
+                    feasibility_tolerance = RETRY_FEASIBILITY_TOLERANCE,
+                    presolve = !retried_without_presolve,
+                )
             end
             if !allocation_lp_is_optimal(status)
                 statistics.failed_stages += 1

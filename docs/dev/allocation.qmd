@@ -730,7 +730,7 @@ A solve from scratch can also end in status `Unknown`, when its solution just vi
 1. with the stages constrained instead of fixed, if anything was fixed;
 2. with slightly relaxed constraints on the previous stages, if there are any;
 3. without presolve, only if it ended infeasible;
-4. with the looser feasibility tolerance `RETRY_FEASIBILITY_TOLERANCE`.
+4. with the looser feasibility tolerance `RETRY_FEASIBILITY_TOLERANCE`, still without presolve if the previous retry turned it off.
 
 The looser tolerance is the last resort, because the next stages can't reach a bound found with it, so each of those solves then needs a retry as well. If the solve still fails, the allocation timestep can be retried with a smaller timestep, see [Adaptive timestepping](/concept/allocation.qmd#sec-adaptive-timestepping).
 
