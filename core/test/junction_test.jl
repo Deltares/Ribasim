@@ -253,7 +253,7 @@ end
     model = Ribasim.run(toml_path)
     @test success(model)
     (; scaling) = only(model.integrator.p.p_independent.allocation.allocation_models)
-    @test scaling.flow ≈ 1.0e-3
+    @test scaling.subnetwork_flow[] ≈ 1.0e-3
 
     flow_data = Ribasim.flow_data(model) |> DataFrame
     @test mean_flow_rate(1, 2) ≈ 1.0e-3

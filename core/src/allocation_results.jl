@@ -26,11 +26,11 @@ end
 
 "The value of a column in the latest solution"
 allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumnBlock.T, key)::Float64 =
-    allocation_model.col_value[allocation_lp_column(allocation_model, block, key)]
+    allocation_model.solution.col_value[allocation_lp_column(allocation_model, block, key)]
 
 """
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
-ulps short of an active bound.
+ulps short of an active bound, in the units of the scaled LP, see `scale_allocation_lp!`.
 """
 function allocation_lp_bounds_hit(
         allocation_model::AllocationModel,
@@ -38,9 +38,10 @@ function allocation_lp_bounds_hit(
         key,
     )::Tuple{Bool, Bool}
     column = allocation_lp_column(allocation_model, block, key)
-    lower, upper = allocation_model.col_lower[column], allocation_model.col_upper[column]
-    value = allocation_model.col_value[column]
-    tol(bound) = 1.0e-9 * max(1.0, abs(bound))
+    lower, upper = allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
+    value = allocation_model.solution.col_value[column]
+    unit = allocation_model.scaling.col_scale[column]
+    tol(bound) = 1.0e-9 * max(unit, abs(bound))
     return isfinite(lower) && value ≤ lower + tol(lower),
         isfinite(upper) && value ≥ upper - tol(upper)
 end
@@ -72,7 +73,6 @@ function parse_allocation_lp_allocations!(
         subnetwork_id,
         user_demand_supplied_volume,
         flow_demand_supplied_volume,
-        scaling,
         node_ids_in_subnetwork,
     ) = allocation_model
     (; record_demand, demand_priorities_all) = p_independent.allocation
@@ -94,7 +94,7 @@ function parse_allocation_lp_allocations!(
             link_alloc = node.inflow_link_allocated[node_id.idx]
             for (i, link_metadata) in enumerate(inflow_links)
                 flow = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link_metadata.link)
-                link_alloc[i] = max(0.0, flow * scaling.flow)
+                link_alloc[i] = max(0.0, flow)
             end
         end
     end
@@ -107,7 +107,7 @@ function parse_allocation_lp_allocations!(
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
             !has_demand_priority[demand_id.idx, demand_priority_idx] && continue
             allocated = allocation_lp_value(allocation_model, allocated_block, (node_id, demand_priority))
-            allocated_flow = max(0.0, allocated * scaling.flow)
+            allocated_flow = max(0.0, allocated)
             push!(
                 record_demand,
                 DemandRecordDatum(
@@ -143,13 +143,12 @@ function parse_allocation_lp_allocations!(
     (; allocation, basin) = p_independent
     (; record_demand, demand_priorities_all) = allocation
     (; has_demand_priority, storage_prev, storage_demand) = level_demand
-    (; subnetwork_id, node_ids_in_subnetwork, scaling) = allocation_model
+    (; subnetwork_id, node_ids_in_subnetwork) = allocation_model
 
     for node_id in node_ids_in_subnetwork.basin_ids_subnetwork_with_level_demand
         supplied_basin_volume = current_storage[node_id.idx] - storage_prev[node_id]
         storage_change_basin =
-            allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, node_id) *
-            scaling.storage
+            allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, node_id)
 
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
             level_demand_id = basin.level_demand_id[node_id.idx]
@@ -190,7 +189,6 @@ function save_allocation_lp_flows!(
     )::Nothing
     (;
         subnetwork_id,
-        scaling,
         node_ids_in_subnetwork,
         flow_links_subnetwork,
         explicit_positive_forcing_volume,
@@ -211,7 +209,7 @@ function save_allocation_lp_flows!(
         !is_primary_network(subnetwork_id) && internal_flow_link in connections && continue
         internal_flow_link_idx = findfirst(x -> x.link == internal_flow_link, internal_flow_links)
 
-        flow_value = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link) * scaling.flow
+        flow_value = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link)
         # A FlowBoundary flow is given rather than optimized, so its fixed column hits no bounds
         is_given = internal_flow_link[1].type == NodeType.FlowBoundary
         hit_lower_bound, hit_upper_bound = is_given ? (false, false) :
@@ -286,12 +284,12 @@ function apply_control_from_allocation_lp!(
     )::Nothing
     (; graph, allocation) = p.p_independent
     (; record_control) = allocation
-    (; subnetwork_id, scaling) = allocation_model
+    (; subnetwork_id) = allocation_model
 
     for (node_id, inflow_link) in zip(node.node_id, node.inflow_link)
         in_subnetwork = (graph[node_id].subnetwork_id == subnetwork_id)
         if in_subnetwork && node.allocation_controlled[node_id.idx]
-            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, inflow_link.link) * scaling.flow
+            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, inflow_link.link)
             node.flow_rate[node_id.idx] = flow_rate
             push!(
                 record_control,
@@ -310,10 +308,10 @@ function update_allocation_lp_storage!(
         storage::Vector{Float64},
         allocation_model::AllocationModel,
     )::Nothing
-    (; scaling, node_ids_in_subnetwork) = allocation_model
+    (; node_ids_in_subnetwork) = allocation_model
     for basin_id in node_ids_in_subnetwork.basin_ids_subnetwork
         storage_change = allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, basin_id)
-        storage[basin_id.idx] = max(0.0, storage[basin_id.idx] + storage_change * scaling.storage)
+        storage[basin_id.idx] = max(0.0, storage[basin_id.idx] + storage_change)
     end
     return nothing
 end
@@ -328,11 +326,12 @@ allocation_lp_name(block, key::AllocationLPKey)::String =
 
 """
 Write the allocation LP to a file, with its current cost and bounds and the names of its columns and
-rows. The format follows from the extension of `path`, see `Highs_writeModel`.
+rows, in physical units, not scaled like HiGHS solves it. The format follows from the extension of
+`path`, see `Highs_writeModel`.
 """
 function write_allocation_lp(allocation_model::AllocationModel, path::String)::Nothing
     (; highs) = allocation_model
-    pass_allocation_lp!(allocation_model)
+    pass_allocation_lp!(allocation_model; scaled = false)
     column_names, row_names = allocation_lp_names(allocation_model)
     for (column, name) in enumerate(column_names)
         HiGHS.Highs_passColName(highs.ptr, column - 1, name)
@@ -407,9 +406,9 @@ function allocation_lp_failure(
         Allocation optimization for subnetwork $subnetwork_id at t = $t s is $status_name, when optimizing for $stage.
         $analysis
         The LP is written to $lp_path, and the ranges of its coefficients to $scaling_path.
-        Fixed columns of previous stages: $(length(allocation_model.bounds_before_fixing))
-        Fixed rows of previous stages:    $(length(allocation_model.row_bounds_before_fixing))
-        Constrained previous stages:      $(length(allocation_model.constrained_stages))
+        Fixed columns of previous stages: $(length(allocation_model.hand_over.bounds_before_fixing))
+        Fixed rows of previous stages:    $(length(allocation_model.hand_over.row_bounds_before_fixing))
+        Constrained previous stages:      $(length(allocation_model.hand_over.constrained_stages))
         """,
     )
 end

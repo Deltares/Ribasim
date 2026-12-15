@@ -94,7 +94,7 @@ using SparseMatrixColorings: GreedyColoringAlgorithm, sparsity_pattern
 using SparseArrays: SparseMatrixCSC, sparse, spzeros, nonzeros, nzrange, rowvals, findnz
 
 # Linear algebra
-using LinearAlgebra: LinearAlgebra, I, mul!, UniformScaling, dot
+using LinearAlgebra: LinearAlgebra, I, mul!, lmul!, rmul!, Diagonal, UniformScaling, dot
 using LinearSolve:
     OperatorAssumptions, NonstructuralZeros, KLUFactorization, LinearAliasSpecifier
 
@@ -208,6 +208,7 @@ include("logging.jl")
 include("allocation_util.jl")
 include("allocation_init.jl")
 include("allocation_values.jl")
+include("allocation_scaling.jl")
 include("allocation_optim.jl")
 include("allocation_results.jl")
 include("allocation_analysis.jl")
