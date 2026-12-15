@@ -42,7 +42,7 @@ sequenceDiagram
         activate Int
         %% Allocation
         rect rgb(200, 200, 200)
-            opt Allocation optimization, per allocation network (JuMP.jl, HiGHS)
+            opt Allocation optimization, per allocation network (HiGHS)
                 activate Optim
                 Int->>Optim: Callback: allocation timestep has passed
                 Param-->>Optim: Input
