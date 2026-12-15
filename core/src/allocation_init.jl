@@ -92,12 +92,14 @@ function AllocationModel(subnetwork_id::Int32, p_independent::ParametersIndepend
 
     builder = AllocationLPBuilder(; subnetwork_id, node_ids_in_subnetwork, flow_links_subnetwork)
     build_allocation_lp!(builder, p_independent)
+    pivots = allocation_lp_pivots(builder, p_independent)
     return AllocationModel(;
         builder,
         has_demand_priority,
         user_demand_supplied_volume,
         flow_demand_inflow_links,
         secondary_network_inlets,
+        pivots,
     )
 end
 

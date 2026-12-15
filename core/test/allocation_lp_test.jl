@@ -153,7 +153,8 @@ end
         @test value_scaled ≈ value_unscaled atol = 1.0e-9
     end
     # HiGHS got the scaled costs, the costs of the LP are unchanged
-    @test allocation_model.scaled_col_cost[columns] ≈ [-1.0, -0.5, 0.0]
+    (; reduction) = allocation_model
+    @test reduction.col_cost[reduction.reduced_column[columns]] ≈ [-1.0, -0.5, 0.0]
     @test allocation_model.lp.col_cost[columns] ≈ [-2.0, -1.0, 0.0]
 end
 
@@ -240,8 +241,9 @@ end
     pump_id = NodeID(:Pump, 3, p_independent)
     Δt = 86400.0
 
-    # The LP is set up once, with the Pump not controlled by allocation
-    @test !p_independent.pump.allocation_controlled[pump_id.idx]
+    # The LP is set up once. A node that a control state can switch to control by allocation is
+    # controlled when the model is read, so the LP keeps the rows of both control states.
+    p_independent.pump.allocation_controlled[pump_id.idx] = true
     allocation_model = Ribasim.AllocationModel(subnetwork_id, p_independent)
     pattern = (copy(allocation_model.a_start0), copy(allocation_model.a_index0))
 
@@ -355,5 +357,32 @@ end
         @test allocation_model.solution.col_value[junior] ≈ junior_allocated atol = 1.0e-9
         @test any(fixed -> first(fixed) == junior, allocation_model.hand_over.bounds_before_fixing) ==
             iszero(junior_allocated)
+    end
+end
+
+@testitem "Allocation LP reduction gives the stage values of the full LP" begin
+    import BasicModelInterface as BMI
+
+    # A Junction with flows both ways, a polder with LinearResistances, ManningResistances and
+    # controlled Outlets, and secondary networks behind controlled Pumps
+    for name in ("junction_bidirectional", "polder_management", "medium_primary_secondary_network")
+        toml_path = normpath(@__DIR__, "../../generated_testmodels/$name/ribasim.toml")
+        config = Ribasim.Config(toml_path; results_dir = mktempdir())
+        model = Ribasim.Model(config)
+        BMI.update_until(model, 10 * 86400.0)
+        (; u, p, t) = model.integrator
+        du = zero(u)
+        Ribasim.water_balance!(du, u, p, t)
+        (; allocation_models) = p.p_independent.allocation
+        @test any(m -> size(m.reduction.A) < size(m.lp.A), allocation_models)
+
+        # The same state, solved with and without the reduction
+        stage_values = map((true, false)) do enabled
+            foreach(m -> m.reduction.enabled[] = enabled, allocation_models)
+            status, _, _ = Ribasim.optimize_allocation!(p, t, 86400.0, u, du, t)
+            @test Ribasim.allocation_lp_is_optimal(status)
+            reduce(vcat, [copy(m.stage_values) for m in allocation_models])
+        end
+        @test all(isapprox(a, b; atol = 1.0e-6 * max(1.0, abs(b))) for (a, b) in zip(stage_values...))
     end
 end

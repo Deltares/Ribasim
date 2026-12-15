@@ -40,18 +40,25 @@ Solve the allocation LP from scratch, for the cost vector `allocation_model.lp.c
 the solution to `allocation_model.solution`. The column duals are the reduced costs. Returns the
 model status of HiGHS, see `allocation_lp_is_optimal`.
 
-HiGHS solves the LP with the costs multiplied by `cost_scale`, see `pass_allocation_lp!`, and the
-duals are divided by it again. The model is passed to HiGHS completely, which also drops the basis
-and the solution of a previous solve, so this is a cold start. The solution is only written if the
-solve found one.
+HiGHS solves the reduced LP, see `AllocationLPReduction`, unless the reduction is disabled, and the
+solution is expanded to the full LP. HiGHS solves the LP with the costs multiplied by `cost_scale`,
+see `pass_allocation_lp!`, and the duals are divided by it again. The model is passed to HiGHS
+completely, which also drops the basis and the solution of a previous solve, so this is a cold
+start. The solution is only written if the solve found one.
 """
 function solve_allocation_lp!(
         allocation_model::AllocationModel;
         feasibility_tolerance::Float64 = ALLOCATION_LP_FEASIBILITY_TOLERANCE,
         presolve::Bool = true,
     )::Int32
-    (; highs, solution, statistics) = allocation_model
-    pass_allocation_lp!(allocation_model)
+    (; highs, solution, statistics, reduction) = allocation_model
+    reduced = reduction.enabled[]
+    if reduced
+        reduce_allocation_lp!(allocation_model)
+        pass_reduced_allocation_lp!(allocation_model)
+    else
+        pass_allocation_lp!(allocation_model)
+    end
 
     # The tolerances and presolve are set for every solve, since a retry can change them
     set_allocation_lp_option!(highs, "primal_feasibility_tolerance", feasibility_tolerance)
@@ -71,17 +78,27 @@ function solve_allocation_lp!(
     model_status = HiGHS.Highs_getModelStatus(highs.ptr)
 
     if model_status == HiGHS.kHighsModelStatusOptimal
-        status = GC.@preserve solution HiGHS.Highs_getSolution(
-            highs.ptr,
-            getdata(solution.col_value),
-            getdata(solution.col_dual),
-            getdata(solution.row_value),
-            getdata(solution.row_dual),
-        )
-        status == HiGHS.kHighsStatusOk || error("Could not read the solution of HiGHS.")
         σ = allocation_model.cost_scale[]
-        getdata(solution.col_dual) ./= σ
-        getdata(solution.row_dual) ./= σ
+        if reduced
+            status = GC.@preserve reduction HiGHS.Highs_getSolution(
+                highs.ptr, reduction.col_value, reduction.col_dual, reduction.row_value, reduction.row_dual,
+            )
+            status == HiGHS.kHighsStatusOk || error("Could not read the solution of HiGHS.")
+            reduction.col_dual ./= σ
+            reduction.row_dual ./= σ
+            expand_allocation_lp_solution!(allocation_model)
+        else
+            status = GC.@preserve solution HiGHS.Highs_getSolution(
+                highs.ptr,
+                getdata(solution.col_value),
+                getdata(solution.col_dual),
+                getdata(solution.row_value),
+                getdata(solution.row_dual),
+            )
+            status == HiGHS.kHighsStatusOk || error("Could not read the solution of HiGHS.")
+            getdata(solution.col_dual) ./= σ
+            getdata(solution.row_dual) ./= σ
+        end
     end
     return model_status
 end

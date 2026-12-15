@@ -14,8 +14,8 @@ st
  user_demand_fairness_error_constraint_(UserDemand_#2,_priority_1)_: -1 user_demand_error_first_(UserDemand_#2,_priority_1)_ +1 user_demand_error_second_(UserDemand_#2,_priority_1)_ +1 average_flow_unit_error_priority_1_ >= +0
  flow_change_constraint_(Pump_#7,_sign_minus_1)_: +1 flow_(Basin_#5,_Pump_#7)_ +1 flow_change_Pump_#7_ >= +0.1388888888888889
  flow_change_constraint_(Pump_#7,_sign_1)_: -1 flow_(Basin_#5,_Pump_#7)_ +1 flow_change_Pump_#7_ >= -0.1388888888888889
- flow_change_constraint_(Pump_#8,_sign_minus_1)_: +1 flow_(Basin_#6,_Pump_#8)_ +1 flow_change_Pump_#8_ >= -0
- flow_change_constraint_(Pump_#8,_sign_1)_: -1 flow_(Basin_#6,_Pump_#8)_ +1 flow_change_Pump_#8_ >= +0
+ flow_change_constraint_(Pump_#8,_sign_minus_1)_: +1 flow_(Basin_#6,_Pump_#8)_ +1 flow_change_Pump_#8_ >= +0
+ flow_change_constraint_(Pump_#8,_sign_1)_: -1 flow_(Basin_#6,_Pump_#8)_ +1 flow_change_Pump_#8_ >= -0
 bounds
  -68400 <= basin_storage_change_Basin_#5_
  -72400 <= basin_storage_change_Basin_#6_

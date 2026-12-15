@@ -465,6 +465,110 @@ constrained so that the next stages can't make them worse.
 end
 
 """
+An equality row of the allocation LP that defines the flow of a link, which the reduced LP leaves
+out together with that flow, see `AllocationLPReduction`: the inflow of a connector node by its
+linearized flow-level relation, or the outflow by its flow conservation. `always_free` says whether
+the flow never gets a bound, so that it needs no row in the reduced LP.
+"""
+@kwdef struct AllocationLPPivot
+    row_block::AllocationLPRowBlock.T
+    row_key::AllocationLPKey
+    link::Tuple{NodeID, NodeID}
+    always_free::Bool
+end
+
+"""
+The reduced allocation LP that HiGHS solves, and how it follows from the full LP. The full LP
+(`AllocationModel.lp`) stays the source of truth: its values are set per allocation timestep, the
+hand-over between the stages fixes its bounds, and the results are read from it.
+
+The flow of a link that an equality row defines is eliminated with that row, see `AllocationLPPivot`.
+In terms of the columns z of the reduced LP, an eliminated column is x_e = P_e z + x0_e. Its
+`group` is the set of columns that are equal up to sign by flow conservation:
+
+- a group with a kept column merges into that column, whose bounds are the intersection of those
+  of the group;
+- a group defined by a linearized flow-level relation is substituted, and has a ranged row
+  `l ≤ P_e z ≤ u` in the reduced LP only if one of its columns can get a bound.
+
+The pattern of the reduced LP is fixed when it is set up, like that of the full LP. Before every
+solve its values are computed from the full LP by the plans below, see `reduce_allocation_lp!`, and
+afterwards its solution is expanded to the full LP, see `expand_allocation_lp_solution!`.
+"""
+@kwdef struct AllocationLPReduction
+    # Whether HiGHS solves the reduced LP, otherwise the full LP
+    enabled::Base.RefValue{Bool} = Ref(true)
+    # The full column of each reduced column, and the reduced column of each full column or 0
+    kept_columns::Vector{Int} = []
+    reduced_column::Vector{Int} = []
+    # The full row of each reduced row that isn't a ranged row, and the reduced row of each full row
+    # or 0
+    kept_rows::Vector{Int} = []
+    reduced_row::Vector{Int} = []
+    # The eliminated columns, in an order in which each only depends on those before it, and the
+    # slot in `nonzeros(A)` of the coefficient of each in its defining row
+    eliminated::Vector{Int} = []
+    defining_row::Vector{Int} = []
+    pivot_slot::Vector{Int} = []
+    # Per eliminated column, the range of its entries of P in `p_column` and `p_value`
+    p_start::Vector{Int} = [1]
+    p_column::Vector{Int} = []
+    p_value::Vector{Float64} = []
+    # The plan of P: per entry, the range of its terms. A term is the slot of a coefficient of the
+    # defining row and the entry of P of the column of that coefficient, or 0 for a kept column.
+    p_term_start::Vector{Int} = [1]
+    p_term_slot::Vector{Int} = []
+    p_term_source::Vector{Int} = []
+    # x0 per eliminated column, with its plan: the slots of the defining row and the indices of the
+    # eliminated columns of these coefficients
+    x0::Vector{Float64} = []
+    x0_term_start::Vector{Int} = [1]
+    x0_term_slot::Vector{Int} = []
+    x0_term_source::Vector{Int} = []
+    # Per reduced column, its group: the full columns with their signs, the kept column first
+    column_group_start::Vector{Int} = [1]
+    column_group::Vector{Int} = []
+    column_group_sign::Vector{Float64} = []
+    # Per ranged row, the index in `eliminated` of the column that it gives, and its group
+    ranged_source::Vector{Int} = []
+    ranged_group_start::Vector{Int} = [1]
+    ranged_group::Vector{Int} = []
+    ranged_group_sign::Vector{Float64} = []
+    # The eliminated columns which are in no ranged row and no merged group, which must stay free
+    free_columns::Vector{Int} = []
+    # The flow conservation rows that were eliminated, of which the right hand side must stay 0
+    conservation_rows::Vector{Int} = []
+    # The matrix of the reduced LP, and the 0-based arrays for HiGHS
+    A::SparseMatrixCSC{Float64, HiGHS.HighsInt} = spzeros(Float64, HiGHS.HighsInt, 0, 0)
+    a_start0::Vector{HiGHS.HighsInt} = []
+    a_index0::Vector{HiGHS.HighsInt} = []
+    # The plan of the reduced matrix: per slot, the slot in the full matrix with the same entry or
+    # 0, and the range of its terms. A term is the slot of a coefficient in the full matrix, or 0
+    # for 1, times an entry of P.
+    a_direct::Vector{Int} = []
+    a_term_start::Vector{Int} = [1]
+    a_term_slot::Vector{Int} = []
+    a_term_p::Vector{Int} = []
+    # The plan of the bounds of the kept rows: per kept row, the slots of its coefficients of the
+    # eliminated columns and their indices in `eliminated`
+    r_term_start::Vector{Int} = [1]
+    r_term_slot::Vector{Int} = []
+    r_term_source::Vector{Int} = []
+    # The values of the reduced LP, with the costs as HiGHS gets them
+    col_cost::Vector{Float64} = []
+    col_lower::Vector{Float64} = []
+    col_upper::Vector{Float64} = []
+    row_lower::Vector{Float64} = []
+    row_upper::Vector{Float64} = []
+    cost_offset::Base.RefValue{Float64} = Ref(0.0)
+    # The solution of the reduced LP
+    col_value::Vector{Float64} = zeros(length(col_cost))
+    col_dual::Vector{Float64} = zeros(length(col_cost))
+    row_value::Vector{Float64} = zeros(length(row_lower))
+    row_dual::Vector{Float64} = zeros(length(row_lower))
+end
+
+"""
 Counters of the solves of an allocation LP over the simulation, to compare solver settings, see
 `optimize_allocation_lp!`. A fallback is counted per stage and per step of the
 fallback chain that the stage needed. The differences between two records are written to
@@ -574,11 +678,16 @@ change after assembly.
         row_lower = allocation_lp_static_row_lower(row_axes),
         row_upper = allocation_lp_static_row_upper(row_axes),
     )
-    # The costs times `cost_scale`, as HiGHS gets them, see `pass_allocation_lp!`
+    # The costs times `cost_scale`, as HiGHS gets them without the reduction, see `pass_allocation_lp!`
     scaled_col_cost::AllocationLPColumnVector{Float64} = zero(lp.col_cost)
     # The 0-based start of each column in `nonzeros(A)` and row index of each entry, for HiGHS
     a_start0::Vector{HiGHS.HighsInt} = lp.A.colptr[1:(end - 1)] .- HiGHS.HighsInt(1)
     a_index0::Vector{HiGHS.HighsInt} = rowvals(lp.A) .- HiGHS.HighsInt(1)
+    # The rows that define a flow which the reduced LP leaves out, and the reduced LP that HiGHS
+    # solves, see `AllocationLPReduction`
+    pivots::Vector{AllocationLPPivot} = AllocationLPPivot[]
+    reduction::AllocationLPReduction =
+        allocation_lp_reduction(lp.A, column_axes, row_axes, column_position, row_position, pivots)
     # Per column, the demand in flow units of the column of its first error, see
     # `AllocationLPCostSource`
     flow_unit_demand::AllocationLPColumnVector{Float64} = allocation_lp_vector(column_axes, 0.0)
