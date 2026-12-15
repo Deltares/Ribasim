@@ -11,27 +11,8 @@ function water_balance!(
         storage_downlink = p.p_independent.storage_downlink,
         compound_variables = p.p_independent.continuous_control.continuous_control_compound_variables,
     )::Nothing
-    (; p_independent) = p
-
-    # Check whether t is different from the last water_balance! call
-    check_new_t!(p, t)
-
-    # Compute cumulative boundary flows up to the current t
-    formulate_cumulative_boundary_flow!(p_independent.flow_boundary, p, t)
-    set_current_boundary_flow_rate!(p_independent.flow_boundary, p, t)
-
-    # Compute and cache Basin level, area, low_storage_factor
-    set_current_basin_properties!(u.flow, p, t)
-
+    set_state_dependent_parameters!(u, p, t; storage, storage_uplink, storage_downlink)
     du .= 0.0
-
-    # Copy the storage into uplink and downlink storages per flow
-    set_uplink_downlink_storage!(
-        storage_uplink,
-        storage_downlink,
-        storage,
-        p_independent
-    )
 
     # The flows that are not controlled by PidControl or ContinuousControl only depend on the
     # storages. The controlled flows can depend on other flows: the derivative term of PidControl
@@ -45,6 +26,41 @@ function water_balance!(
 
     # Formulate the UserDemand flows in the Junction subgraphs
     formulate_junction_flow!(du.flow, p, t)
+    return nothing
+end
+
+"""
+The part of `water_balance!` before the flows: renew the time dependent cache at a new `t`,
+and compute the boundary flows, the Basin properties and the up- and downlink storages for
+the state `u`.
+"""
+function set_state_dependent_parameters!(
+        u::RibasimStateCVector,
+        p::Parameters,
+        t::Number;
+        storage = p.current_basin_properties.current_storage,
+        storage_uplink = p.p_independent.storage_uplink,
+        storage_downlink = p.p_independent.storage_downlink,
+    )::Nothing
+    (; p_independent) = p
+
+    # Check whether t is different from the last water_balance! call
+    check_new_t!(p, t)
+
+    # Compute cumulative boundary flows up to the current t
+    formulate_cumulative_boundary_flow!(p_independent.flow_boundary, p, t)
+    set_current_boundary_flow_rate!(p_independent.flow_boundary, p, t)
+
+    # Compute and cache Basin level, area, low_storage_factor
+    set_current_basin_properties!(u.flow, p, t)
+
+    # Copy the storage into uplink and downlink storages per flow
+    set_uplink_downlink_storage!(
+        storage_uplink,
+        storage_downlink,
+        storage,
+        p_independent
+    )
     return nothing
 end
 
