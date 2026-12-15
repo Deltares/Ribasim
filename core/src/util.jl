@@ -1030,6 +1030,7 @@ function get_timeseries_tstops(
         tabulated_rating_curve.current_interpolation_index,
     )
     get_timeseries_tstops!(tstops, t_end, user_demand.return_factor)
+    get_timeseries_tstops!(tstops, t_end, user_demand.max_flow_rate)
     for row in user_demand.demand_interpolation
         get_timeseries_tstops!(tstops, t_end, row)
     end
@@ -1488,6 +1489,32 @@ function get_effective_user_demand(p_independent::ParametersIndependent, node_id
         )
     end
     return q_total_demand
+end
+
+"The max_flow_rate of a UserDemand in the timestep that ends at `t`, see `interpolation_time`."
+function get_max_flow_rate(user_demand::UserDemand, node_idx::Int, p::Parameters, t::Number)::Float64
+    itp = user_demand.max_flow_rate[node_idx]
+    return itp(interpolation_time(itp, p, t))
+end
+
+"""
+The factor that scales the abstraction of a UserDemand down to its max_flow_rate. The abstraction
+before scaling is the allocated flow rate per inflow link, or else `equal_split` per link.
+"""
+function user_demand_capacity_factor(
+        user_demand::UserDemand,
+        node_idx::Int,
+        equal_split::Float64,
+        p::Parameters,
+        t::Number,
+    )::Float64
+    max_flow_rate = get_max_flow_rate(user_demand, node_idx, p, t)
+    q_total = sum(
+        q -> isinf(q) ? equal_split : q,
+        user_demand.inflow_link_allocated[node_idx];
+        init = 0.0,
+    )
+    return q_total > max_flow_rate ? max_flow_rate / q_total : 1.0
 end
 
 "Copy the profile interpolations of all Basins into `basin.profiles`"

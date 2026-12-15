@@ -16,6 +16,9 @@ The `min_level` is optional: if it is empty, there is no minimum level, and only
 It must not be below the bottom of a Basin that the UserDemand abstracts from.
 It is not used for abstraction from a [Junction](/reference/node/junction.qmd).
 
+The optional `max_flow_rate` is the capacity of the intake of the UserDemand, which caps its total abstraction.
+If it is empty, there is no limit.
+
 UserDemands need an outgoing flow link along which they can send their return flow, this can also be to the same Basin from which it extracts water.
 The amount of return flow is always a fraction of the inflow into the UserDemand.
 The difference is consumed by the UserDemand.
@@ -43,6 +46,7 @@ include("../../../utils/gen_docs_table.jl")
 const USER_DEMAND_RESTRICTIONS = Dict(
     :demand => "non-negative",
     :return_factor => "between [0 - 1]",
+    :max_flow_rate => "non-negative",
     :demand_priority => "positive",
 )
 table_from_schema(Ribasim.Schema.UserDemand.Static; restrictions = USER_DEMAND_RESTRICTIONS)
@@ -52,7 +56,7 @@ table_from_schema(Ribasim.Schema.UserDemand.Static; restrictions = USER_DEMAND_R
 
 This table is the transient form of the `UserDemand` table.
 The only difference is that a time column is added.
-With this the demand and return factor can be updated over time. In between the given times the
+With this the demand, return factor and max flow rate can be updated over time. In between the given times the
 values are block interpolated (forward fill), and outside the demand is constant given by the
 nearest time value. The allocation algorithm evaluates the interpolation at the start of the allocation time step.
 The `demand_priority` is not allowed to change over time.
@@ -85,7 +89,7 @@ table_from_schema(
 UserDemand receive an allocated flow rate $F^p$ per demand priority $p=1,2,\ldots, p_{\max}$, which is either determined by [allocation optimization](/concept/allocation.qmd) or simply equal to the demand at time $t$; $F^p = d^p(t)$.
 The actual (supplied) abstraction rate of a UserDemand is given by
 $$
-    Q_\text{in} = \phi_\text{storage}\phi_\text{level}\sum_{p=1}^{p_{\max}} \min\left(F^p, d^p(t)\right).
+    Q_\text{in} = \phi_\text{storage}\phi_\text{level}\min\left(\sum_{p=1}^{p_{\max}} \min\left(F^p, d^p(t)\right), Q_\max(t)\right).
 $$
 
 From left to right:
@@ -94,6 +98,7 @@ From left to right:
 - $\phi_\text{level}$ smoothly reduces the abstraction as the source Basin level goes from `min_level` + `level_difference_threshold` to `min_level`. Without a `min_level` it is 1.
 - The last term is the sum of the allocations over the priorities.
   If the current demand happens to be lower than the allocation at some demand priority, the demand is taken instead.
+  This sum is capped at the `max_flow_rate` $Q_\max(t)$, which is $\infty$ if it is empty.
 
 For `depth_threshold`, `level_difference_threshold` see [Solver settings](/reference/usage.qmd#sec-solver-settings).
 
@@ -107,14 +112,17 @@ Note that this means that the UserDemand has a consumption rate of $(1-r)Q_\text
 
 # Behavior in allocation
 
-Without allocation, a UserDemand tries to abstract its full demand, summed over all demand priorities.
+Without allocation, a UserDemand tries to abstract its full demand, summed over all demand priorities, up to its `max_flow_rate`.
 
 With [allocation](/concept/allocation.qmd), a UserDemand gets an allocated flow rate for each demand priority, and abstracts at most this allocated flow rate until the next intervention time, set by `intervention_interval` in the [allocation settings](/reference/usage.qmd#sec-allocation-settings).
 Demands with an earlier `demand_priority` are met first.
+This also holds for the capacity of the UserDemand: the demands fill its `max_flow_rate` in the order of their `demand_priority`, and what does not fit is a shortage.
+Allocation uses the smallest `max_flow_rate` over the allocation timestep.
 When there is not enough water for all demands with the same priority, each demand gets the same share of what it asked for.
 The water can come from the Basins or Junction the UserDemand abstracts from, and from further upstream.
 When a UserDemand abstracts from several Basins, allocation decides how much is taken from each.
 The return flow can be used again by demands downstream.
 
 The demand, allocated and realized flow rates of each UserDemand are in [`allocation.nc`](/reference/usage.qmd#sec-results).
+The allocated and realized flow rates are at most the `max_flow_rate`, while the demand is the full demand.
 The realized flow rate can be lower than the allocated flow rate, for instance when the Basin it abstracts from is almost empty or reaches `min_level`, or because less water arrives than allocation predicted.

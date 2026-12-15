@@ -421,6 +421,7 @@ class UserDemandStaticSchema(_BaseSchema):
     demand: float = pa.Field(nullable=True)
     return_factor: float = pa.Field(nullable=False)
     min_level: float = pa.Field(nullable=True)
+    max_flow_rate: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)
 
 
@@ -432,4 +433,5 @@ class UserDemandTimeSchema(_BaseSchema):
     demand: float = pa.Field(nullable=False)
     return_factor: float = pa.Field(nullable=False)
     min_level: float = pa.Field(nullable=True)
+    max_flow_rate: float = pa.Field(nullable=True)
     demand_priority: pd.Int32Dtype = pa.Field(nullable=True)

@@ -1395,6 +1395,7 @@ allocated: water flux currently allocated to UserDemand per demand priority (nod
 return_factor: the factor in [0,1] of how much of the abstracted water is given back to the system
 min_level: The level of the source Basin below which the UserDemand does not abstract,
     -Inf if the input leaves it empty (not applied to inflow from Junction nodes, which have no level)
+max_flow_rate: The capacity of the intake, which caps the total abstraction, Inf if the input leaves it empty
 cumulative_inflow: The summed inflow since the start of the simulation
 concentration_itp: per UserDemand per substance the timeseries interpolation of the concentration
     that it adds to its return flow
@@ -1420,6 +1421,8 @@ return_mass: The mass per substance in the return flow in the last timestep (sub
     return_factor::Vector{ScalarConstantInterpolation} =
         Vector{ScalarConstantInterpolation}(undef, length(node_id))
     min_level::Vector{Float64} = zeros(length(node_id))
+    max_flow_rate::Vector{ScalarConstantInterpolation} =
+        Vector{ScalarConstantInterpolation}(undef, length(node_id))
     cumulative_inflow::Vector{Float64} = zeros(length(node_id))
     concentration_itp::Vector{Vector{ScalarConstantInterpolation}}
     in_routed_subgraph::Vector{Bool} = fill(false, length(node_id))

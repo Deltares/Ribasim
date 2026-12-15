@@ -671,9 +671,9 @@ end
     user_demand = sorted_table!(
         StructVector(
             [
-                Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, Int32(1)),
-                Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, Int32(1)),
-                Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, Int32(2)),
+                Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, missing, Int32(1)),
+                Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, missing, Int32(1)),
+                Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, missing, Int32(2)),
             ]
         ),
     )
@@ -789,12 +789,12 @@ end
 
     static = StructVector(
         [
-            Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, Int32(1)),
-            Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, Int32(2)),
-            Schema.UserDemand.Static(2, 1.0, 0.5, 0.0, Int32(1)),
-            Schema.UserDemand.Static(2, 2.0, 0.6, 0.0, Int32(2)),
-            Schema.UserDemand.Static(3, 1.0, 0.5, 0.0, Int32(1)),
-            Schema.UserDemand.Static(3, 2.0, 0.5, 1.0, Int32(2)),
+            Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(1, 2.0, 0.5, 0.0, missing, Int32(2)),
+            Schema.UserDemand.Static(2, 1.0, 0.5, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(2, 2.0, 0.6, 0.0, missing, Int32(2)),
+            Schema.UserDemand.Static(3, 1.0, 0.5, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(3, 2.0, 0.5, 1.0, missing, Int32(2)),
         ]
     )
     logger = TestLogger()
@@ -803,26 +803,26 @@ end
     end
     @test length(logger.logs) == 2
     @test logger.logs[1].message ==
-        "The return_factor and min_level of UserDemand #2 must be the same for all demand priorities."
+        "The return_factor, min_level and max_flow_rate of UserDemand #2 must be the same for all demand priorities."
     @test logger.logs[2].message ==
-        "The return_factor and min_level of UserDemand #3 must be the same for all demand priorities."
+        "The return_factor, min_level and max_flow_rate of UserDemand #3 must be the same for all demand priorities."
 
     # Values can change over time, as long as they are the same per time
     t1, t2 = DateTime(2020), DateTime(2021)
     time = StructVector(
         [
-            Schema.UserDemand.Time(1, t1, 1.0, 0.5, 0.0, Int32(1)),
-            Schema.UserDemand.Time(1, t2, 1.0, 0.6, 0.0, Int32(1)),
-            Schema.UserDemand.Time(1, t1, 2.0, 0.5, 0.0, Int32(2)),
-            Schema.UserDemand.Time(1, t2, 2.0, 0.6, 0.0, Int32(2)),
+            Schema.UserDemand.Time(1, t1, 1.0, 0.5, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Time(1, t2, 1.0, 0.6, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Time(1, t1, 2.0, 0.5, 0.0, missing, Int32(2)),
+            Schema.UserDemand.Time(1, t2, 2.0, 0.6, 0.0, missing, Int32(2)),
         ]
     )
     @test valid_user_demand_parameters(time)
 
     time = StructVector(
         [
-            Schema.UserDemand.Time(1, t1, 1.0, 0.5, 0.0, Int32(1)),
-            Schema.UserDemand.Time(1, t1, 2.0, 0.6, 0.0, Int32(2)),
+            Schema.UserDemand.Time(1, t1, 1.0, 0.5, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Time(1, t1, 2.0, 0.6, 0.0, missing, Int32(2)),
         ]
     )
     logger = TestLogger()
@@ -830,15 +830,15 @@ end
         @test !valid_user_demand_parameters(time)
     end
     @test only(logger.logs).message ==
-        "The return_factor and min_level of UserDemand #1 must be the same for all demand priorities."
+        "The return_factor, min_level and max_flow_rate of UserDemand #1 must be the same for all demand priorities."
 
     # A UserDemand cannot return more than it abstracts
     static = StructVector(
         [
-            Schema.UserDemand.Static(1, 1.0, 0.0, 0.0, Int32(1)),
-            Schema.UserDemand.Static(2, 1.0, 1.0, 0.0, Int32(1)),
-            Schema.UserDemand.Static(3, 1.0, 1.2, 0.0, Int32(1)),
-            Schema.UserDemand.Static(4, 1.0, -0.1, 0.0, Int32(1)),
+            Schema.UserDemand.Static(1, 1.0, 0.0, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(2, 1.0, 1.0, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(3, 1.0, 1.2, 0.0, missing, Int32(1)),
+            Schema.UserDemand.Static(4, 1.0, -0.1, 0.0, missing, Int32(1)),
         ]
     )
     logger = TestLogger()
@@ -850,6 +850,25 @@ end
         "The return_factor of UserDemand #3 must be between 0 and 1, got 1.2."
     @test logger.logs[2].message ==
         "The return_factor of UserDemand #4 must be between 0 and 1, got -0.1."
+
+    # The max_flow_rate is not negative, and the same for all demand priorities
+    static = StructVector(
+        [
+            Schema.UserDemand.Static(1, 1.0, 0.5, 0.0, 0.0, Int32(1)),
+            Schema.UserDemand.Static(2, 1.0, 0.5, 0.0, -1.0, Int32(1)),
+            Schema.UserDemand.Static(3, 1.0, 0.5, 0.0, 1.0, Int32(1)),
+            Schema.UserDemand.Static(3, 1.0, 0.5, 0.0, missing, Int32(2)),
+        ]
+    )
+    logger = TestLogger()
+    with_logger(logger) do
+        @test !valid_user_demand_parameters(static)
+    end
+    @test length(logger.logs) == 2
+    @test logger.logs[1].message ==
+        "The max_flow_rate of UserDemand #2 must not be negative, got -1.0."
+    @test logger.logs[2].message ==
+        "The return_factor, min_level and max_flow_rate of UserDemand #3 must be the same for all demand priorities."
 end
 
 @testitem "UserDemand without min_level" begin

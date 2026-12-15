@@ -264,6 +264,61 @@ end
     @test all(df.supplied .> 0.01)
 end
 
+@testitem "UserDemand max_flow_rate" setup = [ModelEdit] begin
+    using DataFrames: DataFrame
+    using Dates: DateTime
+    using .ModelEdit: edited_model
+
+    toml_path = normpath(
+        @__DIR__, "../../generated_testmodels/user_demand_max_flow_rate/ribasim.toml"
+    )
+    @test ispath(toml_path)
+    model = Ribasim.run(toml_path)
+    @test success(model)
+
+    # Both UserDemands have a demand of 1 m³/s at priorities 1 and 2 and a max_flow_rate of
+    # 1.5 m³/s, so priority 1 is met and priority 2 gets the remaining 0.5 m³/s. The
+    # max_flow_rate of UserDemand #3 drops to 0.5 m³/s on 2020-01-06, which allocation
+    # already applies to the allocation timestep that ends there, as for a Pump.
+    df = DataFrame(Ribasim.allocation_data(model))
+    filter!(:node_type => ==("UserDemand"), df)
+    capacity = @. ifelse(df.node_id == 3 && df.time >= DateTime(2020, 1, 5), 0.5, 1.5)
+    @test all(==(1.0), df.demand)
+    @test df.allocated ≈
+        @. ifelse(df.demand_priority == 1, min(capacity, 1.0), max(capacity - 1.0, 0.0))
+    @test df.supplied ≈ capacity
+
+    flow = DataFrame(Ribasim.flow_data(model))
+    filter!(:from_node_id => ==(1), flow)
+    @test flow.flow_rate ≈
+        @. ifelse(flow.to_node_id == 3 && flow.time >= DateTime(2020, 1, 5), 0.5, 1.5)
+
+    # Without allocation the physical layer caps the abstraction at the max_flow_rate
+    model = Ribasim.run(Ribasim.Config(toml_path; experimental_allocation = false))
+    @test success(model)
+    flow = DataFrame(Ribasim.flow_data(model))
+    filter!(:from_node_id => ==(1), flow)
+    @test flow.flow_rate ≈
+        @. ifelse(flow.to_node_id == 3 && flow.time >= DateTime(2020, 1, 6), 0.5, 1.5)
+
+    # A model without the max_flow_rate column has no limit, which gives the same results as
+    # a max_flow_rate that is never reached
+    function results(statements...)
+        model = Ribasim.run(edited_model("user_demand_max_flow_rate", statements...))
+        @test success(model)
+        return DataFrame(Ribasim.allocation_data(model)), DataFrame(Ribasim.flow_data(model))
+    end
+    tables = ("static", "time")
+    allocation_without, flow_without =
+        results(("ALTER TABLE \"UserDemand / $table\" DROP COLUMN max_flow_rate" for table in tables)...)
+    allocation_large, flow_large =
+        results(("UPDATE \"UserDemand / $table\" SET max_flow_rate = 3.0" for table in tables)...)
+    @test isequal(allocation_without, allocation_large)
+    @test isequal(flow_without, flow_large)
+    filter!(:node_type => ==("UserDemand"), allocation_without)
+    @test allocation_without.allocated ≈ allocation_without.demand
+end
+
 @testitem "Secondary network demand per demand priority" setup = [ModelEdit] begin
     import BasicModelInterface as BMI
     using .ModelEdit: edited_model

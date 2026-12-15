@@ -304,16 +304,19 @@ function valid_unique_rows(table::StructVector{T})::Bool where {T <: Table}
 end
 
 """
-Check that the return_factor of each UserDemand node is between 0 and 1, and that its
-return_factor and min_level are the same for all its demand priorities (at the same time),
-since they cannot differ per demand priority.
+Check that the return_factor of each UserDemand node is between 0 and 1, that its max_flow_rate
+is not negative, and that its return_factor, min_level and max_flow_rate are the same for all
+its demand priorities (at the same time), since they cannot differ per demand priority.
 """
 function valid_user_demand_parameters(
         table::StructVector{T},
     )::Bool where {T <: Union{Schema.UserDemand.Static, Schema.UserDemand.Time}}
     errors = false
     for node_group in IterTools.groupby(row -> row.node_id, table)
-        parameters = Dict{Union{Nothing, DateTime}, Tuple{Float64, Union{Float64, Missing}}}()
+        parameters = Dict{
+            Union{Nothing, DateTime},
+            Tuple{Float64, Union{Float64, Missing}, Union{Float64, Missing}},
+        }()
         for row in node_group
             time = T <: Schema.UserDemand.Time ? row.time : nothing
             if !(0 <= row.return_factor <= 1)
@@ -321,9 +324,14 @@ function valid_user_demand_parameters(
                 errors = true
                 break
             end
-            row_parameters = (row.return_factor, row.min_level)
+            if !(coalesce(row.max_flow_rate, Inf) >= 0)
+                @error "The max_flow_rate of UserDemand #$(row.node_id) must not be negative, got $(row.max_flow_rate)."
+                errors = true
+                break
+            end
+            row_parameters = (row.return_factor, row.min_level, row.max_flow_rate)
             if !isequal(get!(parameters, time, row_parameters), row_parameters)
-                @error "The return_factor and min_level of UserDemand #$(row.node_id) must be the same for all demand priorities."
+                @error "The return_factor, min_level and max_flow_rate of UserDemand #$(row.node_id) must be the same for all demand priorities."
                 errors = true
                 break
             end

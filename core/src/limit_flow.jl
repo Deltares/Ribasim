@@ -95,11 +95,12 @@ function limit_flow!(integrator, flow, flow_prev, t, user_demand::UserDemand)
             )
         end
         equal_split = n_links == 0 ? 0.0 : allocated_total / n_links
+        f_capacity = user_demand_capacity_factor(user_demand, node_idx, equal_split, p, t)
         inflow_volume = 0.0
 
         for (k, link_meta) in enumerate(inflow_links)
             inflow_idx = link_offset + k
-            q_k_max = isinf(link_alloc[k]) ? equal_split : link_alloc[k]
+            q_k_max = (isinf(link_alloc[k]) ? equal_split : link_alloc[k]) * f_capacity
             src_id = link_meta.link[1]
             min_flow_rate, max_flow_rate = if demand_from_timeseries
                 0.0, Inf

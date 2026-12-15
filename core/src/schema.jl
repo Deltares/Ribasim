@@ -392,6 +392,7 @@ module Schema
             demand::Union{Missing, Float64} = 0.0
             return_factor::Float64
             min_level::Union{Float64, Missing} = -Inf
+            max_flow_rate::Union{Missing, Float64} = Inf
             demand_priority::Union{Missing, Int32} = 1
         end
 
@@ -401,6 +402,7 @@ module Schema
             demand::Float64
             return_factor::Float64
             min_level::Union{Float64, Missing} = -Inf
+            max_flow_rate::Union{Missing, Float64} = Inf
             demand_priority::Union{Missing, Int32} = 1
         end
 
