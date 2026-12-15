@@ -196,7 +196,7 @@ Each part of the formulation below is followed by where it is in the LP: its blo
 
 ## Decision Variables
 
-All variables are in physical units: flows in m³/s and storages in m³. HiGHS solves a scaled copy of the LP, see [Scaling for Numerical Stability](#scaling-for-numerical-stability).
+All variables are in physical units: flows in m³/s and storages in m³. HiGHS scales the LP itself, see [Scaling for Numerical Stability](#scaling-for-numerical-stability).
 
 ### Flow Variables
 
@@ -369,7 +369,7 @@ $$\min \sum_{b; p\in P^\min_b} E^p_{b, \text{lower}} + \sum_{b; p\in P^\max_b} E
 
 - The first stage of `add_allocation_lp_flow_demand_stages!`, with the cost source `normalized_demand`, and the first stage of `add_allocation_lp_level_demand_stages!`, with a static cost of 1 per error
 - Error variables are weighted by their relative demand. This is equivalent to minimizing the total absolute unmet demand because the objective is the original demand-weighted error multiplied by the positive constant $1 / \sum_{v \in V_p} d_v^p$
-- The normalization is applied after all demands for a priority have been set, including demands collected from secondary networks, see [Demands](#demands). It keeps each first objective and its reduced costs numerically well scaled when the flow scale is much larger than the active demands
+- The normalization is applied after all demands for a priority have been set, including demands collected from secondary networks, see [Demands](#demands). It keeps each first objective and its reduced costs numerically well scaled when the total flow is much larger than the active demands
 
 ### Secondary Objective: Minimize Fairness Error
 
@@ -646,7 +646,7 @@ For a node with a FlowDemand, `set_allocation_lp_demands!` derives the bounds of
 print_source(Ribasim.update_allocation!)
 ```
 
-The computation of an allocation timestep is in `optimize_allocation!`, which doesn't allocate memory on the heap; a test checks this. It refreshes the [scaling factors](#scaling-for-numerical-stability) and the linearized flows, and optimizes the LPs of all subnetworks:
+The computation of an allocation timestep is in `optimize_allocation!`, which doesn't allocate memory on the heap; a test checks this. It refreshes the values of the LPs, including the [cost factors](#scaling-for-numerical-stability), and the linearized flows, and optimizes the LPs of all subnetworks:
 
 ```{julia}
 #| echo: false
@@ -725,7 +725,7 @@ print_source(Ribasim.solve_allocation_lp!)
 
 HiGHS only uses presolve when there is no basis. For large subnetworks presolve removes nearly all rows, because most flows follow from linearized flow-level relations. Reusing the basis of the previous solve needs fewer iterations and has a lower median solve time, but on large subnetworks some solves take much longer and more of them end in status `Unknown`, so we prefer the more robust solve from scratch.
 
-A solve from scratch can also end in status `Unknown`, when its solution just violates the feasibility tolerance after unscaling. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn't reach the optimum is retried in `optimize_allocation_lp!`, in this order:
+A solve from scratch can also end in status `Unknown`, when its solution just violates the feasibility tolerance after HiGHS unscales it. Presolve can also report a feasible problem as infeasible, when a row has a coefficient that is small compared to the feasibility tolerance, like the linearized flow of a rating curve that is just dry. A solve that doesn't reach the optimum is retried in `optimize_allocation_lp!`, in this order:
 
 1. with the stages constrained instead of fixed, if anything was fixed;
 2. with slightly relaxed constraints on the previous stages, if there are any;
@@ -744,29 +744,21 @@ print_source(:AllocationLPHighs)
 
 # Scaling for Numerical Stability
 
-The LP is set up in physical units. HiGHS solves a copy of it that is scaled per column, per row and per stage, see `scale_allocation_lp!`. The factors are set per allocation timestep:
+The LP is set up and solved in physical units: flows in m³/s and storages in m³. HiGHS scales the columns and rows itself, with max value scaling (`simplex_scale_strategy` 4, see `AllocationLPHighs`), and presolve removes most rows of a large subnetwork. Scaling the LP ourselves, per subnetwork or per column, gave more fallbacks and longer solves on large models than leaving it to HiGHS.
+
+Only the costs are scaled, per stage: HiGHS compares the reduced costs with an absolute tolerance, and the costs of the stages differ by orders of magnitude, like the normalized demands of a priority against the cost of 1 per level error. HiGHS gets the costs of a stage multiplied by a power of two that makes the largest about 1, and the duals and the objective value are divided by it again, see `pass_allocation_lp!`:
 
 ```{julia}
 #| echo: false
 #| output: asis
-print_source(Ribasim.set_allocation_lp_scaling!)
+print_source(Ribasim.set_allocation_lp_stage_cost_scales!)
 ```
-
-```{julia}
-#| echo: false
-#| output: asis
-print_source(Ribasim.allocation_lp_subnetwork_scales)
-```
-
-A subnetwork without a Basin is scaled by its flows instead: `typical_boundary_flow` gives the order of magnitude (power of 10) of the geometric mean of the nonzero FlowBoundary flow rates and UserDemand and FlowDemand demands in the subnetwork. Unlike the arithmetic mean, the geometric mean is not dominated by a single large value, like a demand that is much larger than the available flow. As in the optimization, the FlowBoundary flow rates are read at the intervention time `t_known`, so that a future change of a boundary flow doesn't change the scaling.
 
 **Key concepts:**
 
-- Columns and rows in storage units are scaled by the storage scale, those in flow units by the flow scale, see `ALLOCATION_LP_FLOW_COLUMNS` and the other blocks by unit
-- The storage scale is updated for each allocation solve from the current mean storage and the mean half maximum storage
-- The flow scale equals the storage scale divided by `Δt`, so that a typical flow over an allocation timestep amounts to a typical storage change
-- Per-priority flow-demand objectives are normalized independently, because a global flow scale can still make a small active demand numerically insignificant
-- The factors are powers of two, so scaling and unscaling the solution are exact
+- Since the LP isn't scaled per column, the feasibility tolerance is absolute: $10^{-7}$ m³/s for a flow and $10^{-7}$ m³ for a storage
+- Per-priority flow-demand objectives are normalized independently, so that a small active demand isn't numerically insignificant next to large ones
+- The cost factors are powers of two, so multiplying by them is exact
 
 # Data Structures and Indexing
 
@@ -812,14 +804,13 @@ The allocation of one subnetwork: its nodes, its state between allocation timest
 print_source(:AllocationModel)
 ```
 
-The LP itself is grouped in sub-structs: its values, which an `AllocationModel` has twice, in physical units (`lp`) and scaled as HiGHS solves them (`scaled_lp`); the solution of the latest solve; the scaling; and the hand-over between the stages of the lexicographic optimization.
+The LP itself is grouped in sub-structs: its values (`lp`), in physical units; the solution of the latest solve; and the hand-over between the stages of the lexicographic optimization.
 
 ```{julia}
 #| echo: false
 #| output: asis
 print_source(:AllocationLPValues)
 print_source(:AllocationLPSolution)
-print_source(:AllocationLPScaling)
 print_source(:AllocationLPHandOver)
 ```
 
@@ -1016,7 +1007,7 @@ The LP and all buffers are allocated when the model is initialized, so an alloca
 
 **Tips for performance:**
 
-- Use scaling to keep values O(1)
+- Keep the magnitudes of flows and storages within a few orders of each other, since the LP is solved in physical units
 - Minimize number of priorities (each adds objectives)
 - Simplify network topology where possible
 
@@ -1075,5 +1066,5 @@ This technical reference provides the link between mathematical formulation and 
 3. **Linearization**: Nonlinear physical relationships approximated for the LP
 4. **Lexicographic optimization**: objectives in order, each handed over to the next by fixing columns and rows at their bounds
 5. **Hierarchical networks**: Primary-secondary network structure with demand collection
-6. **Scaling**: Numerical conditioning for solver stability
+6. **Scaling**: HiGHS scales the LP, and the costs are scaled per stage
 7. **Diagnostics**: the IIS and the scaling of a failed LP, written to the results

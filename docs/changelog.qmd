@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - Allocation: Set up the optimization problem of each subnetwork once at the start of a simulation, and solve it directly with HiGHS instead of through JuMP. An infeasible problem is now explained by the constraints and bounds that contradict each other, each with its violation, in the main log and in `results/allocation_analysis_infeasibility.log`. [#3555](https://github.com/Deltares/Ribasim/pull/3555)
 - Allocation: Write the inequalities of the optimization problem as constraints with a bound on one side, instead of as equalities with slack variables. The problem is smaller, and the problem that is written when allocation fails shows them as `>=` and `<=` constraints. [#3564](https://github.com/Deltares/Ribasim/pull/3564)
+- Allocation: Leave the scaling of the optimization problem to HiGHS, which solves large models faster and with fewer retries. [#3572](https://github.com/Deltares/Ribasim/pull/3572)
 
 ### Fixed
 - Allocation: The demand of a secondary network on the primary network at its third or later demand priority, or at a demand priority after one it doesn't have, no longer counts the demand of earlier priorities again. [#3572](https://github.com/Deltares/Ribasim/pull/3572)

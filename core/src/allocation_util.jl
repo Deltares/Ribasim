@@ -82,43 +82,6 @@ function outflow_link_fraction(junction::Junction, link::Tuple{NodeID, NodeID}):
     return junction.fraction[from_id.idx][link_idx]
 end
 
-"""
-The order of magnitude (power of 10) of the geometric mean of the nonzero FlowBoundary flow
-rates and UserDemand and FlowDemand demands in the subnetwork, as a typical flow rate for a
-subnetwork without a Basin. Unlike the arithmetic mean, the geometric mean is not dominated
-by a single large value, like a demand that is much larger than the available flow.
-Like in the optimization, the FlowBoundary flow rates are read at the intervention time
-`t_known` and the demands at the start of the allocation timestep `t`.
-Returns `nothing` if all of these are zero or there are none. `flows` is a buffer for the flows.
-"""
-function typical_boundary_flow(
-        p_independent::ParametersIndependent,
-        node_ids_in_subnetwork::NodeIDsInSubnetwork,
-        flows::Vector{Float64},
-        t::Float64,
-        t_known::Float64,
-    )::Union{Float64, Nothing}
-    (; flow_boundary, user_demand, flow_demand, allocation) = p_independent
-    (; flow_boundary_ids_subnetwork, user_demand_ids_subnetwork, flow_demand_ids_subnetwork) =
-        node_ids_in_subnetwork
-    empty!(flows)
-    for node_id in flow_boundary_ids_subnetwork
-        push!(flows, boundary_flow_rate(flow_boundary, node_id.idx, t_known))
-    end
-    for demand_priority_idx in eachindex(allocation.demand_priorities_all)
-        for node_id in user_demand_ids_subnetwork
-            user_demand.has_demand_priority[node_id.idx, demand_priority_idx] || continue
-            push!(flows, get_demand(user_demand, node_id, demand_priority_idx, t))
-        end
-        for node_id in flow_demand_ids_subnetwork
-            flow_demand.has_demand_priority[node_id.idx, demand_priority_idx] || continue
-            push!(flows, flow_demand.demand_interpolation[node_id.idx][demand_priority_idx](t))
-        end
-    end
-    filter!(q -> isfinite(q) && !iszero(q), flows)
-    return isempty(flows) ? nothing : exp10(round(sum(log10 ∘ abs, flows) / length(flows)))
-end
-
 # Custom iterator to iterate over the demand priorities for which a particular node has a demand
 struct DemandPriorityIterator{V}
     node_id::NodeID

@@ -97,7 +97,7 @@ end
     using Logging: NullLogger, with_logger
 
     models = [
-        # A subnetwork without a Basin, scaled by its boundary flows
+        # A subnetwork without a Basin
         "junction_no_basin_allocation",
         # Secondary networks that report their demands to the primary network
         "medium_primary_secondary_network",

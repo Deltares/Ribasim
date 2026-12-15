@@ -6,8 +6,8 @@ doesn't change, see `AllocationModel`.
 In order, these are the flow bounds, the data of the simulation (`set_allocation_lp_simulation_data!`),
 the demands (`set_allocation_lp_demands!`), the flow bounds of the UserDemands, the normalization of
 the demands in flow units (`normalize_allocation_lp_flow_demand!`), which nodes are controlled by
-allocation (`set_allocation_lp_allocation_control!`), the stage costs, and last the scaling of the
-LP that HiGHS solves (`set_allocation_lp_scaling!`), which follows from all of these. The bounds,
+allocation (`set_allocation_lp_allocation_control!`), and last the stage costs with their factors
+(`set_allocation_lp_stage_cost_scales!`). The bounds,
 coefficients and costs that follow from the demands are derived from the demands directly, not
 read back from the LP. All values are in physical units.
 
@@ -33,7 +33,7 @@ function set_allocation_lp_values!(
     normalize_allocation_lp_flow_demand!(allocation_model)
     set_allocation_lp_allocation_control!(allocation_model, p.p_independent)
     update_allocation_lp_stage_costs!(allocation_model)
-    set_allocation_lp_scaling!(allocation_model, p, t, Δt_allocation, t_known)
+    set_allocation_lp_stage_cost_scales!(allocation_model)
     return nothing
 end
 
@@ -167,6 +167,20 @@ function update_allocation_lp_stage_costs!(allocation_model::AllocationModel)::N
                 iszero(d) ? 0.0 : 1.0
             end
         end
+    end
+    return nothing
+end
+
+"""
+Set the factor of the costs of each stage: the power of two nearest to the inverse of its largest
+cost, so that its largest cost is about 1 and multiplying by it is exact. HiGHS compares the reduced
+costs with an absolute tolerance, and the costs of the stages differ by orders of magnitude.
+"""
+function set_allocation_lp_stage_cost_scales!(allocation_model::AllocationModel)::Nothing
+    (; stages, stage_cost_scale) = allocation_model
+    for (stage_idx, stage) in enumerate(stages)
+        largest_cost = maximum(abs, stage.coefficients; init = 0.0)
+        stage_cost_scale[stage_idx] = iszero(largest_cost) ? 1.0 : exp2(round(-log2(largest_cost)))
     end
     return nothing
 end

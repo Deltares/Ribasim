@@ -245,22 +245,20 @@ end
     @test mean_flow_rate(5, 9) ≈ 0.0 atol = 1.0e-12
 
     # With allocation the boundary flow goes to UserDemand #6, which has the higher
-    # demand priority. Without a Basin, the subnetwork is scaled by its boundary flows.
+    # demand priority. The subnetwork has no Basin.
     toml_path = normpath(
         @__DIR__,
         "../../generated_testmodels/junction_no_basin_allocation/ribasim.toml",
     )
     model = Ribasim.run(toml_path)
     @test success(model)
-    (; scaling) = only(model.integrator.p.p_independent.allocation.allocation_models)
-    @test scaling.subnetwork_flow[] ≈ 1.0e-3
 
     flow_data = Ribasim.flow_data(model) |> DataFrame
     @test mean_flow_rate(1, 2) ≈ 1.0e-3
     @test mean_flow_rate(2, 3) ≈ 0.0 atol = 1.0e-9
     @test mean_flow_rate(5, 6) ≈ 1.0e-3 rtol = 1.0e-6
 
-    # A demand of UserDemand #3 far above the available flow doesn't dominate the scaling
+    # A demand of UserDemand #3 far above the available flow doesn't change that
     model = Ribasim.Model(toml_path)
     model.integrator.p.p_independent.user_demand.demand[1, 2] = 1.0e6
     Ribasim.solve!(model)

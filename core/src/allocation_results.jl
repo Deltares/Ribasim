@@ -87,7 +87,7 @@ end
 
 """
 Whether the value of a column is at its lower and upper bound. The solver can return a value a few
-ulps short of an active bound, in the units of the scaled LP, see `scale_allocation_lp!`.
+ulps short of an active bound.
 """
 function allocation_lp_bounds_hit(
         allocation_model::AllocationModel,
@@ -97,8 +97,7 @@ function allocation_lp_bounds_hit(
     column = allocation_lp_column(allocation_model, block, key)
     lower, upper = allocation_model.lp.col_lower[column], allocation_model.lp.col_upper[column]
     value = allocation_model.solution.col_value[column]
-    unit = allocation_model.scaling.col_scale[column]
-    tol(bound) = 1.0e-9 * max(unit, abs(bound))
+    tol(bound) = 1.0e-9 * max(1.0, abs(bound))
     return isfinite(lower) && value ≤ lower + tol(lower),
         isfinite(upper) && value ≥ upper - tol(upper)
 end
@@ -383,7 +382,7 @@ allocation_lp_name(block, key::AllocationLPKey)::String =
 
 """
 Write the allocation LP to a file, with its current cost and bounds and the names of its columns and
-rows, in physical units, not scaled like HiGHS solves it. The format follows from the extension of
+rows, without the factor of the costs of a stage. The format follows from the extension of
 `path`, see `Highs_writeModel`.
 """
 function write_allocation_lp(allocation_model::AllocationModel, path::String)::Nothing
