@@ -13,8 +13,8 @@ function create_callbacks(
     callbacks = SciMLBase.DECallback[]
 
     # Check for negative storage
-    # As the first callback that is always applied, this callback also calls water_balance!
-    # to make sure all parameter data is up to date with the state
+    # As the first callback that is always applied, this callback also brings the parameter
+    # data that depends on the state up to date, see `check_negative_storage`
     negative_storage_cb = FunctionCallingCallback(check_negative_storage)
     push!(callbacks, negative_storage_cb)
 
@@ -729,8 +729,7 @@ end
 function check_negative_storage(u, t, integrator)::Nothing
     (; p) = integrator
     (; p_independent, current_basin_properties) = p
-    (; basin) = p_independent
-    du = callback_du(integrator)
+    (; basin, continuous_control) = p_independent
 
     # The accepted time step ends at t, which is the start of the next one. Integrate the
     # forcings over the time step and set p_mutable.tprev to t. From here on, piecewise
@@ -739,10 +738,20 @@ function check_negative_storage(u, t, integrator)::Nothing
     # jump, as the last evaluation at t was part of the time step, so it is renewed.
     # The jumps are at tstops, and the reached tstop is only removed after the callbacks.
     update_cumulative_forcing!(p, t)
+    (; t_prev_call) = p.time_dependent_cache
     if has_tstop(integrator) && first_tstop(integrator) == integrator.tdir * t
-        p.time_dependent_cache.t_prev_call[1] = -1.0
+        t_prev_call[1] = -1.0
     end
-    water_balance!(du, u, p, t)
+
+    # The later callbacks need the Basin properties for the accepted state. The flows are only
+    # needed when the solver continues with this derivative, when the Jacobian reads the
+    # ContinuousControl compound variables they cache, or when the time dependent cache is
+    # renewed, as the flows evaluate some time series lazily (`eval_time_interpolation`).
+    if t_prev_call[1] != t || solver_keeps_du(integrator) || !isempty(continuous_control.node_id)
+        water_balance!(callback_du(integrator), u, p, t)
+    else
+        set_state_dependent_parameters!(u, p, t)
+    end
 
     if log_negative_storage(basin, current_basin_properties.current_storage)
         t_datetime = datetime_since(integrator.t, p_independent.starttime)

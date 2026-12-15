@@ -11,27 +11,8 @@ function water_balance!(
         storage_downlink = p.p_independent.storage_downlink,
         compound_variables = p.p_independent.continuous_control.continuous_control_compound_variables,
     )::Nothing
-    (; p_independent) = p
-
-    # Check whether t is different from the last water_balance! call
-    check_new_t!(p, t)
-
-    # Compute cumulative boundary flows up to the current t
-    formulate_cumulative_boundary_flow!(p_independent.flow_boundary, p, t)
-    set_current_boundary_flow_rate!(p_independent.flow_boundary, p, t)
-
-    # Compute and cache Basin level, area, low_storage_factor
-    set_current_basin_properties!(u.flow, p, t)
-
+    set_state_dependent_parameters!(u, p, t; storage, storage_uplink, storage_downlink)
     du .= 0.0
-
-    # Copy the storage into uplink and downlink storages per flow
-    set_uplink_downlink_storage!(
-        storage_uplink,
-        storage_downlink,
-        storage,
-        p_independent
-    )
 
     # The flows that are not controlled by PidControl or ContinuousControl only depend on the
     # storages. The controlled flows can depend on other flows: the derivative term of PidControl
@@ -45,6 +26,41 @@ function water_balance!(
 
     # Formulate the UserDemand flows in the Junction subgraphs
     formulate_junction_flow!(du.flow, p, t)
+    return nothing
+end
+
+"""
+The part of `water_balance!` before the flows: renew the time dependent cache at a new `t`,
+and compute the boundary flows, the Basin properties and the up- and downlink storages for
+the state `u`.
+"""
+function set_state_dependent_parameters!(
+        u::RibasimStateCVector,
+        p::Parameters,
+        t::Number;
+        storage = p.current_basin_properties.current_storage,
+        storage_uplink = p.p_independent.storage_uplink,
+        storage_downlink = p.p_independent.storage_downlink,
+    )::Nothing
+    (; p_independent) = p
+
+    # Check whether t is different from the last water_balance! call
+    check_new_t!(p, t)
+
+    # Compute cumulative boundary flows up to the current t
+    formulate_cumulative_boundary_flow!(p_independent.flow_boundary, p, t)
+    set_current_boundary_flow_rate!(p_independent.flow_boundary, p, t)
+
+    # Compute and cache Basin level, area, low_storage_factor
+    set_current_basin_properties!(u.flow, p, t)
+
+    # Copy the storage into uplink and downlink storages per flow
+    set_uplink_downlink_storage!(
+        storage_uplink,
+        storage_downlink,
+        storage,
+        p_independent
+    )
     return nothing
 end
 
@@ -110,7 +126,6 @@ function set_current_storage!(
         flow::FlowCVector,
         t::Number;
         storage = p.current_basin_properties.current_storage,
-        with_incidence_matrix::Bool = false,
     )
     (; p_independent, p_mutable, time_dependent_cache) = p
     (; basin, flow_boundary) = p_independent
@@ -127,34 +142,23 @@ function set_current_storage!(
             forcing.exact_cumulative_forcing_since_reset.surface_runoff + vertical_flux.surface_runoff * dt
     end
 
-    if with_incidence_matrix
-        mul!(storage, p_independent.incidence_matrix, flow)
-        @. storage += time_dependent_cache.basin.precipitation +
-            time_dependent_cache.basin.drainage +
-            time_dependent_cache.basin.surface_runoff
+    (; precipitation, drainage, surface_runoff) = time_dependent_cache.basin
+    incidence_mul!(
+        storage, p_independent, flow;
+        offset = idx -> storage0[idx] + precipitation[idx] + drainage[idx] + surface_runoff[idx],
+    )
 
-        for idx in eachindex(flow_boundary.node_id)
-            downstream_id = flow_boundary.outflow_link[idx].link[2]
-            cumulative_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow[idx]
-            if downstream_id.is_routed
-                for (basin_idx, weight) in p_independent.routed_basins_boundary[idx]
-                    storage[basin_idx] += weight * cumulative_flow
-                end
-            elseif downstream_id.is_basin
-                storage[downstream_id.idx] += cumulative_flow
+    for idx in eachindex(flow_boundary.node_id)
+        downstream_id = flow_boundary.outflow_link[idx].link[2]
+        cumulative_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow[idx]
+        if downstream_id.is_routed
+            for (basin_idx, weight) in p_independent.routed_basins_boundary[idx]
+                storage[basin_idx] += weight * cumulative_flow
             end
+        elseif downstream_id.is_basin
+            storage[downstream_id.idx] += cumulative_flow
         end
-    else
-        aggregate_flows!(
-            storage,
-            flow,
-            p_independent;
-            positive_vertical_forcing = time_dependent_cache.basin,
-            boundary_flow = time_dependent_cache.flow_boundary.current_cumulative_boundary_flow
-        )
     end
-
-    storage .+= storage0
     return nothing
 end
 
