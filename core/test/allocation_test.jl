@@ -1,5 +1,5 @@
 @testitem "Allocation objectives" begin
-    using Ribasim: NodeID, AllocationObjectiveType, AllocationLPColumn, allocation_lp_column
+    using Ribasim: NodeID, AllocationObjectiveType, AllocationLPColumnBlock, allocation_lp_column
 
     toml_path =
         normpath(@__DIR__, "../../generated_testmodels/minimal_subnetwork/ribasim.toml")
@@ -15,17 +15,17 @@
 
     # The low storage factors come first, all with the same weight
     @test stages[1].type == AllocationObjectiveType.low_storage_factor
-    @test sort(stages[1].columns) == block_columns(AllocationLPColumn.low_storage_factor)
+    @test sort(stages[1].columns) == block_columns(AllocationLPColumnBlock.low_storage_factor)
     @test allequal(stages[1].coefficients)
 
     # The demands of priority 1 take two stages: the errors and then their spread
     @test stages[2].type == stages[3].type == AllocationObjectiveType.demand_flow
     @test Set(stages[2].columns) == Set(
-        allocation_lp_column(lp, AllocationLPColumn.user_demand_error_first, (id, Int32(1))) for
+        allocation_lp_column(lp, AllocationLPColumnBlock.user_demand_error_first, (id, Int32(1))) for
             id in user_demand_ids
     )
     @test Set(stages[3].columns) == Set(
-        allocation_lp_column(lp, AllocationLPColumn.user_demand_error_second, (id, Int32(1))) for
+        allocation_lp_column(lp, AllocationLPColumnBlock.user_demand_error_second, (id, Int32(1))) for
             id in user_demand_ids
     )
 end
@@ -94,7 +94,7 @@ end
     # Isolated LevelDemand + Basin pair to test optional min_level
     lp = allocation.allocation_models[2]
     basin_id = NodeID(:Basin, 7, p_independent)
-    @test iszero(Ribasim.allocation_lp_value(lp, Ribasim.AllocationLPColumn.basin_storage_change, basin_id))
+    @test iszero(Ribasim.allocation_lp_value(lp, Ribasim.AllocationLPColumnBlock.basin_storage_change, basin_id))
 
     # Supplied level demand
     allocation_table = Ribasim.allocation_data(model) |> DataFrame
@@ -281,7 +281,7 @@ end
     (; current_storage) = allocation.current_basin_properties
 
     # A low storage factor below 1 is only needed when the Basin runs empty
-    block = Ribasim.AllocationLPColumn.low_storage_factor
+    block = Ribasim.AllocationLPColumnBlock.low_storage_factor
     for lp in allocation.allocation_models, key in Ribasim.allocation_lp_keys(lp, block)
         basin_id = key.node
         @test Ribasim.allocation_lp_value(lp, block, key) ≈ 1 ||
@@ -328,7 +328,7 @@ end
 
 @testitem "Flow capacity bounds" begin
     import BasicModelInterface as BMI
-    using Ribasim: NodeID, AllocationLPColumn
+    using Ribasim: NodeID, AllocationLPColumnBlock
 
     # UserDemand flows are bounded by the total demand of the UserDemand node,
     # for each of its inflow links as well as for its return flow link
@@ -347,11 +347,11 @@ end
     # The bounds from the allocation data, not those fixed by the hand-over between stages
     Ribasim.release_allocation_lp_fixed_bounds!(lp)
     (; scaling) = allocation_model
-    flow_bounds(link) = Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, link))
+    flow_bounds(link) = Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumnBlock.flow, link))
 
     user_demand_id = NodeID(:UserDemand, 5, p_independent)
     total_demand = sum(
-        last(Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.user_demand_allocated, (user_demand_id, demand_priority)))) for demand_priority in Ribasim.DemandPriorityIterator(user_demand_id, p_independent)
+        last(Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumnBlock.user_demand_allocated, (user_demand_id, demand_priority)))) for demand_priority in Ribasim.DemandPriorityIterator(user_demand_id, p_independent)
     )
     for link_metadata in user_demand.inflow_links[user_demand_id.idx]
         lower, upper = flow_bounds(link_metadata.link)
@@ -392,12 +392,12 @@ end
 
     manning_id = NodeID(:ManningResistance, 2, p_independent)
     manning_link = manning_resistance.inflow_link[manning_id.idx].link
-    @test Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.flow, manning_link)) ==
+    @test Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumnBlock.flow, manning_link)) ==
         (-Inf, Inf)
 
-    for key in Ribasim.allocation_lp_keys(lp, AllocationLPColumn.basin_storage_change)
+    for key in Ribasim.allocation_lp_keys(lp, AllocationLPColumnBlock.basin_storage_change)
         lower, upper =
-            Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumn.basin_storage_change, key))
+            Ribasim.get_allocation_lp_bounds(lp, (AllocationLPColumnBlock.basin_storage_change, key))
         @test isfinite(lower)
         @test upper == Inf
     end
@@ -874,7 +874,7 @@ end
 end
 
 @testitem "Rating curve capacity uses the area of its inflow Basin" begin
-    using Ribasim: AllocationLPRow, AllocationLPColumn
+    using Ribasim: AllocationLPRowBlock, AllocationLPColumnBlock
 
     toml_path = normpath(@__DIR__, "../../generated_testmodels/allocation_example/ribasim.toml")
     model = Ribasim.Model(toml_path)
@@ -907,14 +907,14 @@ end
     @test ∂q_∂s != 0
 
     (; scaling) = allocation_model
-    row = (AllocationLPRow.tabulated_rating_curve_capacity_constraint, node_id)
-    column = (AllocationLPColumn.basin_storage_change, inflow_id)
+    row = (AllocationLPRowBlock.tabulated_rating_curve_capacity_constraint, node_id)
+    column = (AllocationLPColumnBlock.basin_storage_change, inflow_id)
     @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
         -∂q_∂s * scaling.storage / scaling.flow
 end
 
 @testitem "set_allocation_lp_storage_derivative!" begin
-    using Ribasim: AllocationLPRow, AllocationLPColumn
+    using Ribasim: AllocationLPRowBlock, AllocationLPColumnBlock
 
     toml_path = normpath(
         @__DIR__, "../../generated_testmodels/linear_resistance_demand/ribasim.toml"
@@ -924,14 +924,14 @@ end
     lp = only(networks.allocation_models)
     allocation_model = only(networks.allocation_models)
     (; scaling) = allocation_model
-    key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRow.linear_resistance_constraint))
-    row = (AllocationLPRow.linear_resistance_constraint, key.node)
+    key = first(Ribasim.allocation_lp_keys(lp, AllocationLPRowBlock.linear_resistance_constraint))
+    row = (AllocationLPRowBlock.linear_resistance_constraint, key.node)
 
     for (derivative, basin_id) in
         zip((2.0, -3.0), allocation_model.node_ids_in_subnetwork.basin_ids_subnetwork)
         Ribasim.set_allocation_lp_storage_derivative!(lp, row, basin_id, derivative, scaling)
         # The row is flow - ∂q/∂S * ΔS = ..., in scaled units
-        column = (AllocationLPColumn.basin_storage_change, basin_id)
+        column = (AllocationLPColumnBlock.basin_storage_change, basin_id)
         @test Ribasim.get_allocation_lp_coefficient(lp, row, column) ≈
             -derivative * scaling.storage / scaling.flow
     end

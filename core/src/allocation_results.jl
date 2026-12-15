@@ -25,7 +25,7 @@ function read_allocation_lp_results!(
 end
 
 "The value of a column in the latest solution"
-allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumn.T, key)::Float64 =
+allocation_lp_value(allocation_model::AllocationModel, block::AllocationLPColumnBlock.T, key)::Float64 =
     allocation_model.col_value[allocation_lp_column(allocation_model, block, key)]
 
 """
@@ -34,7 +34,7 @@ ulps short of an active bound.
 """
 function allocation_lp_bounds_hit(
         allocation_model::AllocationModel,
-        block::AllocationLPColumn.T,
+        block::AllocationLPColumnBlock.T,
         key,
     )::Tuple{Bool, Bool}
     column = allocation_lp_column(allocation_model, block, key)
@@ -79,10 +79,10 @@ function parse_allocation_lp_allocations!(
     (; demand, has_demand_priority) = node
     is_user_demand = (node isa UserDemand)
     node_ids_subnetwork, allocated_block = if is_user_demand
-        node_ids_in_subnetwork.user_demand_ids_subnetwork, AllocationLPColumn.user_demand_allocated
+        node_ids_in_subnetwork.user_demand_ids_subnetwork, AllocationLPColumnBlock.user_demand_allocated
     else
         node_ids_in_subnetwork.node_ids_subnetwork_with_flow_demand,
-            AllocationLPColumn.flow_demand_allocated
+            AllocationLPColumnBlock.flow_demand_allocated
     end
 
     # Store the flow rate (m³/s) per inflow link of the UserDemand so the physics can split
@@ -93,7 +93,7 @@ function parse_allocation_lp_allocations!(
             isempty(inflow_links) && continue
             link_alloc = node.inflow_link_allocated[node_id.idx]
             for (i, link_metadata) in enumerate(inflow_links)
-                flow = allocation_lp_value(allocation_model, AllocationLPColumn.flow, link_metadata.link)
+                flow = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, link_metadata.link)
                 link_alloc[i] = max(0.0, flow * scaling.flow)
             end
         end
@@ -148,7 +148,7 @@ function parse_allocation_lp_allocations!(
     for node_id in node_ids_in_subnetwork.basin_ids_subnetwork_with_level_demand
         supplied_basin_volume = current_storage[node_id.idx] - storage_prev[node_id]
         storage_change_basin =
-            allocation_lp_value(allocation_model, AllocationLPColumn.basin_storage_change, node_id) *
+            allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, node_id) *
             scaling.storage
 
         for (demand_priority_idx, demand_priority) in enumerate(demand_priorities_all)
@@ -211,11 +211,11 @@ function save_allocation_lp_flows!(
         !is_primary_network(subnetwork_id) && internal_flow_link in connections && continue
         internal_flow_link_idx = findfirst(x -> x.link == internal_flow_link, internal_flow_links)
 
-        flow_value = allocation_lp_value(allocation_model, AllocationLPColumn.flow, internal_flow_link) * scaling.flow
+        flow_value = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link) * scaling.flow
         # A FlowBoundary flow is given rather than optimized, so its fixed column hits no bounds
         is_given = internal_flow_link[1].type == NodeType.FlowBoundary
         hit_lower_bound, hit_upper_bound = is_given ? (false, false) :
-            allocation_lp_bounds_hit(allocation_model, AllocationLPColumn.flow, internal_flow_link)
+            allocation_lp_bounds_hit(allocation_model, AllocationLPColumnBlock.flow, internal_flow_link)
 
         for nz_idx in nzrange(flow_link_map, internal_flow_link_idx)
             external_flow_link = external_flow_links[rowvals(flow_link_map)[nz_idx]]
@@ -249,9 +249,9 @@ function save_allocation_lp_flows!(
 
     # Vertical flows
     for (k, node_id) in enumerate(node_ids_in_subnetwork.basin_ids_subnetwork)
-        low_storage_factor = allocation_lp_value(allocation_model, AllocationLPColumn.low_storage_factor, node_id)
+        low_storage_factor = allocation_lp_value(allocation_model, AllocationLPColumnBlock.low_storage_factor, node_id)
         hit_lower_bound, hit_upper_bound =
-            allocation_lp_bounds_hit(allocation_model, AllocationLPColumn.low_storage_factor, node_id)
+            allocation_lp_bounds_hit(allocation_model, AllocationLPColumnBlock.low_storage_factor, node_id)
         push!(
             record_flow,
             FlowRecordDatum(
@@ -291,7 +291,7 @@ function apply_control_from_allocation_lp!(
     for (node_id, inflow_link) in zip(node.node_id, node.inflow_link)
         in_subnetwork = (graph[node_id].subnetwork_id == subnetwork_id)
         if in_subnetwork && node.allocation_controlled[node_id.idx]
-            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumn.flow, inflow_link.link) * scaling.flow
+            flow_rate = allocation_lp_value(allocation_model, AllocationLPColumnBlock.flow, inflow_link.link) * scaling.flow
             node.flow_rate[node_id.idx] = flow_rate
             push!(
                 record_control,
@@ -312,7 +312,7 @@ function update_allocation_lp_storage!(
     )::Nothing
     (; scaling, node_ids_in_subnetwork) = allocation_model
     for basin_id in node_ids_in_subnetwork.basin_ids_subnetwork
-        storage_change = allocation_lp_value(allocation_model, AllocationLPColumn.basin_storage_change, basin_id)
+        storage_change = allocation_lp_value(allocation_model, AllocationLPColumnBlock.basin_storage_change, basin_id)
         storage[basin_id.idx] = max(0.0, storage[basin_id.idx] + storage_change * scaling.storage)
     end
     return nothing

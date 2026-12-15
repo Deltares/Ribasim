@@ -255,30 +255,37 @@ Factors with which the variables in the allocation optimization problem are scal
 This doesn't change the results, it just makes the problem easier for the optimizer.
 """
 @kwdef mutable struct ScalingFactors
-    flow::Float64 = 1.0e3  # Typical storage value (m³)
-    storage::Float64 = 1.0e6  # Typical flow rate (m³/s)
-    mean_half_storage::Float64 = 0.0  # Initialization-time reference storage (m³)
+    # Typical flow rate (m³/s), by which the flows in the LP are divided
+    flow::Float64 = 1.0e3
+    # Typical storage (m³), by which the storages in the LP are divided
+    storage::Float64 = 1.0e6
+    # The mean over the Basins of half their maximum storage, computed once (m³)
+    mean_half_storage::Float64 = 0.0
 end
 
 """
 Node ids per relevant node type in a subnetwork, as well as
-connector nodes with a flow demand and Basins with a level demand
+connector nodes with a flow demand and Basins with a level demand. All are sorted.
+The fields of the node types come first, named after the node type, see
+`NodeIDsInSubnetwork(p_independent, subnetwork_id)`.
 """
-struct NodeIDsInSubnetwork
-    basin_ids_subnetwork::Vector{NodeID}
-    user_demand_ids_subnetwork::Vector{NodeID}
-    flow_demand_ids_subnetwork::Vector{NodeID}
-    level_demand_ids_subnetwork::Vector{NodeID}
-    flow_boundary_ids_subnetwork::Vector{NodeID}
-    level_boundary_ids_subnetwork::Vector{NodeID}
-    tabulated_rating_curve_ids_subnetwork::Vector{NodeID}
-    linear_resistance_ids_subnetwork::Vector{NodeID}
-    manning_resistance_ids_subnetwork::Vector{NodeID}
-    pump_ids_subnetwork::Vector{NodeID}
-    outlet_ids_subnetwork::Vector{NodeID}
-    junction_ids_subnetwork::Vector{NodeID}
-    basin_ids_subnetwork_with_level_demand::Vector{NodeID}
-    node_ids_subnetwork_with_flow_demand::Vector{NodeID}
+@kwdef struct NodeIDsInSubnetwork
+    basin_ids_subnetwork::Vector{NodeID} = []
+    user_demand_ids_subnetwork::Vector{NodeID} = []
+    flow_demand_ids_subnetwork::Vector{NodeID} = []
+    level_demand_ids_subnetwork::Vector{NodeID} = []
+    flow_boundary_ids_subnetwork::Vector{NodeID} = []
+    level_boundary_ids_subnetwork::Vector{NodeID} = []
+    tabulated_rating_curve_ids_subnetwork::Vector{NodeID} = []
+    linear_resistance_ids_subnetwork::Vector{NodeID} = []
+    manning_resistance_ids_subnetwork::Vector{NodeID} = []
+    pump_ids_subnetwork::Vector{NodeID} = []
+    outlet_ids_subnetwork::Vector{NodeID} = []
+    junction_ids_subnetwork::Vector{NodeID} = []
+    # The Basins with a LevelDemand
+    basin_ids_subnetwork_with_level_demand::Vector{NodeID} = []
+    # The connector nodes with a FlowDemand
+    node_ids_subnetwork_with_flow_demand::Vector{NodeID} = []
 end
 
 """
